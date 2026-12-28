@@ -30,156 +30,49 @@ Mach64 GX page is follow-on work.
 | **Memory** | the 12 MB SKU (4 MB/TMU); `pci_option="memory=8m"` gives the 8 MB one (unadvertised — nothing needs less; the tests and goldens use it); 4 MB framebuffer either way |
 | **Display** | drives the monitor only while pass-through is taken (`fbiInit0[0]`); never the machine's display device (`card_class = "3d"`) |
 
-## 1. Status
+## 1. Responsibilities & design
 
-Delivered in steps; this document grows as each one lands.
+The model covers the card as the shipped Mac software uses it:
 
-- **Substrate (landed):** `PIXEL_16BPP_565` in the display layer
-  (below), the register-name table `scripts/voodoo2/voodoo2-regs.py`,
-  this directory.
-- **Enumeration and bring-up (landed):** the card model in
-  [`voodoo2.c`](../../../../../../src/core/peripherals/pci/cards/voodoo2.c)
-  — config declaration, the vendor block at `$40`–`$57`, the three-face
-  aperture, the register file with its gating rules, the ICS5342 DAC and
-  PLL, LFB with memory-sizing aliasing, and the idle contract — gated by
-  `tests/integration/tnt-pci-voodoo2` (below).
-- **The rasteriser (landed):** both triangle paths (host setup and
-  the on-chip setup engine with strips/fans/culling), the full pixel
-  pipeline in the p.15 order, two TMUs with single-pass multitexture,
-  all fourteen texture formats (0–6, 8–14) with the NCC/palette decode, the packed
-  mip-chain address calculator (pinned by the spec's three worked
-  examples), the LFB's write formats/lanes/bypass-vs-pipeline split,
-  `fastfillCMD`, the five statistics counters, and the raster-backend
-  seam ([`voodoo2_raster.h`](../../../../../../src/core/peripherals/pci/cards/voodoo2_raster.h))
-  with the software walker as the normative default and a null backend
-  pinning the analytic-timing invariant.  See "The fill convention and
-  the divergence list" below.
-- **Pass-through and display (landed):** `v2_drives_monitor()` —
-  the one place the pass-through state is computed (fbiInit0[0] under
-  the driver's 1-= -drives convention, gated by video reset, software
-  blanking and the output enables, with the fbiInit6[29:28] override) —
-  and `v2_display()`, which returns the descriptor while driving and
-  NULL while passing through, flagging `shape_dirty` on both edges.
-  The scanout raster converts the displayed buffer at the card's own
-  edge to the display layer's `PIXEL_32BPP_XRGB` — the DAC's 8-bit
-  per-channel output: 5-6-5 expanded and pushed through the 33-entry
-  gamma CLUT (interpolated per [Glide-src init/gamma.c]; applied
-  while fbiInit5[22] enables gamma correction, as the chip gates it —
-  Quake's 1.3 ramp is what retired the earlier identity-scanout
-  simplification); each swapbufferCMD flips the
-  front/back mapping at issue.  Checkpoint
-  restore of a socketed card fixed in the GENERIC layer
-  (the restore's build makes the slots from the saved description's slot
-  entries, NuBus and PCI alike).  web2's
-  Expansion Slots section gains the one non-display socket picker.
-  Gate: `suite-tnt`'s `tnt-voodoo2-display` row — take/release against a
-  live 7.6 desktop with the release matching the pre-takeover golden
-  byte-identically, and a mid-drive checkpoint restoring to the same
-  framebuffer checksum.
-- **Guest software (Mac OS 8.1 + `Quake 3Dfx`) — COMPLETE:
-  detection AND real in-game rendering.**  Running the SHIPPED 3dfx
-  driver exposed nine model gaps, all closed, none found by the
-  hand-written tests.  Detection round: the **CMDFIFO engine** (V2 §11
-  — once wrongly believed off the Glide 2.x path; Mac
-  Glide's whole render path uses it and polls `cmdFifoRdPtr` for
-  room), **TMU send-config** (`trexInit1[18]` — how software counts a
-  board's TMUs), and a **calibratable dither** (unique 4×4 un-dither
-  tile sums demanded by the driver's own self-test).  Render round —
-  each one the difference between "the query passes" and a drawn
-  frame:
-  1. **siProcess (config `$54`)** — Glide measures the die's speed
-     grade through the ring-oscillator down-counter *inside*
-     `grSstQueryHardware`; read-as-written froze the countdown and the
-     guest polled forever (`v2_cfg_read`, divergence 11).
-  2. **initEnable[15:12] revision ≥ 4** — the board scan drops a CVG
-     below revision 4 *after* the whole bring-up succeeds; the query
-     then reports zero boards, Quake's GL wrapper leaves its screen
-     dims 0, every vertex collapses to one point, and the game runs
-     on a black screen (`V2_CHIP_REVISION`).
-  3. **The SGRAM fill** (`bltCommand` FRECTFILL) — grBufferClear
-     clears the page-aligned screen span with the 2D engine;
-     `fastfillCMD` only mops sub-page remainder rows.  Treating
-     2D BLT as a non-goal was wrong by exactly this one operation
-     (`v2_blt_go`).
-  4. **TSU float→12.4 truncation** — clients hand the setup unit
-     coordinates still carrying the `+786432.0` snap bias (3dfx's own
-     splash screen does); the conversion keeps only the low 16 bits,
-     as the classic latches do, or every triangle lands ~786k pixels
-     off-screen (`v2_setup_draw`).
-  5. **Packet-5 byte addressing** — the base word is a byte offset,
-     not a word address; the `<<2` smeared every texture row and LFB
-     span 4× apart (`v2_fifo_execute`).
-  6. **seq_8_downld S-decode** (`textureMode[31]`) — sequential 8-bit
-     downloads pack four texels per CONTIGUOUS word (S from address
-     bits 8:2); decoding them with the legacy even-address shift (8:3)
-     made every second word of a row overwrite the previous one.
-     Quake's I8 LIGHTMAP atlases came out shredded — surfaces went
-     near-black under broken lightmaps while every 16-bit texture
-     stayed correct — found by A/B against software-renderer
-     screenshots of the same scene, chased with the pixel-provenance
-     watch down to non-smooth atlas texels, and pinned against the
-     vendor download code's two address shifts [Glide-src gtexdl.c]
-     (`v2_tex_write`).
-  With all nine, `Quake 3Dfx` launches from the Finder, the real
-  `3DfxGlideLib2.x` completes `grSstQueryHardware`, opens the screen
-  with `grSstWinOpen`, switches the pass-through, and plays its
-  attract demos at 640×480 — thousands of textured, mip-mapped, lit,
-  dithered triangles per frame through the CMDFIFO setup path, HUD
-  via packet-5 LFB spans — gated by
-  `tests/integration/tnt-voodoo2-glide` (tier extended, media-gated),
-  whose golden `quake-ingame.png` is a hand-inspected in-game frame.
-- **Raster performance (branch `voodoo2-raster-perf`):** the seam
-  becomes a command layer with a draw-state snapshot, the walker gets
-  its bit-exact optimization ladder (12m38s → 6m39s on the glide row,
-  golden unchanged), and a worker-thread backend (`raster=thread`,
-  the default on every build, byte-identical) lands behind it — see
-  "The raster seam" below.
-- **The WebGPU takeover (branch `voodoo2-webgpu-takeover`):** an
-  ALTERNATIVE rasteriser for the browser — the host's GPU draws the
-  guest's triangles from the same command stream, the software walker
-  keeps the driver's bring-up and every fallback, and the frame is
-  presented on an overlay canvas.  Surfaced as the `voodoo2` card's
-  one user option, **Rendering** (Software / WebGPU, the latter offered
-  only where a WebGPU device exists); the former second card kind
-  `voodoo2_webgpu` remains only as an alias (`variant_of`) that selects
-  it.  `memory=8m|12m` and `raster=thread|sw|null|webgpu` stay accepted
-  through `pci_option` for the tests and the terminal.  See "The WebGPU
-  takeover" below, and divergences 12–16.
+- **Enumeration and bring-up:** the config declaration, the vendor block at
+  `$40`–`$57`, the three-face aperture, the register file with its gating
+  rules, the ICS5342 DAC and PLL, the LFB with memory-sizing aliasing, and
+  the idle contract (`tests/integration/tnt-pci-voodoo2`).
+- **The rasteriser:** both triangle paths (host setup and the on-chip setup
+  engine with strips, fans and culling), the full pixel pipeline in the
+  specification's p.15 order, two TMUs with single-pass multitexture, all
+  fourteen texture formats (0–6, 8–14) with the NCC and palette decode, the
+  packed mip-chain address calculator (pinned by the specification's three
+  worked examples), the LFB's write formats, lanes and bypass-vs-pipeline
+  split, `fastfillCMD` and the five statistics counters, behind the raster
+  seam of §3.2 with the software walker as the normative default.
+- **Pass-through and display:** `v2_drives_monitor()` is the one place the
+  pass-through state is computed (fbiInit0[0] under the driver's
+  1 = drives convention, gated by video reset, software blanking and the
+  output enables, with the fbiInit6[29:28] override), and `v2_display()`
+  returns the descriptor while driving and NULL while passing through,
+  flagging `shape_dirty` on both edges. The scanout converts the displayed
+  buffer at the card's edge to `PIXEL_32BPP_XRGB`, the DAC's 8-bit
+  per-channel output: 5-6-5 expanded and pushed through the 33-entry gamma
+  CLUT while fbiInit5[22] enables gamma correction. Each `swapbufferCMD`
+  flips the front/back mapping at issue (`suite-tnt`'s
+  `tnt-voodoo2-display` row).
+- **Guest software:** under Mac OS 8.1, `Quake 3Dfx` launches from the
+  Finder, the shipped `3DfxGlideLib2.x` completes `grSstQueryHardware`,
+  opens the screen with `grSstWinOpen`, switches the pass-through and plays
+  its attract demos at 640×480 through the CMDFIFO setup path, the HUD in
+  packet-5 LFB spans (`tests/integration/tnt-voodoo2-glide`, golden
+  `quake-ingame.png`).
+- **Rendering backends:** the software walker, a worker-thread backend
+  (`raster=thread`, the default, byte-identical), a null backend that pins
+  the analytic timing, and in the browser the WebGPU backend of §3.3, the
+  card's one user option, **Rendering** (Software / WebGPU, offered only
+  where a WebGPU device exists). The card kind `voodoo2_webgpu` is an alias
+  (`variant_of`) that selects it; `memory=8m|12m` and
+  `raster=thread|sw|null|webgpu` are accepted through `pci_option` for the
+  tests and the terminal.
 
-## 2. Provenance
-
-The model is documentation-first from 3dfx's own material: the *Voodoo2
-Graphics Specification* rev 1.16 (Dec 1999) and 3dfx's own released Glide
-2.x source (`glide2x/cvg/`, first-party vendor source — used for sequence
-and constants, no code copied). Apple's *Designing PCI Cards and Drivers
-for Power Macintosh* (revised 1999) specifies the ROM-less enumeration
-path. Linux `sstfb` and MacGLide are cross-check only (hardware facts
-cited, never code copied). No emulator's device model is used.
-
-## 3. The 5-6-5 pixel format
-
-The Voodoo2's framebuffer is natively 5-6-5 RGB, and the display layer
-had no such format (1/2/4/8 indexed, 1-5-5-5, 32-bpp XRGB). Rather than
-have the card convert to a neighbouring format — which would throw away
-one bit of green on every pixel and make every golden a lossy record —
-`PIXEL_16BPP_565` was added to
-[`display.h`](../../../../../../src/core/peripherals/display.h):
-
-- big-endian byte order, matching `PIXEL_16BPP_555` (the display layer's
-  convention; a card owns any byte-order conversion at its own edge);
-- expansion rule: 5-bit channels replicate their top 3 bits
-  (`(c5 << 3) | (c5 >> 2)`), the 6-bit green its top 2
-  (`(g6 << 2) | (g6 >> 4)`) — in the PNG encoder and `screen.match`
-  path ([`debug.c`](../../../../../../src/core/debug/debug.c)) and the
-  WebGL shader ([`em_video.c`](../../../../../../src/platform/wasm/em_video.c));
-- the Mach64 GX's `CRTC_PIX_WIDTH = 4` refusal became a real mode
-  ([`mach64gx.c`](../../../../../../src/core/peripherals/pci/cards/mach64gx.c)),
-  which is also what tests it today: `tnt-pci-mach64` programs a 5-6-5
-  raster and pins the expansion against fixtures computed independently
-  in `make-fixtures.py`, with the same bytes reinterpreted as 5-5-5 as
-  the positive control.
-
-## 4. The model — what is enforced where
+### 1.1 The model — what is enforced where
 
 Each rule lives in exactly one place in `voodoo2.c`:
 
@@ -239,10 +132,70 @@ and `glide-init.lua`, a step-by-step replay of 3dfx's own bring-up
 order with every step's postcondition asserted in place and every wait
 bounded. The empty slot's all-ones read is the positive control.
 
-## 5. The fill convention, and the divergence list
+### 1.2 Provenance
+
+The model is documentation-first from 3dfx's own material: the *Voodoo2
+Graphics Specification* rev 1.16 (Dec 1999) and 3dfx's own released Glide
+2.x source (`glide2x/cvg/`, first-party vendor source — used for sequence
+and constants, no code copied). Apple's *Designing PCI Cards and Drivers
+for Power Macintosh* (revised 1999) specifies the ROM-less enumeration
+path. Linux `sstfb` and MacGLide are cross-check only (hardware facts
+cited, never code copied). No emulator's device model is used.
+
+## 2. Key types & files
+
+| File | Holds |
+|---|---|
+| `src/core/peripherals/pci/cards/voodoo2.c`, `voodoo2_priv.h` | the register file, triangle setup, the BAR faces, the object model, the card kind, checkpoint |
+| `voodoo2_lfb.c` | LFB and texture-memory addressing |
+| `voodoo2_fifo.c` | the CMDFIFO engine |
+| `voodoo2_display.c` | the ICS5342 DAC and PLLs, pass-through, gamma, scanout, the VBL |
+| `voodoo2_raster.c`, `voodoo2_raster.h` | the raster executor and its seam |
+| `voodoo2_gpu.c`, `voodoo2_gpu.h`, `voodoo2_gpu_protocol.h` | the WebGPU translator |
+| `raster_queue.c`, `gpu_link.c` | the command ring and worker, and the WebGPU worker transport, shared with the other 3D cards |
+
+### 2.1 The 5-6-5 pixel format
+
+The Voodoo2's framebuffer is natively 5-6-5 RGB, and the display layer
+had no such format (1/2/4/8 indexed, 1-5-5-5, 32-bpp XRGB). Rather than
+have the card convert to a neighbouring format — which would throw away
+one bit of green on every pixel and make every golden a lossy record —
+`PIXEL_16BPP_565` was added to
+[`display.h`](../../../../../../src/core/peripherals/display.h):
+
+- big-endian byte order, matching `PIXEL_16BPP_555` (the display layer's
+  convention; a card owns any byte-order conversion at its own edge);
+- expansion rule: 5-bit channels replicate their top 3 bits
+  (`(c5 << 3) | (c5 >> 2)`), the 6-bit green its top 2
+  (`(g6 << 2) | (g6 >> 4)`) — in the PNG encoder and `screen.match`
+  path ([`debug.c`](../../../../../../src/core/debug/debug.c)) and the
+  WebGL shader ([`em_video.c`](../../../../../../src/platform/wasm/em_video.c));
+- the Mach64 GX's `CRTC_PIX_WIDTH = 4` refusal became a real mode
+  ([`mach64gx.c`](../../../../../../src/core/peripherals/pci/cards/mach64gx.c)),
+  which is also what tests it today: `tnt-pci-mach64` programs a 5-6-5
+  raster and pins the expansion against fixtures computed independently
+  in `make-fixtures.py`, with the same bytes reinterpreted as 5-5-5 as
+  the positive control.
+
+### 2.2 The register-name table
+
+`scripts/voodoo2/voodoo2-regs.py` — register offset → name / width /
+R-W class / FIFO / pipelined flags, transcribed from V2 spec pp.22-26,
+plus the alternate triangle mapping (`fbiInit3[0]` + address bit 21)
+from pp.27-29. Used so traces and logpoints name registers instead of
+printing offsets. `--check` runs its positive control: the alternate map
+is regenerated *by rule* from the standard table (each parameter's
+start/dX/dY made adjacent, parameters in start-block order) and must
+equal the transcription entry for entry, so a transposed row in either
+transcription fails; the gradient blocks are additionally pinned against
+the start block, and spot rows are pinned straight off the spec pages.
+
+## 3. Behaviour
+
+### 3.1 The fill convention, and the divergence list
 
 **The triangle fill rule is 3dfx's documented one.**  The Voodoo2
-spec's own §7.2 defers the TRIANGLE command to the SST-1 programming
+spec's own §3.3.2 defers the TRIANGLE command to the SST-1 programming
 guide, but the vendor states the rule in the *Glide 2.4 Programming
 Guide*, and Glide hands the chip its coordinates unmodified (the
 shipped Mac `3DfxGlideLib2.x` writes the vertex x/y words into the
@@ -288,7 +241,7 @@ localised:
 | 7 | Float-mirror→fixed conversion truncates toward zero | `v2_float_to_latch` | conversion rounding unspecified |
 | 8 | DAC power-on PLL N/P bytes (M bytes are the detection signature and exact) | `v2_dac_reset` | only the M values are documented |
 | 9 | trexInit0/1 opaque except the second-RAS size gate | `v2_tmu_addressable` | V2 p.85: "FIXME. See Bruce spec" |
-| 10 | Gamma CLUT interpolation rounding is `(delta·frac + 4) >> 3`, and a descending segment is held flat at its lower entry; the CLUT applies while fbiInit5[22] ("enable gamma correction for 16-bit video output", V2 §5.57) is set | `v2_gamma_rebuild`, `v2_gamma_on` | the 33-entry table and its linear interpolation are vendor-documented [Glide-src init/gamma.c], but the hardware's rounding and treatment of a non-monotonic table (p.75 forbids one) are not in our material; Quake writes entry 32 as 0 — interpolated literally, every saturated channel went to 31 and explosion cores were blue |
+| 10 | Gamma CLUT interpolation rounding is `(delta·frac + 4) >> 3`, and a descending segment is held flat at its lower entry; the CLUT applies while fbiInit5[22] ("enable gamma correction for 16-bit video output", V2 §3.1.57) is set | `v2_gamma_rebuild`, `v2_gamma_on` | the 33-entry table and its linear interpolation are vendor-documented [Glide-src init/gamma.c], but the hardware's rounding and treatment of a non-monotonic table (p.75 forbids one) are not in our material; Quake writes entry 32 as 0 — interpolated literally, every saturated channel went to 31 and explosion cores were blue |
 | 11 | siProcess (config $54) completes its oscillator measurement at issue and reports fixed mid-grade counts (NAND 6400, NOR 7424) | `v2_cfg_read` | Glide polls the down-counter to zero inside grSstQueryHardware [Glide-src init/util.c]; a frozen counter spins the shipped driver forever — divergence 1 in config space |
 | 12 | **(takeover only)** texel filtering, LOD selection, the perspective divide and the depth iterator are the shader's `f32` arithmetic, not the walker's integers and `double`; the walker's own formulae, with the level and the 8-bit bilinear fractions computed the same way | `voodoo2.wgsl.ts` `tmu_sample`, `texture_chain`, `fs_main` | the estimate can land one 4.2 step, or one texel fraction, from the walker's at exact boundaries — visibly equivalent, not identical; bound: ±1 LSB of 5-6-5 per channel on textured pixels, and ±1 depth code on boundary pixels (about 0.2 % of pixels in a random-geometry simulation) |
 | 13 | **(takeover only)** blended draws hand the blender the 8-bit combine output and the attachment keeps the 8-bit result; the walker blends against the stored 5-6-5 and dithers after — and subtracts the dither first under fbzMode[19], which the GPU's fixed-function blend cannot | `fs_main` (the `amode[4]` branch) | hardware blend state cannot dither or read the destination; bound: ≤ 1 LSB of 5-6-5 per channel on blended pixels, opaque pixels exact |
@@ -296,9 +249,9 @@ localised:
 | 15 | **(takeover only)** the stipple register does not rotate for GPU-drawn pixels in rotate mode with masking OFF (a rotate-mode MASK falls back to the walker, exactly) | `v2gpu_triangle` | a per-pixel-ordered register; no held client uses rotate mode |
 | 16 | **(takeover only)** the framebuffer shadow holds the GPU's pixels only after a fence read them back; raw byte/halfword stores into the LFB or texture apertures while engaged are not mirrored to the GPU | `v2_raster_sync_fb`, `v2_bar_write8` | every guest-visible read fences; the raw narrow stores are undefined bus shapes nothing held issues |
 | 17 | Alpha planes (fbzMode[18]: the aux buffer as destination alpha, LFB alpha into it) are not modelled — destination alpha reads 255, the aux buffer always holds depth; the GPU path has no destination alpha either | `v2_pixel_pipe_t`, `v2gpu_triangle` | no held client sets the bit (0 of Quake's fbzMode writes) |
-| 18 | The detail factor (textureMode mselect 4, tDetail) is full strength; tLOD[27] `tdirect_write` is ignored | `v2_texture_chain_full_t` | the spec's formula (V2 §5.88) is ambiguous about its clamp and LOD units; no held client uses detail texturing |
-| 19 | Triple buffering (fbiInit5[10:9] ≥ 1) allocates the third colour buffer but a swap only exchanges the first two | `v2_reg_write` (`R_SWAPBUFCMD`) | functional, not faithful (V2 §5.25); Glide on the Mac uses double buffering |
-| 20 | The 2D engine implements only the SGRAM fill; screen-to-screen, CPU-to-screen and rectangle-fill blits are logged and dropped | `v2_blt_go` | specified in V2 §5.93-5.105 and §8, issued by no held client |
+| 18 | The detail factor (textureMode mselect 4, tDetail) is full strength; tLOD[27] `tdirect_write` is ignored | `v2_texture_chain_full_t` | the spec's formula (V2 §3.1.88) is ambiguous about its clamp and LOD units; no held client uses detail texturing |
+| 19 | Triple buffering (fbiInit5[10:9] ≥ 1) allocates the third colour buffer but a swap only exchanges the first two | `v2_reg_write` (`R_SWAPBUFCMD`) | functional, not faithful (V2 §3.1.25); Glide on the Mac uses double buffering |
+| 20 | The 2D engine implements only the SGRAM fill; screen-to-screen, CPU-to-screen and rectangle-fill blits are logged and dropped | `v2_blt_go` | specified in V2 §3.1.93-5.105 and §2.2, issued by no held client |
 | 21 | Packet-5 byte disables on a partial LFB word split it into halfword or byte writes of the enabled lanes | `v2_fifo_execute` | the spec defines the lanes, not how a partial 16-bit LFB datum is composed |
 
 What is *not* on this list, because the hardware behaviour is documented
@@ -312,7 +265,7 @@ CMDFIFO-mode direct-write filter and the read-only strap bits, the Y
 origin flip by fbiInit3[31:22] with the clip rectangle in the current
 origin's space, and the initEnable gates.
 
-## 6. The raster seam: commands, snapshot, backends
+### 3.2 The raster seam: commands, snapshot, backends
 
 `voodoo2_raster.h` is the seam between the card and its rasteriser,
 reshaped into a command layer:
@@ -443,7 +396,7 @@ compared two different programs; the honest figure on this host is
 whatever the ladder removed (at least the 6 minutes it took off) plus
 the unknown remainder.
 
-## 7. The WebGPU takeover (Rendering: WebGPU)
+### 3.3 The WebGPU takeover (Rendering: WebGPU)
 
 In the browser, the host's GPU draws the guest's triangles.  An
 **alternative** to the software rasteriser, chosen through the
@@ -633,29 +586,7 @@ with a guest's bad top entry is not in our material, but it is not
 that; a descending segment is now held flat at its lower entry
 (divergence 10).
 
-**Not delivered (deliberately):** the optional internal resolution
-scaling — the vertex path is ready for it (positions are
-floats, the attachments are ours) but nothing uses it yet; the
-browser Quake visual gate — the drawing-section gate runs
-every stage the shader has, but the full launch flow in the browser on
-a software adapter is many minutes and stays a manual check
-(`scripts/voodoo2/bench.sh` for native, the e2e for the takeover's
-mechanics).
-
-## 8. The register-name table
-
-`scripts/voodoo2/voodoo2-regs.py` — register offset → name / width /
-R-W class / FIFO / pipelined flags, transcribed from V2 spec pp.22-26,
-plus the alternate triangle mapping (`fbiInit3[0]` + address bit 21)
-from pp.27-29. Used so traces and logpoints name registers instead of
-printing offsets. `--check` runs its positive control: the alternate map
-is regenerated *by rule* from the standard table (each parameter's
-start/dX/dY made adjacent, parameters in start-block order) and must
-equal the transcription entry for entry, so a transposed row in either
-transcription fails; the gradient blocks are additionally pinned against
-the start block, and spot rows are pinned straight off the spec pages.
-
-## 9. The trace instrument
+### 3.4 The trace instrument
 
 `log.set voodoo2 level=N [pc=true] [file=...]` — level 4: writes to
 the non-FIFO'd init/video/CMDFIFO-control block; level 5: **all**
@@ -723,3 +654,58 @@ watched pixel's texels were byte-identical to the 4-4-4-4/5-6-5
 quantisation of Quake's own `sky1` miptex (extracted from `PAK0.PAK`
 and compared offline) — the pink is the AUTHENTIC id sky through the
 1.3 gamma ramp, not an artifact.
+
+## 4. Object-model / shell surface
+
+The card is a PCI card node with its own views:
+
+- `regs`: the register file's read-outs (`status`, `init_enable`,
+  `fbi_init0`–`fbi_init3`, `fbi_init7`, `fb_size`, `tmu_size`), the raster
+  backend (`raster`, `gpu_present`, `gpu_engaged`, `gpu_stats`) and `read`;
+- `dac`: `gamma`, `video_khz`, `graphics_khz`, `read_latch`;
+- `video`: `drives_monitor` and `displayed_buffer`;
+- `watch`: the pixel-provenance trace of §3.4 (`watch_pixel`, `add`,
+  `remove`, `clear`, each entry's `x`, `y` and `hit_count`);
+- `tex_offset` and `tex_save` for texture inspection.
+
+The card's one user option is **Rendering** (§1).
+
+## 5. Checkpointing
+
+The card's block is the register file, the framebuffer memory and each
+TMU's texture memory. The save first retires the raster queue and mirrors
+the executor's counters and stipple into the register file, so the
+memories and the registers are one consistent observation; the queue is
+never saved, as it is empty wherever a checkpoint can happen, and under the
+WebGPU takeover the framebuffer is read back first. The texture memory size
+is a construction parameter: a block from a board of another size fails
+the load. The gamma table and the FIFO overlap flag are derived and
+recomputed.
+
+## 6. Testing
+
+- `tests/unit/suites/voodoo2_stages`, `voodoo2_scanout` and
+  `voodoo2_gpu_translator` run the per-stage vectors, the scanout and the
+  WebGPU translator.
+- `tnt-pci-voodoo2` (bring-up and the walker-vs-backend equivalence),
+  `suite-tnt`'s `tnt-voodoo2-display` (take and release over a live
+  desktop, a mid-drive checkpoint), and `tnt-voodoo2-glide` /
+  `tnt-voodoo2-glide-sw` (Quake in game).
+
+## 7. Known debts
+
+- The divergences from the hardware are the list of §3.1.
+- **Not delivered:** the optional internal resolution
+scaling — the vertex path is ready for it (positions are
+floats, the attachments are ours) but nothing uses it yet; the
+browser Quake visual gate — the drawing-section gate runs
+every stage the shader has, but the full launch flow in the browser on
+a software adapter is many minutes and stays a manual check
+(`scripts/voodoo2/bench.sh` for native, the e2e for the takeover's
+mechanics).
+
+## 8. See also
+
+- [voodoo2.md](../../../../../reference/hardware/pci/cards/voodoo2.md) (reference): the card.
+- [pci.md](../../pci.md): the PCI layer and ROM-less socket cards.
+- [rage128.md](rage128.md) and [qd3d.md](qd3d.md): the other 3D cards on the same raster queue.
