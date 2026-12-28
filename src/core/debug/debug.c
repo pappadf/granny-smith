@@ -494,8 +494,7 @@ static struct object *make_watchpoint_object(logpoint_t *lp);
 static logpoint_t *install_memory_logpoint(debug_t *debug, uint32_t addr, uint32_t end_addr, addr_space_t space,
                                            int kind, int level, bool stops) {
     // calloc, so has_phys / has_phys_pages start clear ("no physical
-    // range"), matching set_logpoint.  This used to malloc and then assign
-    // 14 of the 16 fields by hand, leaving the physical range as heap garbage.
+    // range"), matching set_logpoint.
     logpoint_t *lp = calloc(1, sizeof(logpoint_t));
     if (!lp)
         return NULL;
@@ -1259,7 +1258,7 @@ static void split_disasm(const char *buf, char *mnem, size_t mnem_len, char *ops
 
 // The split text's buffers: the longest mnemonic the 68K decoder produces is
 // a 32-character trap name (_CaseAndMarkSensitiveEqualString, measured over
-// every opcode), which a 31-character cap used to truncate.
+// every opcode), which a 31-character cap would truncate.
 #define DISASM_MNEMONIC_MAX 48
 #define DISASM_OPERANDS_MAX 80
 
@@ -1281,10 +1280,8 @@ int debugger_disasm(char *buf, size_t buf_size, uint32_t addr) {
 
     // Format with address prefix.  Use snprintf to bound output: addr_str is
     // up to 39 chars, mnemonic up to 47, operands up to 79 — worst case
-    // ~160 bytes, larger than the 100-byte caller buffers historically used.
-    // dc19792 enlarged the inner operands buffer but missed callers; this
-    // bounds the final write so a complex full-extension-word instruction
-    // can't overflow.
+    // ~160 bytes, larger than a 100-byte caller buffer; this bounds the final
+    // write so a complex full-extension-word instruction can't overflow.
     // The mnemonic is padded to a 9-column field and then always followed by
     // a space, so a longer one (trap names run to 32 characters) pushes the
     // operands right instead of running into them.
@@ -1550,7 +1547,7 @@ bool debug_active(debug_t *debug) {
 }
 
 // ============================================================================
-// Configurable status line / prompt (IMP-308)
+// Configurable status line / prompt
 // ============================================================================
 
 // Process-wide (one prompt setting for every shell connection), written by
@@ -1570,7 +1567,7 @@ void debug_set_prompt_default(bool enabled) {
 }
 
 // ============================================================================
-// Logpoint management (IMP-604)
+// Logpoint management
 // ============================================================================
 
 // Releases a memory logpoint's page refcounts in the current machine's
@@ -2177,7 +2174,7 @@ static DEF_METHOD(bp_method_add) {
     addr_space_t space =
         (argc >= 3 && argv[2].kind == VK_ENUM && argv[2].enm.idx == 1) ? ADDR_SPACE_PHYSICAL : ADDR_SPACE_LOGICAL;
     // A condition that does not parse is refused before anything is added
-    // (it used to be stored and then read as true at every hit).
+    // (stored, it would read as true at every hit).
     const char *cond = (argc >= 2 && argv[1].kind == VK_STRING && argv[1].s && *argv[1].s) ? argv[1].s : NULL;
     if (cond) {
         value_t err = check_breakpoint_condition(cond);
@@ -2670,8 +2667,7 @@ static DEF_METHOD(debug_method_disasm) {
 
     // Either slot may be absent (VK_NONE), so read by kind rather than argc:
     // `disasm(20)` is a count, `disasm(0x400000, 20)` is address + count, and
-    // `disasm(count=20)` -- which used to fail with "missing argument
-    // 'addr_or_count'" -- is a count from the PC.
+    // `disasm(count=20)` is a count from the PC.
     uint32_t addr = dif->get_pc(dif->ctx);
     int64_t count = 16;
     bool have_first = argc >= 1 && argv[0].kind == VK_INT;
@@ -2953,12 +2949,12 @@ static DEF_METHOD(debug_method_step) {
     // Arm the same instruction budget `scheduler.run N` does and drive it
     // through scheduler_run_frame -- the loop the headless pump runs -- so
     // stepped time pulses VBL and consumes frame_cycles_left exactly as
-    // running does.  It used to call scheduler_run_instructions, which
-    // advanced cpu_cycles with the VBL line dead: N stepped instructions did
-    // not match N run ones.  Still synchronous, so `while cond { debug.step 1 }`
-    // works in the browser terminal too, where nothing pumps between
-    // statements; returning at once would need an asynchronous step, which
-    // does not exist yet.
+    // running does (scheduler_run_instructions would advance cpu_cycles with
+    // the VBL line dead, so N stepped instructions would not match N run
+    // ones).  Synchronous, so `while cond { debug.step 1 }` works in the
+    // browser terminal too, where nothing pumps between statements;
+    // returning at once would need an asynchronous step, which does not
+    // exist.
     if (!scheduler_run_with_budget(s, (uint64_t)count))
         return val_err("debug.step: instruction count too large");
     while (scheduler_is_running(s))
@@ -3170,7 +3166,7 @@ static DEF_METHOD(method_mac_globals_read) {
     default: {
         // Wider entries (KeyMap 16, EventQueue 10, FileVars 184, …) come
         // back as a byte buffer; the method's result slot is declared
-        // VK_ANY precisely so this branch is legal (issue #106).
+        // VK_ANY precisely so this branch is legal.
         uint8_t buf[256];
         if (sz <= 0)
             return val_err("debug.mac.globals.read: '%s' is a region marker with no size — "

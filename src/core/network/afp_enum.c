@@ -166,8 +166,8 @@ static enum_snapshot_t *enum_snapshot_lru(afp_enum_table_t *t, uint32_t session_
 
 // The slot a new listing goes in: the one this (session, volume, directory)
 // already has; the session's oldest when it holds its share; a free one; or
-// the oldest of all.  Slot 0 used to be evicted, whoever held it -- the
-// session's own listing from a moment before included.
+// the oldest of all -- never slot 0 regardless of who holds it, which could
+// be the session's own listing from a moment before.
 static enum_snapshot_t *enum_snapshot_slot(afp_enum_table_t *t, uint16_t session_id, uint16_t vol_id,
                                            uint32_t dir_cnid) {
     for (int i = 0; i < AFP_MAX_ENUM_SNAPSHOTS; i++) {

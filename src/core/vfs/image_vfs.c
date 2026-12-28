@@ -597,7 +597,7 @@ typedef enum {
     SYNTH_NONE = 0, // No synthetic suffix; treat whole path literally.
     SYNTH_FINF, // <file>/finf — 32-byte Finder info blob (existing).
     SYNTH_RSRC_DIR, // <file>/rsrc — directory enumerating resource types.
-    SYNTH_RSRC_RAW, // <file>/rsrc/_raw — raw fork bytes (previously /rsrc).
+    SYNTH_RSRC_RAW, // <file>/rsrc/_raw — raw fork bytes.
     SYNTH_RSRC_TYPE_DIR, // <file>/rsrc/<TYPE> — directory of IDs.
     SYNTH_RSRC_DATA, // <file>/rsrc/<TYPE>/<id> — resource bytes.
     SYNTH_RSRC_INFO, // <file>/rsrc/<TYPE>/<id>.info — JSON sidecar.

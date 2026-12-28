@@ -142,13 +142,11 @@ void object_root_reset(void) {
         object_detach(s_root->first_child);
     // Route through object_delete rather than freeing directly.
     //
-    // This path used to detach, release the Meta node and free() -- skipping
-    // object_fire_invalidators and the destructor hook, both of which
-    // object_delete runs.  The invalidator contract is the mechanism that
-    // makes a held node safe: a holder of a VK_OBJECT registers one on
-    // whatever VK_OBJECT it holds, and without the fire it keeps a `watched`
-    // pointer into freed memory and is never marked stale, so the next read
-    // dereferences it.  This was the one path that bypassed it.
+    // object_delete runs object_fire_invalidators and the destructor hook.
+    // The invalidator contract is the mechanism that makes a held node safe:
+    // a holder of a VK_OBJECT registers one on whatever VK_OBJECT it holds,
+    // and without the fire it keeps a `watched` pointer into freed memory and
+    // is never marked stale, so the next read dereferences it.
     //
     // Blast radius is small -- tests and process exit are the callers -- but
     // it is the contract, not an optimisation, and a path that opts out of it
@@ -413,14 +411,13 @@ void object_attach(struct object *parent, struct object *child) {
     // NOTE: two children of one parent sharing a name is always a bug, and a
     // silent one -- storage is head-push and find_attached_child() returns the
     // first match, so a duplicate shadows the original and every path through
-    // it addresses the wrong device.  The Q900/Q950 carried two SCSI buses
-    // both named "scsi" for a long time and nothing reported it.
+    // it addresses the wrong device, and nothing reports it.
     //
     // A GS_ASSERTF here would catch that class outright, and it cannot go in
     // yet: the checkpoint *restore* path constructs the new machine's objects
     // before tearing the outgoing machine's tree down, so every restore
     // transiently has two `memory`, `cpu`, `rtc`, `scsi`, ... under the same
-    // parent.  It is benign today (head-push means lookups resolve to the new
+    // parent.  It is benign (head-push means lookups resolve to the new
     // object, and the stale generation is detached immediately after -- the
     // overlap never exceeds one generation), but it makes the invariant
     // un-assertable.  Ordering restore as destroy-then-create is the
@@ -905,9 +902,8 @@ status_t object_validate_name(const char *name, char *err_buf, size_t err_size) 
 
 // A VK_ENUM table must be NULL-terminated: validate_slot and the tab completer
 // both walk one looking for the sentinel, so a table without it reads past its
-// own end.  Checking only [0] -- which is all this used to do -- catches an
-// absent table and misses an unterminated one, and three tables in the tree
-// were unterminated.
+// own end.  Checking only [0] would catch an absent table and miss an
+// unterminated one.
 //
 // The bound is generous: it exists so a malformed table is a validation
 // failure rather than a walk off the end, not to limit real enums.
@@ -1663,12 +1659,9 @@ node_t node_child(node_t n, const char *segment) {
     bool is_int = false;
     long long ival = 0;
     {
-        // One integer grammar, parse_integer_literal's.  This used to be
-        // strtoll(segment, &endp, 0) -- base 0, so a leading '0' meant OCTAL,
-        // while the bracket form `devices[010]` went through parse_int and
-        // read base 10.  So `devices.010` selected index 8 and
-        // `devices[010]` selected index 10, for the same object, and nobody
-        // writing a script could predict which grammar applied where.
+        // One integer grammar, parse_integer_literal's, the one the bracket
+        // form uses, so `devices.010` and `devices[010]` select the same index
+        // (strtoll base 0 would read the first as OCTAL).
         const char *q = segment;
         value_t iv = parse_integer_literal(&q);
         if (!val_is_error(&iv) && q && *q == '\0') {

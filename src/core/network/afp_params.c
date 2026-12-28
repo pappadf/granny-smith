@@ -265,10 +265,9 @@ bool afp_name_taken(vol_t *vol, const char *dir_rel, const char *name, const cha
 
 // Resolve `path` below `base_rel` (Inside AppleTalk 13-10): CNode names
 // separated by NUL bytes; a single NUL before the first name is ignored, and
-// each NUL beyond the first in a run climbs one level.  This used to copy the
-// pathname into a C string -- so everything after the first NUL was lost and
-// "sub\0file" named "sub" -- and split it on ':', '/' and '\\' instead, so a
-// Mac name holding a '/' became two host path elements.
+// each NUL beyond the first in a run climbs one level.  It is not a C string
+// ("sub\0file" is two names), and ':', '/' and '\\' are not separators (a Mac
+// name holding a '/' is one host path element).
 bool afp_walk_path(vol_t *vol, const char *base_rel, const afp_path_t *path, char *out, size_t out_len) {
     if (!out || out_len == 0)
         return false;

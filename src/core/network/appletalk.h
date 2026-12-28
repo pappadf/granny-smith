@@ -298,10 +298,9 @@ typedef struct {
 // Advertise `desc` through `*entry`: registered when *entry is NULL, updated in
 // place otherwise.  All or nothing: on failure -- the name is taken, the table
 // is full -- *entry and what it advertises are unchanged, so a service that
-// publishes a new name before storing it keeps the old one whole.  Renames
-// used to store the new name first (AFP, the printer: the tree showed a name
-// nobody could look up) or withdraw first (PPC: the port vanished).  0, or a negative errno
-// with nothing changed.
+// publishes a new name before storing it keeps the old one whole (storing
+// first would show a name nobody can look up; withdrawing first would make
+// the port vanish).  0, or a negative errno with nothing changed.
 int atalk_nbp_publish(atalk_nbp_entry_t **entry, const atalk_nbp_service_desc_t *desc);
 
 // Withdraw *entry, if published, and clear it.

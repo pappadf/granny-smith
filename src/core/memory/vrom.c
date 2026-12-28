@@ -10,7 +10,7 @@
 // candidate files (vrom_offer) before machine.boot; the card factories match
 // among the offers by content (vrom_offer_find via declrom_load_vrom_card).
 // Core never fabricates a path and never interprets a filename — a path is
-// only ever an opaque handle used to open the file.
+// only ever an opaque handle for opening the file.
 
 #include "vrom.h"
 #include "common.h"

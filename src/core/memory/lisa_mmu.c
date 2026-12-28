@@ -917,8 +917,7 @@ static void lisa_mmureg_write(lisa_mmu_t *m, const lisa_resolved_t *r, uint16_t 
 // instead, and on the Lisa only main memory has physical addresses: an
 // access that resolved to RAM is checked against its physical page too
 // (`r`), so a physical watch fires whichever context or alias reached it.
-// (This used to look at the logical page alone, so physical logpoints
-// never fired on the Lisa.)  The hook recomputes the physical address
+// The hook recomputes the physical address
 // itself (debug.c, through lisa_mmu_translate).
 static inline void lisa_logpoint_notify(uint32_t addr, unsigned size, uint32_t value, bool is_write,
                                         const lisa_resolved_t *r) {

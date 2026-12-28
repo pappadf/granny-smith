@@ -294,8 +294,8 @@ static int node_index(lua_State *L) {
     char path[OBJ_PATH_MAX];
     if (!child_path(L, nd->path, 2, path, sizeof path))
         return raise_text(L, lua_tostring(L, -1));
-    // One resolve, its result handed on: the probe used to resolve the path
-    // and push_path then resolved it again
+    // One resolve, its result handed on, so push_path does not resolve the
+    // path a second time
     node_t res = object_resolve(object_root(), path);
     if (lua_type(L, 2) == LUA_TSTRING && !node_valid(res)) {
         char keyed[OBJ_PATH_MAX];

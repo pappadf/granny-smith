@@ -375,7 +375,7 @@ static DEF_GETTER(rom_attr_loaded) {
 
 // The running machine's ROM identity, computed once per memory map: the ROM
 // of a running machine never changes, and identifying it sums up to 4 MiB
-// twice, which rom.id, rom.intact and rom.name each used to do per read.
+// twice, which rom.id, rom.intact and rom.name would each do per read.
 static struct {
     uint64_t serial; // the map it describes (memory_map_serial; 0: none)
     const rom_info_t *info;

@@ -2,7 +2,7 @@
 // Copyright (c) pappadf
 
 // checkpoint_machine.h
-// Process-global "current machine" identity used to root all per-machine
+// Process-global "current machine" identity, which roots all per-machine
 // checkpoint state under /opfs/checkpoints/<machine_id>-<created>/.
 
 #ifndef CHECKPOINT_MACHINE_H
@@ -28,7 +28,7 @@ int checkpoint_machine_set(const char *machine_id, const char *created);
 // machine has been set.
 const char *checkpoint_machine_dir(void);
 
-// Override the parent directory used to host machine subdirectories.  Default
+// Override the parent directory that hosts machine subdirectories.  Default
 // is "/opfs/checkpoints".  Test harnesses use this to redirect the entire
 // tree to a temp location.  Only before checkpoint_machine_set: once the
 // machine directory exists (and images may keep deltas in it) a new root is

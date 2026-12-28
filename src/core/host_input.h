@@ -122,8 +122,8 @@ const host_input_ops_t *system_input_controller(void **self);
 //
 // The one parser for the mouse.move / mouse.click `mode` argument, shared
 // across the machine boundary: the object methods in host_mouse.c validate
-// with it, and the machine side (system.c's system_input_mouse_*) decode with it.  It used to
-// exist twice, and the copies had already drifted apart in what they accepted.
+// with it, and the machine side (system.c's system_input_mouse_*) decode with
+// it, so both accept the same things.
 //
 //   "default" (or empty/NULL) -> MOUSE_ROUTE_DEFAULT  the machine's usual
 //                                path -- NOT the same operation everywhere:

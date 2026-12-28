@@ -1373,8 +1373,8 @@ static void ddp_in(atalk_conn_t *c, ddp_header_t *ddp, const uint8_t *buf, size_
         // AppleTalk Echo Protocol (Inside AppleTalk ch. 6): the Echoer listens
         // on socket 4, discards a packet with no data, and answers an Echo
         // Request (function 1) by sending it back with the function set to 2,
-        // Echo Reply.  It used to echo anything on any socket unchanged -- so a
-        // pinging client never saw a reply, only its own request coming back.
+        // Echo Reply, so a pinging client sees a reply rather than its own
+        // request coming back.
         if (ddp->dst_socket != 4) {
             atalk_drop(c, ATALK_DROP_UNHANDLED, "AEP on socket %u", (unsigned)ddp->dst_socket);
             break;

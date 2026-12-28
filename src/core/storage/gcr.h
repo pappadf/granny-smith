@@ -7,7 +7,7 @@
 // values (699 data values and the 24-bit rotate-add-xor checksum), and the
 // address field.  The one codec under the MOOF reader and writer
 // (image_moof.c), the IWM / SWIM track encoder and decoder (floppy_gcr.c)
-// and SWIM3's DMA stream (swim3_xfer.c), which used to carry three copies.
+// and SWIM3's DMA stream (swim3_xfer.c).
 
 #ifndef GCR_H
 #define GCR_H

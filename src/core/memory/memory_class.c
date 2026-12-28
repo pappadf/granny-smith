@@ -212,8 +212,8 @@ static DEF_METHOD(method_mem_translate) {
     uint32_t addr = (uint32_t)argv[0].u & g_address_mask;
     char buf[256];
     // An MMU that always translates, with no paging switch (the PowerPC MMU,
-    // the Lisa's segment MMU): its answer in the CPU's current state.  This
-    // used to report "mmu=off" and the address itself.
+    // the Lisa's segment MMU): its answer in the CPU's current state, never
+    // "mmu=off" and the address itself.
     const mem_translate_if_t *xif = memory_translate_if();
     if (xif && !xif->paging_on) {
         uint32_t pa = addr;
@@ -473,9 +473,9 @@ static DEF_METHOD(method_mem_peek_l) {
 
 // `memory.peek.bytes(addr, count)` — bulk byte read. Returns a
 // VK_BYTES blob of at most PEEK_BYTES_MAX bytes (more is refused, not
-// trimmed) so the bridge output slot can hold the JSON-encoded payload. Replaces the per-byte fan-out the debug UI's
-// memory pane used to do (128 separate gsEval calls → 128 bridge
-// round-trips → noticeable lag while stepping). One call now suffices.
+// trimmed) so the bridge output slot can hold the JSON-encoded payload. One
+// call serves the debug UI's memory pane, where a per-byte fan-out (128
+// separate gsEval calls → 128 bridge round-trips) lags while stepping.
 // One byte for peek.bytes with an explicit space.  "physical" reads the
 // physical page table; "logical" reads through the CPU's own translation on
 // every architecture -- the 68K MMU (or the Lisa's) inside

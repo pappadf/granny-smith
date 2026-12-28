@@ -120,8 +120,7 @@ static int read_vfs_file_all(const char *path, uint8_t **out, size_t *out_len) {
 // and Finder Info (if any) as a sibling AppleDouble "._<name>" header file.
 // Sources with neither leave `dst` a clean single stream.  Returns 0 on success
 // (including the no-fork case) or a negative errno; a fork that exists but
-// cannot be preserved is a hard error, since silent loss is the bug being
-// fixed.
+// cannot be preserved is a hard error, never a silent loss.
 static int maybe_write_fork_sidecar(const char *src, const char *dst, struct cp_stats *s) {
     char rsrc_path[VFS_PATH_MAX], finf_path[VFS_PATH_MAX];
     snprintf(rsrc_path, sizeof(rsrc_path), "%s/rsrc/_raw", src);

@@ -339,8 +339,8 @@ static value_t parse_literal(const char **p, const char *const *enum_table, size
         return parse_string_literal(p);
 
     // Literal keywords (reserved words; cannot be shadowed). `on`/`off`/
-    // `yes`/`no` are no longer global literals — bool-typed slots coerce
-    // those strings in validate_slot instead.
+    // `yes`/`no` are not global literals — bool-typed slots coerce those
+    // strings in validate_slot.
     {
         const char *r;
         if ((r = match_keyword(q, "true"))) {

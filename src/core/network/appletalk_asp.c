@@ -6,10 +6,9 @@
 // end, on ATP.  Sessions, tickle expiry, attentions, and the two-transaction
 // SPWrite; what a command means is the client's business (appletalk_asp.h).
 //
-// This lived inside appletalk.c and called the AFP server by name: the one
-// place in the stack where the transport depended on the application above
-// it.  It now has ADSP's shape -- a client registered by the layer above -- so
-// ASP can be driven, and tested, without AFP.
+// It has ADSP's shape -- a client registered by the layer above -- so the
+// transport does not depend on the application above it, and ASP can be
+// driven, and tested, without AFP.
 //
 // Every packet but GetStatus and OpenSess names its session by the one-byte
 // session id in ATP user byte 1 (Inside AppleTalk Fig. 11-10).  The session is
@@ -264,9 +263,8 @@ static bool sess_id_in_use(uint32_t id, const void *ctx) {
 // The session a packet from `ddp` names by `sess_id`.  The id is one byte by
 // spec ("a unique (per SLS) 1-byte session ID", 11-24): it is allocated unique
 // among live sessions, and a packet must come from the node that opened the
-// session.  It used to be the low byte of a 16-bit counter, so two live
-// sessions 256 opens apart shared it, and any node could drive any session by
-// guessing one byte.
+// session, so no two live sessions share an id and no node can drive another's
+// session by guessing one byte.
 static asp_session_t *asp_find(asp_link_t *link, uint8_t sess_id, const ddp_header_t *ddp) {
     if (!link)
         return NULL;
@@ -624,9 +622,8 @@ static const atp_request_callbacks_t s_asp_wc_callbacks = {
 
 // SPWrite: hold the command, fetch the data with a WriteContinue, answer when
 // it is in.  One write per session at a time; a second one while the first
-// waits is answered with an error rather than dropped.  There used to be one
-// pending write for the whole server: a second session's Write got no reply
-// at all, and its XO entry swallowed the retransmissions for 30 s.
+// waits is answered with an error rather than dropped (a dropped Write gets
+// no reply at all, and its XO entry swallows the retransmissions for 30 s).
 static void asp_write(asp_session_t *s, const ddp_header_t *ddp, const atp_packet_t *atp) {
     const uint8_t *cmd = atp->data;
     int cmd_len = atp->data_len;
@@ -696,9 +693,9 @@ static void asp_write(asp_session_t *s, const ddp_header_t *ddp, const atp_packe
 
 // === The server socket ===========================================================
 
-// SPGetStatus: the service status block, whatever the request carried.  It
-// used to hand a GetStatus that carried data to the AFP dispatcher as a
-// command from session 0 -- a second, session-free command channel.
+// SPGetStatus: the service status block, whatever the request carried.  A
+// GetStatus that carries data is not an AFP command (that would be a second,
+// session-free command channel).
 static void asp_get_status(asp_service_t *svc, const ddp_header_t *ddp, const atp_packet_t *atp) {
     LOG(3, "ASP GetStatus: request from node=%u socket=%u", ddp->llap.src, ddp->src_socket);
     uint8_t *block = NULL;
@@ -707,8 +704,7 @@ static void asp_get_status(asp_service_t *svc, const ddp_header_t *ddp, const at
         (svc->client && svc->client->get_status) ? svc->client->get_status(svc->client_ctx, &block, &block_len) : -1;
     static const uint8_t zero[4] = {0, 0, 0, 0};
     // A block longer than one packet goes out in as many as the request has
-    // room for (asp_reply logs a block cut short); it used to be clamped to
-    // one packet without a word.
+    // room for (asp_reply logs a block cut short).
     size_t max_len = (size_t)ATP_MAX_RESPONSE_FRAGMENTS * ATP_MAX_ATP_PAYLOAD;
     if (rc == 0 && block && block_len > max_len)
         LOG(1, "ASP GetStatus: status block of %zu bytes cut to %zu", block_len, max_len);
@@ -720,8 +716,7 @@ static void asp_get_status(asp_service_t *svc, const ddp_header_t *ddp, const at
 // OpenSess: user bytes [4, WSS, version]; the reply's are [SSS, SessID, error]
 // (Inside AppleTalk 11-26).  A refusal is by the spec's codes: BadVersNum for
 // a version other than 1.0, ServerBusy when the table is full or the client
-// will not take the session (the AFP server is disabled).  A full table used
-// to answer "1", no ASP code at all.
+// will not take the session (the AFP server is disabled).
 static void asp_open_session(asp_link_t *link, asp_service_t *svc, const ddp_header_t *ddp, const atp_packet_t *atp) {
     uint8_t wss = atp->user[1];
     uint16_t version = RD_BE16(&atp->user[2]);
@@ -902,8 +897,8 @@ static void asp_in(const ddp_header_t *ddp, atp_packet_t *atp, void *ctx) {
         switch (func) {
         case ASP_COMMAND:
         case ASP_WRITE:
-            // A command on a session that is not open is answered, not run.
-            // It used to run as "session 0", with no login.
+            // A command on a session that is not open is answered, not run
+            // (as a "session 0" with no login).
             LOG(2, "ASP: function %u for unknown session 0x%02X from node %u", func, atp->user[1], ddp->llap.src);
             asp_reply_result(ddp, atp, AFPERR_SessClosed, NULL, 0);
             return;

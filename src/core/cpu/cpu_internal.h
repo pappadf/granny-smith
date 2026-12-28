@@ -1449,11 +1449,11 @@ static inline void write_sr_state(cpu_t *restrict cpu, uint16_t sr) {
         // to user, or MOVE/ANDI to SR).  The Lisa segment MMU keys the active
         // translation context off whether g_active_read is the supervisor table
         // (supervisor mode forces context 0) or the user table (use the latched
-        // process context).  The 68030 path switches these above; the 68000 path
-        // previously omitted it, so user code resumed after an RTE kept running
-        // through the supervisor view — forced to context 0 — and a process's
-        // private code segment (mapped only in its own domain) faulted forever
-        // (e.g. SYSTEM.SHELL's segment 24).  For machines with no MMU the two
+        // process context).  The 68030 path switches these above.  Without the
+        // switch, user code resumed after an RTE keeps running through the
+        // supervisor view — forced to context 0 — and a process's private code
+        // segment (mapped only in its own domain) faults forever (e.g.
+        // SYSTEM.SHELL's segment 24).  For machines with no MMU the two
         // tables hold identical entries, so this is a no-op there.
         if ((bool)new_s != old_s)
             cpu_select_soa(new_s);
@@ -1570,19 +1570,18 @@ static inline void f_trap(cpu_t *restrict cpu, uint16_t opcode) {
     //   - Bus timeout → exception_bus_error (the same-PC-halt heuristic, which
     //     genuine stuck fetch loops / RAM probes rely on for double-fault→reset).
     //
-    // Routing PMMU instruction-fetch faults through the non-retry path was the
-    // IIfx 8bpp hang: under the WASM/RAF VBL timing the init text page wasn't
-    // resident on the first RTE retry, the second same-PC fetch fault was
-    // mis-detected as a double bus error → HALT → GLU reset → POST → SCC poll.
-    // (Headless scheduler.run happened to have the page ready on retry, so it
-    // booted — masking the bug.)  See memory project_iifx_aux_8bpp_scc_iop_hang.
+    // Routing PMMU instruction-fetch faults through the non-retry path would
+    // hang a timing-dependent boot: if the page is not resident on the first
+    // RTE retry, the second same-PC fetch fault is mis-detected as a double
+    // bus error → HALT → reset (the IIfx at 8 bpp under the browser's VBL
+    // timing).
     // A PMMU fault on a LATER word of the instruction -- an extension word on
     // the next, not-yet-mapped page -- also wins over the line-F trap: the
     // decoder saw the faulted fetch's all-ones word and took it for an
-    // invalid encoding.  Taking the trap anyway entered supervisor state with
-    // the fault still pending, and the epilogue then delivered it as a
-    // supervisor fault at a user PC: Linux oopsed ("Bad PC value") in xfwm4
-    // on an FPU instruction straddling a page boundary on a 68040.
+    // invalid encoding.  Taking the trap anyway would enter supervisor state
+    // with the fault still pending, and the epilogue would deliver it as a
+    // supervisor fault at a user PC (Linux's "Bad PC value" on an FPU
+    // instruction straddling a page boundary on a 68040).
     if (__builtin_expect(g_bus_error_pending, 0) && g_bus_error_is_pmmu && g_bus_error_address != cpu->instruction_pc &&
         g_bus_error_address - cpu->instruction_pc < 22u) {
         g_bus_error_pending = false;

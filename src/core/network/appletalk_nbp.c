@@ -67,10 +67,8 @@ static const char *nbp_function_name(int function) {
 }
 
 // The wire packs function and tuple count into one byte, four bits each.
-// They were `int : 4` bit-fields here, which gcc and clang make signed: a count
-// of 8..15 read back as -8..-1, so an inbound packet with eight or more tuples
-// was dropped whole and a reply carrying exactly eight said "8" and carried
-// none.  The struct never touches the wire; plain bytes.
+// Not `int : 4` bit-fields, which gcc and clang make signed: a count of 8..15
+// would read back as -8..-1.  The struct never touches the wire; plain bytes.
 typedef struct {
     uint8_t function;
     uint8_t tuple_count;

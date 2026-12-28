@@ -51,7 +51,7 @@ LOG_CLASS(scheduler);
 // Fallback clock, used only until a machine calls scheduler_set_frequency().
 // Every machine's scheduler is built with hw_profile_t.freq (its build
 // parameters, scheduler_params_t), so no machine's timing
-// depends on this value any more.  It stays for the unit-test harness, which
+// depends on this value.  It is for the unit-test harness, which
 // builds a scheduler with no profile behind it.
 #define MAC_CPU_FREQUENCY 7833600.0
 #define MAX_SANE_EVENTS   10000 // upper bound for event queue length sanity checks
@@ -721,7 +721,7 @@ struct scheduler *scheduler_init(struct object *node) {
 
     // Source = the scheduler itself; run_stop_event depends on it.
     s->ev_run_stop = scheduler_new_unsaved_event_type(s, s, "run_stop", run_stop_event);
-    // VBL is no longer a scheduler event: every target injects it imperatively
+    // VBL is not a scheduler event: every target injects it imperatively
     // via scheduler_run_frame() (see scheduler_main_loop / the headless pump),
     // so no 'vbl_tick' event type is registered and none is ever checkpointed.
 
@@ -1444,11 +1444,10 @@ int scheduler_count_events(const struct scheduler *s, sched_event_t ev) {
 // Read-only, and the same walk has_event does.
 //
 // keyboard.type needs it: each call paces its transitions one spacing apart
-// and has to start after whatever a previous call left in flight.  That
-// instant used to be a shadow field in adb_t, which meant the answer lived in
-// two places and only one of them was per-machine.  Asking the queue cannot
-// drift, and it survives a checkpoint restore for free -- the events are
-// restored, so the answer is too.
+// and has to start after whatever a previous call left in flight.  Asking
+// the queue, rather than keeping a shadow field, cannot drift, and it
+// survives a checkpoint restore for free -- the events are restored, so the
+// answer is too.
 double scheduler_last_event_ns(struct scheduler *restrict s, sched_event_t ev) {
     GS_ASSERT(s != NULL);
 
@@ -1900,7 +1899,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // event the instruction just ran past (one-instruction overshoot,
         // allowed above) would otherwise stay queued behind cpu_cycles --
         // a stopped machine with a head event in the past, which every
-        // strict check below and the next run's entry check reject (#419).
+        // strict check below and the next run's entry check reject.
         // It is also the state the next instruction runs in, so a breakpoint
         // condition or a logpoint message sees what the CPU will see.
         process_event_queue(s, s->saved.cpu_cycles);
@@ -1961,10 +1960,10 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
 // Pulsing per call is what a run loop naturally does when every frame runs to
 // completion, but `scheduler.run N` (small N), a breakpoint and a daemon
 // client sending mid-run all end a frame early — and re-pulsing then hands the
-// guest a 60 Hz tick it never earned.  Driving the emulator in 1000-instruction
-// steps used to run guest time ~600x fast, which perturbs exactly the timing-
-// sensitive guest code an instruction-stepped debug session is trying to
-// observe.  frame_cycles_left carries the unfinished remainder.
+// guest a 60 Hz tick it never earned (1000-instruction steps would run guest
+// time ~600x fast, perturbing exactly the timing-sensitive guest code an
+// instruction-stepped debug session is trying to observe).
+// frame_cycles_left carries the unfinished remainder.
 void scheduler_run_frame(struct scheduler *restrict s, const host_pacing_t *pacing) {
     GS_ASSERT(s != NULL);
     scheduler_apply_pacing(s, pacing);

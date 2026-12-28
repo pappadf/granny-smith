@@ -1025,7 +1025,7 @@ bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) 
 // says.
 //
 // A NULL bus is refused: the Lisa has no SCSI at all, and `hd=` on a Lisa
-// used to hand NULL to scsi_add_device and crash the harness.
+// must not hand NULL to scsi_add_device.
 static bool attach_scsi_image(struct config *config, struct scsi *bus, image_kind_t kind, const char *what,
                               const char *filename, int scsi_id) {
     if (!bus) {

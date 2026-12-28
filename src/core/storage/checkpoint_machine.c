@@ -85,19 +85,14 @@ int checkpoint_machine_set(const char *machine_id, const char *created) {
             s_machine_created, machine_id, created);
         return -EINVAL;
     }
-    // Every failure below rolls the identity back.
-    //
-    // It used to assign the globals FIRST and then return -1 from four later
-    // points with them populated and s_machine_dir unset -- after which the
-    // "at most once per process" guard above rejected every subsequent call.
-    // So a transient OPFS mkdir failure left the process with no machine
-    // directory and no way to establish one: quick checkpoints and image
-    // deltas disabled for the session, behind a single level-1 log line, and
-    // the documented recovery is a page reload.
+    // Every failure below rolls the identity back, so the "at most once per
+    // process" guard above does not lock a transient OPFS mkdir failure in
+    // (no machine directory, quick checkpoints and image deltas disabled for
+    // the session).
     //
     // A directory set verbatim (checkpoint_machine_set_dir, headless
-    // --checkpoint-dir) is replaced by the identity's own; it was overwritten
-    // without being freed.  Keep it until the new one exists.
+    // --checkpoint-dir) is replaced by the identity's own, and freed.  Keep
+    // it until the new one exists.
     char *prev_dir = s_machine_dir;
     s_machine_dir = NULL;
     s_machine_id = gs_strdup(machine_id);
@@ -398,7 +393,7 @@ int system_background_checkpoint(const char *reason) {
 // sequence-numbered *.checkpoint / *.pending / *.complete files, plus the
 // image deltas and journals of the discarded state: a delta the checkpoint
 // no longer refers to can never be reached again, and each session left
-// one behind, a disk-sized file the browser's site data hid (#149).  The
+// one behind, a disk-sized file the browser's site data hides.  The
 // machine directory itself is left in place.
 static int clear_checkpoint_files(void) {
     const char *dir_path = checkpoint_machine_dir();

@@ -113,7 +113,7 @@ static bool aux_write_uint8(uint32_t va, uint8_t value) {
     return memory_phys_write8(pa, value);
 }
 
-// Same as aux_write_uint16 but for an 8-bit read (used to sample CrsrCouple).
+// Same as aux_write_uint16 but for an 8-bit read (it samples CrsrCouple).
 // Returns false (and leaves *out untouched) if the page isn't mapped.
 static bool aux_read_uint8(uint32_t va, uint8_t *out) {
     uint32_t pa = 0;

@@ -41,15 +41,8 @@ static DEF_METHOD(checkpoint_method_clear) {
 
 // `checkpoint.load([path])` — load the named checkpoint file or, when path is
 // omitted/empty, auto-load the latest valid checkpoint for the active machine.
-//
-// This used to build a fake argv[] and hand it to cmd_load_checkpoint, the
-// retired command shape, which then string-matched its way back out.  That was
-// the last place the pre-object-model command layer was load-bearing, and it
-// carried a live collision: cmd_load_checkpoint tested argv[1] against the
-// literal "probe", and argv[1] is where this method put the user's path -- so
-// `checkpoint.load("probe")` ran a probe instead of loading a file called
-// probe.  `checkpoint.probe()` above has been the real entry point all along,
-// so that string-match was vestigial -- reachable, but only by accident.
+// A path is only ever a path: `checkpoint.load("probe")` loads a file called
+// probe (the probe is `checkpoint.probe()` above).
 static DEF_METHOD(checkpoint_method_load) {
     const char *path = (argc >= 1 && argv[0].s && *argv[0].s) ? argv[0].s : NULL;
     checkpoint_quick_wait(); // load the file the publish in flight is about to complete

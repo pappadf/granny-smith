@@ -310,7 +310,7 @@ int image_read_bytes(image_t *img, uint64_t off, void *buf, size_t n);
 // keeps it open for as long as the source lives.
 source_t *image_source(image_t *img);
 
-// Returns the full path+name used to open the image
+// Returns the full path+name the image was opened by
 const char *image_get_filename(const image_t *image);
 
 // Write a blank image of `size` zero bytes as UDIF (udif_writer.h): one zero

@@ -150,10 +150,9 @@ static void push_match(struct completion *out, const char *cand, const char *pre
     }
     // strncmp, not strncasecmp: the completer is a VIEW of the resolver, and
     // the resolver matches case-sensitively (class_find_member uses strcmp,
-    // and alias.c's comment records that member names are case-sensitive).
-    // Typing `MACH<Tab>` used to offer `machine`, which then failed to
-    // resolve -- and this function's own dedup below was already
-    // case-sensitive, so it disagreed with itself.
+    // and alias.c's comment records that member names are case-sensitive),
+    // so `MACH<Tab>` does not offer `machine`, which would fail to resolve.
+    // The dedup below is case-sensitive too.
     size_t plen = prefix ? strlen(prefix) : 0;
     if (plen && strncmp(cand, prefix, plen) != 0)
         return;

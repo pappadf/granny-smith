@@ -209,8 +209,7 @@ static void cpu_pmmu_general(cpu_t *cpu, uint16_t opcode) {
 //   3. SR = $2700, VBR = 0, caches/MMU cleared
 // The CPU half of a reset, and only that half: everything inside the package.
 // MC68030 User's Manual §5.2.1.  Exported because level 2 -- machine.reset(),
-// the reset button, Cuda CMD_RESET -- is "bus_reset plus this", and the Cuda
-// path used to do neither on a 68k machine.
+// the reset button, Cuda CMD_RESET -- is "bus_reset plus this".
 //
 // The caller must have asserted the bus reset FIRST: the vectors are read from
 // $00000000, which is ROM only while the overlay is armed, and re-arming the
@@ -243,19 +242,17 @@ void cpu_reset_to_vector_68030(cpu_t *restrict cpu) {
     cpu->last_bus_error_pc = 0;
     g_bus_error_pending = false;
     // The PMMU is INSIDE the 68030, so its reset belongs here and not on the
-    // board's /RESET net.  The family bus_reset handlers used to clear it --
-    // the 68k board reset took an `mmu` argument for exactly this -- which put
-    // CPU-internal state on the wrong side of the package boundary, the only
-    // line the hardware actually draws.  The 68040 equivalent was already on
-    // this side, in cpu_hardware_reset_040.
+    // board's /RESET net: the package boundary is the only line the hardware
+    // actually draws.  The 68040 equivalent is on this side too, in
+    // cpu_hardware_reset_040.
     //
     // MC68030 UM 3rd ed. §9.2.2: "When the MC68030 is reset by the assertion
     // of the RESET signal, the E bits of the TC and TTx registers are
-    // cleared, disabling address translation."  TT0/TT1 used to survive: a
-    // guest that had set up transparent translation (System 7 in 32-bit mode
-    // on a IIci) kept it across a reset, so the ROM's next pass ran with I/O
-    // windows mapped that a cold machine does not have, jumped through a word
-    // of RAM-test fill ($AAAAAAAA) and double-faulted into a reset loop.
+    // cleared, disabling address translation."  TT0/TT1 must not survive: a
+    // guest that set up transparent translation (System 7 in 32-bit mode on a
+    // IIci) would keep it across a reset, so the ROM's next pass would run
+    // with I/O windows mapped that a cold machine does not have, jump through
+    // a word of RAM-test fill ($AAAAAAAA) and double-fault into a reset loop.
     mmu_state_t *mmu = (mmu_state_t *)cpu->mmu;
     if (mmu_is_68851(mmu)) {
         // A 68020's MC68851 sits on the same reset as the CPU; its own rules

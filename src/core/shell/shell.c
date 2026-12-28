@@ -134,8 +134,7 @@ static void format_cell(const value_t *v, char *buf, size_t buf_size) {
 
 // A VK_LIST whose elements are all objects of one class prints as a
 // table — columns from the class's attributes. This is what lets
-// `debug.breakpoints.entries` at the prompt render the same table the
-// retired `list` methods used to print. Returns false when the list
+// `debug.breakpoints.entries` at the prompt render as a table. Returns false when the list
 // isn't table-shaped (caller falls back to inline list rendering).
 static bool try_print_object_table(const value_t *v) {
     if (v->kind != VK_LIST || v->list.len == 0)

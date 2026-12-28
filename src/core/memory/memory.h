@@ -29,9 +29,8 @@
 // for every width, loads and stores; on wasm the only delta is that the
 // alignment hint becomes honest (p2align=0) instead of a false claim of
 // natural alignment.  These are common.h's RD_BE*/WR_BE* under the name that
-// marks a guest-memory access: one family, one expansion.  (They used to
-// route through static inline memory_load_host* helpers; gcc and emcc both
-// inline those at -Og, but the macros need no such reliance.)
+// marks a guest-memory access: one family, one expansion.  (Macros, not
+// static inline helpers, so nothing relies on the compiler inlining at -Og.)
 #define LOAD_BE8(p)  (*(const uint8_t *)(p))
 #define LOAD_BE16(p) RD_BE16(p)
 #define LOAD_BE32(p) RD_BE32(p)
@@ -760,11 +759,9 @@ extern bool g_user_soa_reserved;
 // released, a host region registered, or a logpoint installed or removed.
 // CPU-side fetch caches (g_ftlb, the PowerPC core's fetch window) hold raw
 // HOST POINTERS that bypass the SoA arrays, so zeroing an SoA entry is not
-// enough to evict them.
-// It used to be named g_mem_fastpath_changed and was fired only from the four
-// logpoint sites, which left those caches holding pointers into a window that
-// had since been remapped.  Called with g_mem_logical_xlate_ctx (the hooks'
-// ctx, the CPU).
+// enough to evict them; firing on logpoint changes alone would leave those
+// caches holding pointers into a window that has since been remapped.
+// Called with g_mem_logical_xlate_ctx (the hooks' ctx, the CPU).
 extern void (*g_mem_map_changed)(void *ctx);
 
 // Current-context logical→physical translation for machines whose data

@@ -2,8 +2,8 @@
 // Copyright (c) pappadf
 
 // host_vfs.c
-// libc-backed VFS backend.  Every method wraps the POSIX call the shell
-// used to invoke directly before the VFS existed.  File I/O uses
+// libc-backed VFS backend.  Every method wraps the matching POSIX call.
+// File I/O uses
 // pread-on-fd so vfs_read can accept arbitrary offsets without seek races.
 
 #include "vfs.h"

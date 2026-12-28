@@ -92,7 +92,7 @@ struct host_input {
 };
 
 // A keyboard.type() key transition coming due.  The payload is an ADB
-// keycode and a direction bit, which is all a transition is now that key
+// keycode and a direction bit, which is all a transition is, since key
 // identity is machine-independent (machine_profile.h).
 static void host_typed_key(void *source, uint64_t data) {
     host_input_t *hi = (host_input_t *)source;
@@ -120,12 +120,9 @@ static host_input_t *hi_from(struct object *self) {
 // Shared arg decode for press/down/up: a key NAME or an ADB raw keycode.
 // Both resolve to an ADB keycode here, once, because that is the model's
 // universal key identity -- see machine_profile.h's input_key.  Families
-// never see a name, and an integer means the same key on every machine.
-//
-// It used to render the integer back into "0x%02x" and hand the string down
-// for each machine to re-parse, which is how `keyboard.press 0xC8` came to
-// mean an ADB keycode on a Mac and a raw COPS wire byte on a Lisa.  The wire
-// form has its own method now (`keyboard.raw`).
+// never see a name, and an integer means the same key on every machine
+// (`keyboard.press 0xC8` is an ADB keycode on a Lisa too).  The wire form
+// has its own method (`keyboard.raw`).
 static int keyboard_arg_keycode(const value_t *arg) {
     if (arg->kind == VK_STRING)
         return arg->s ? host_keymap_name_to_adb(arg->s) : -1;

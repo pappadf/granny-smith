@@ -7,8 +7,8 @@
 // saving it to and restoring it from a checkpoint (which is a replace: the
 // restored machine is built in place of the running one).  Machine-specific
 // construction lives in the machine's family (src/machines/), reached
-// through the build engine.  What used to live here too is in its own
-// subsystem's file: host input (host_input.c), the display a machine shows
+// through the build engine.  The neighbouring subsystems have their own
+// files: host input (host_input.c), the display a machine shows
 // (display_class.c), its media (storage/media.c), the
 // checkpoint directory's files and quick-save policy
 // (storage/checkpoint_machine.c), process start-up (core_init.c), the ROM's
@@ -92,18 +92,11 @@ static bool s_building;
 // CMD_RESET, a double bus fault.  Bus reset plus the CPU back to its vector,
 // which is the entire difference from level 1.
 //
-// The two callers of the old
-// system_hardware_reset() had incompatible expectations: cpu_hardware_reset()
-// called it and then reset the CPU itself, while cuda_reset_event() called it
-// ALONE.  That was survivable on PDM and TNT only because their board reset
-// handlers happened to call ppc_reset() from inside the bus half.  On the AV
-// families nothing reset the 68040 at all, so a guest Cuda CMD_RESET -- which
-// is how System 7.5 restarts an AV machine -- re-armed the ROM overlay and
-// left the CPU executing from wherever it was: RAM yanked out from under
-// $00000000 with the machine still running.
-//
-// One entry point now does both halves, in the order the hardware imposes:
-// the overlay must be back before the vectors at $0/$4 are read.
+// One entry point does both halves, in the order the hardware imposes: the
+// overlay must be back before the vectors at $0/$4 are read.  The bus half
+// alone would leave the CPU executing from wherever it was (a guest Cuda
+// CMD_RESET is how System 7.5 restarts an AV machine): RAM yanked out from
+// under $00000000 with the machine still running.
 // The CPU to its reset vector: the 68k cores fetch SSP and PC from the ROM,
 // the PowerPC goes to its reset state.  The CPU half of a warm reset (level
 // 2); a power-on's is the CPU's own, taken when it next runs.
@@ -784,7 +777,7 @@ static status_t checkpoint_save(const char *filename, checkpoint_kind_t kind, co
 
     double elapsed_ms = host_time_ms() - start_time;
     // Ambient by default — the browser's background auto-saves land here
-    // every ~15 s and used to spam the terminal. `log.set class=checkpoint level=2`
+    // every ~15 s, too often for the terminal. `log.set class=checkpoint level=2`
     // restores the line; the status bar gets its own push (em_main.c).
     LOG_CLASS_OBJ(checkpoint, NULL, 2, "Checkpoint saved to %s (%.2f ms)", filename, elapsed_ms);
     return STATUS_OK;

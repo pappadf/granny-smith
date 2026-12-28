@@ -46,7 +46,7 @@
 LOG_USE_CLASS(atalk_afp);
 
 // The status block's Machine Type: what a real server reports (the hardware
-// it runs on), not the emulator's name, which it used to put on the wire.
+// it runs on), not the emulator's name.
 #define AFP_MACHINE_TYPE "Macintosh"
 
 // AFP versions we speak.  "AFPVersion 2.1" is only advertised because every
@@ -696,7 +696,7 @@ static size_t write_pstr(uint8_t *dst, const char *cstr) {
 
 // Flags word we advertise.  Every bit here is backed by an implementation:
 // FPCopyFile is dispatched, FPChangePassword is not, and server messages are
-// live now that FPGetSrvrMsg and ASP Attention exist.
+// live through FPGetSrvrMsg and ASP Attention.
 static uint16_t afp_srvr_flags(void) {
     return (uint16_t)(AFP_SRVR_FLAG_COPYFILE | AFP_SRVR_FLAG_SERVERMESSAGES | AFP_SRVR_FLAG_NOSAVEPWD);
 }

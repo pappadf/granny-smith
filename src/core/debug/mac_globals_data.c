@@ -59,7 +59,7 @@ const mac_global_info_t mac_global_vars[] = {
     {"Ticks",              0x016A, 4,   "System ticks since startup"                                 },
     {"MBTicks",            0x016E, 4,   "Tick count at last mouse down event"                        },
     {"MBState",            0x0172, 1,   "Current state of the mouse button"                          },
-    // One byte: KeyMap starts at $0174 (this entry used to claim 4 bytes).
+    // One byte: KeyMap starts at $0174.
     {"Tocks",              0x0173, 1,   "Lisa sub-tick count"                                        },
     {"KeyMap",             0x0174, 16,  "Bitmap of the keyboard state"                               },
     {"KeypadMap",          0x017C, 4,   "Bitmap of the numeric keypad state"                         },

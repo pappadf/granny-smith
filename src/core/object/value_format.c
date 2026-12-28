@@ -99,9 +99,8 @@ void value_format(const value_t *v, value_format_mode_t mode, vbuf_t *out) {
         return;
 
     case VK_INT:
-        // VFLAG_HEX is honoured in every text mode: format_value_print used to
-        // ignore it for VK_INT while format_scalar_inline honoured it, so the
-        // same attribute rendered two ways.  Hex shows the two's-complement
+        // VFLAG_HEX is honoured in every text mode, so an attribute renders
+        // one way everywhere.  Hex shows the two's-complement
         // bit pattern at the value's width (-1 at width 4 is 0xffffffff).
         // In JSON a hex-flagged integer of either kind is one shape: a
         // string holding that same text ("0x1f"), since 0x1f is no JSON

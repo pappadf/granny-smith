@@ -2,9 +2,8 @@
 // Copyright (c) pappadf
 
 // api.c
-// Public entry point: object_eval. The former gs_inspect and gs_complete
-// entry points were folded into the object model itself — schema is now
-// reached via `<path>.meta.*` and tab-completion via
+// Public entry point: object_eval. Schema is reached through the object model
+// itself, via `<path>.meta.*`, and tab-completion via
 // `object_eval("shell.complete", [...])`.
 
 #include "api.h"

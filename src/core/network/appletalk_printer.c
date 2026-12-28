@@ -535,8 +535,7 @@ static void pap_log_session_state(pap_link_t *pap, const char *tag) {
 // Returns a readable label for a PAP function code or NULL when unknown.
 // The spec's names (Inside AppleTalk, PAP).  SendData runs both ways: the
 // printer sends it to read the job, and the workstation sends it to read
-// the printer's output (query answers, the job's status text); the trace
-// used to call the second "StatusRead", a name the spec does not have.
+// the printer's output (query answers, the job's status text).
 static const char *pap_func_name(uint8_t func) {
     switch (func) {
     case PAP_FUNC_OPEN:

@@ -433,10 +433,10 @@ static inline void logpoint_notify_device(uint32_t addr, unsigned size, uint32_t
 // the caller resolved it); `off` is the device-relative offset it dispatches.
 // A device that does not implement one access width is decoded a byte at a
 // time, which is what a real bus does for a peripheral that only claims the
-// byte lanes.  These dispatches used to call the width handler unconditionally:
-// a device page whose write_uint16 is NULL then jumped to address 0 and took
-// the HOST down, reachable from ordinary guest state -- a crashed 68000 guest
-// pushing an exception frame with a garbage A7 lands on exactly such a page.
+// byte lanes.  Calling the width handler unconditionally would jump to
+// address 0 on a device page whose write_uint16 is NULL and take the HOST
+// down, reachable from ordinary guest state -- a crashed 68000 guest pushing
+// an exception frame with a garbage A7 lands on exactly such a page.
 // Composing is both the safe answer and the hardware-shaped one.  Slow path
 // only; the fast path never reaches a device page.
 // The interface contract's composition (memory.h, memory_iface_*) over a
@@ -576,12 +576,10 @@ void memory_signal_bus_error(uint32_t addr, bool write) {
 //
 // `size` is a compile-time constant at every call site, so every `size ==`
 // test and the whole in-page guard fold away: the three generated functions
-// come out within a few instructions of the hand-written ones they replace,
-// with no new out-of-line call.  The FAST path is unaffected either way --
-// it never CALLS these, it falls out to them through a tail branch.
-//
-// These six slow paths carried ~60-75% duplicated logic, which is why a fix
-// here historically had to be made six times over.
+// come out within a few instructions of hand-written ones, with no
+// out-of-line call.  The FAST path is unaffected either way -- it never
+// CALLS these, it falls out to them through a tail branch.  One body means a
+// fix here is made once, not six times.
 static inline __attribute__((always_inline)) uint32_t load_be_n(const uint8_t *p, unsigned size) {
     return size == 1 ? LOAD_BE8(p) : size == 2 ? LOAD_BE16(p) : LOAD_BE32(p);
 }
@@ -1390,9 +1388,8 @@ static inline __attribute__((always_inline)) uint32_t read_slow_n(uint32_t addr,
     if (size == 1 || (in_page && !pe->host_rd && !pe->dev)) {
         // Nothing answered.  Inside the board's bus-error window the watchdog
         // fires; outside it the bus floats to the pull-ups and reads $FF.  The
-        // window used to be consulted only on the transparent-translation path,
-        // so with the MMU disabled -- most of POST -- an unpopulated slot read
-        // $FF and never faulted.
+        // window applies with the MMU disabled too -- most of POST -- so an
+        // unpopulated slot faults there as well.
         //
         // $FF on a float matches real 68k Mac hardware and is load-bearing for
         // ROM RAM sizing (write pattern, read back $FF, find the boundary) and
@@ -1981,8 +1978,8 @@ void memory_write(unsigned int size, uint32_t addr, uint32_t value) {
 // lazily on the next access (we simply leave the SoA entry zero).
 //
 // Also called from the memory_*_slow paths to lazy-install identity mappings
-// for host-backed pages when the MMU is disabled — replaces the eager-fill
-// loop that used to live in mmu_invalidate_tlb. Safe to call from anywhere;
+// for host-backed pages when the MMU is disabled (mmu_invalidate_tlb does
+// not fill eagerly). Safe to call from anywhere;
 // no-ops when the page can't take a direct identity mapping (MMU enabled,
 // device page, unmapped page, or page covered by a memory logpoint).
 static void rebuild_soa_page(uint32_t p) {
@@ -2475,8 +2472,8 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
     map->next = mem->map;
     mem->map = map;
 
-    // Registration mistakes that used to be silent.  All are init-only, so
-    // the cost is nil, and each one produced a mapping that LOOKED registered
+    // Registration mistakes that would otherwise be silent.  All are
+    // init-only, so the cost is nil, and each one produces a mapping that LOOKS registered
     // -- it is in the linked list above and memory_map_print shows it --
     // while claiming the wrong pages or none at all.
     //

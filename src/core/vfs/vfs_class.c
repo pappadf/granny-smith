@@ -268,8 +268,7 @@ value_t files_method_pwd(struct object *self, const member_t *m, int argc, const
 
 // `files.import(host_path, dst_path)` — copy `host_path` to `dst_path`
 // through the VFS, e.g. into "/opfs/images/hd/foo.img".  The destination is
-// the caller's to choose: the core does not pick where media lives
-// (it used to fall back to /opfs/images/<hash>.img).
+// the caller's to choose: the core does not pick where media lives.
 //
 // === Work whose cost is the size of a file: I/O jobs ==========================
 //

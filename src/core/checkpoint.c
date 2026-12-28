@@ -1071,10 +1071,10 @@ static void read_checkpoint_block(checkpoint_t *checkpoint, void *data, size_t s
 
 // A failed read leaves `data` zeroed, never untouched.  Callers read into a
 // local, test a magic or a field, and apply it: on the early returns above
-// the local used to keep whatever the stack held, so a failed or mismatched
-// block could be applied as garbage -- the AppleTalk restore, whose state is
-// process-wide and so survives into the machine that keeps running when the
-// load fails, did exactly that.  One zero-fill here covers every caller.
+// the local would otherwise keep whatever the stack held, so a failed or
+// mismatched block could be applied as garbage (the AppleTalk restore's
+// state is process-wide and survives into the machine that keeps running
+// when the load fails).  One zero-fill here covers every caller.
 __attribute__((weak)) void checkpoint_busy_heartbeat(void) {}
 
 void system_read_checkpoint_data_loc(checkpoint_t *checkpoint, void *data, size_t size, const char *tag,

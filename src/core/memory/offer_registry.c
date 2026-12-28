@@ -2,8 +2,8 @@
 // Copyright (c) pappadf
 //
 // offer_registry.c
-// See offer_registry.h.  One copy of the registry both ROM layers used to
-// carry; identification stays behind the caller's `identify` callback.
+// See offer_registry.h.  The one registry both ROM layers use;
+// identification stays behind the caller's `identify` callback.
 
 #include "offer_registry.h"
 

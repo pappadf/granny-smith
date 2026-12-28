@@ -1765,10 +1765,9 @@ status_t storage_load_state(storage_t *storage, void *context, storage_read_call
 
         // A block that reads the same from the base (zeros where there is
         // none, as storage_read_block reads it) stays unmodified: only what
-        // differs goes into the delta.  Every block used to be written, so
-        // opening a Save State made a delta as large as the whole disk -- a
-        // 500 MB disk took 500 MB of the browser's storage per restore, and
-        // the second restore of a big machine ran out of quota and failed.
+        // differs goes into the delta.  Writing every block would make the
+        // delta of an opened Save State as large as the whole disk (500 MB of
+        // the browser's storage per restore of a 500 MB disk).
         if (block >= base_first + base_count) {
             base_first = block;
             base_count = storage->block_count - block < chunk_blocks ? storage->block_count - block : chunk_blocks;

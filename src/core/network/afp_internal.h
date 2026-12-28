@@ -87,9 +87,8 @@ typedef struct {
 } afp_session_set_t;
 
 // One shared directory, published as an AFP volume.  The share table and the
-// server's volume table used to be separate mirrors of each other; they are
-// one structure now, so a volume's identity, its catalog and its desktop
-// database have a single home.
+// server's volume table are this one structure, so a volume's identity, its
+// catalog and its desktop database have a single home.
 typedef struct {
     bool in_use;
     uint16_t vol_id; // stable, monotonically assigned

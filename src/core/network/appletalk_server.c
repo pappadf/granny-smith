@@ -157,8 +157,8 @@ typedef struct {
 // ASP owns the session -- its id, its node, its liveness; the server owns what
 // the session has done in AFP: whether it has logged in, and at which version.
 // A record is made when ASP opens the session (the client's on_open) and
-// dropped when it closes.  Commands used to be served to any session id,
-// logged in or not, including ids that never existed.
+// dropped when it closes.  Commands are served only to a session id with a
+// record that has logged in.
 
 typedef enum { AFP_SESS_OPEN, AFP_SESS_LOGGED_IN } afp_sess_state_t;
 
@@ -419,8 +419,8 @@ static uint32_t afp_cmd_close_vol(afp_req_t *r) {
     return AFPERR_NoErr;
 }
 
-// FPSetVolParms (0x20) — only the backup date is settable, and it is now
-// persisted in the volume's control record instead of being dropped.
+// FPSetVolParms (0x20) — only the backup date is settable, and it is
+// persisted in the volume's control record.
 static uint32_t afp_cmd_set_vol_parms(afp_req_t *r) {
     if (r->in_len < 5)
         return AFPERR_ParamErr;
@@ -491,7 +491,7 @@ static uint32_t afp_cmd_login_cont(afp_req_t *r) {
 static uint32_t afp_cmd_logout(afp_req_t *r) {
     afp_session_release(afp_ctx_link(r->ctx), r->ctx->session_id);
     // Logged out: the session stays open, but serves nothing until it logs in
-    // again.  It used to keep its version and go on working.
+    // again (it does not keep its version).
     afp_session_t *s = afp_session(afp_ctx_link(r->ctx), r->ctx->session_id);
     if (s) {
         s->state = AFP_SESS_OPEN;
@@ -999,8 +999,7 @@ static uint32_t afp_cmd_set_fork_parms(afp_req_t *r) {
         return rc;
     // The one length bit that names the fork the refnum opened: bit 9 for a
     // data fork, bit 10 for a resource fork.  Any other bit, or the other
-    // fork's, is BitmapErr (as Netatalk answers); either bit used to
-    // truncate the handle's own fork.
+    // fork's, is BitmapErr (as Netatalk answers).
     uint16_t own_bit = afp_fork_is_resource(fk) ? (1u << 10) : (1u << 9);
     if (bitmap != own_bit)
         return AFPERR_BitmapErr;
@@ -1755,7 +1754,7 @@ static uint32_t afp_cmd_get_icon_info(afp_req_t *r) {
 }
 
 // FPAddAPPL (0x35) — the mapping is keyed by the application's CNID, so
-// renaming it through AFP no longer orphans the entry.
+// renaming it through AFP does not orphan the entry.
 static uint32_t afp_cmd_add_appl(afp_req_t *r) {
     if (r->in_len < 15)
         return AFPERR_ParamErr;
@@ -2702,9 +2701,8 @@ int atalk_afp_ok_command_at(int index, const char **out_name, uint64_t *out_coun
 static uint32_t afp_run_command(afp_server_t *srv, afp_link_t *link, uint16_t session_id, uint8_t opcode,
                                 const uint8_t *in, int in_len, uint8_t *out, int out_max, int *out_len) {
     // Handlers write their fixed-size replies without checking the room: the
-    // reply buffer is never smaller than one ATP packet.  They used to check
-    // it one by one, some only after acting -- FPOpenFork after opening the
-    // fork, FPLogin after recording the version.
+    // reply buffer is never smaller than one ATP packet, so no handler can
+    // run out of room after acting.
     if (!out || out_max < AFP_MIN_REPLY) {
         LOG(1, "AFP: command 0x%02X refused — reply buffer of %d bytes", opcode, out_max);
         afp_count_result(srv, opcode, AFPERR_ParamErr);

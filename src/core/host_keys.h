@@ -5,13 +5,11 @@
 // A host keyboard, as the browser presents it, turned into key transitions
 // for whatever machine is running.
 //
-// The web host used to keep two paths: DOM codes to ADB for a Mac, and DOM
-// codes straight to COPS bytes for a Lisa, chosen by model id -- with the
-// held-key bookkeeping only on the Lisa side, so a key-up the browser kept
-// (an accelerator, a focus change) left a Mac's key down.  Now there is one
-// path for every machine: DOM code -> ADB raw keycode (the model's key
-// identity, machine_profile.h) -> system_input_key, which each machine
-// translates for its own keyboard.  This file is platform-free so it builds
+// There is one path for every machine: DOM code -> ADB raw keycode (the
+// model's key identity, machine_profile.h) -> system_input_key, which each
+// machine translates for its own keyboard, with the held-key bookkeeping
+// shared, so a key-up the browser keeps (an accelerator, a focus change)
+// does not leave a key down.  This file is platform-free so it builds
 // natively and is unit-tested (tests/unit/suites/host_keys).
 
 #ifndef HOST_KEYS_H
