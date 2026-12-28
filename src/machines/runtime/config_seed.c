@@ -113,7 +113,7 @@ int mac_seed_startup_scsi_id(const hw_profile_t *profile, const machine_desc_t *
 // So a medium put in the startup bay before the first instruction clears
 // the bit, as a factory-fresh store has it -- the wait ends as soon as the
 // disk's driver is in the drive queue, so it costs nothing then.  68k only:
-// the PDM Power Macs' poll cannot succeed (mac-pram.md §8), and the Open
+// the PDM Power Macs' poll cannot succeed (rtc.md, "PRAM at construction"), and the Open
 // Firmware machines keep the startup device in NVRAM.  After the machine
 // has run, the store is the guest's.
 void machine_startup_medium_inserted(config_t *cfg, const char *bay) {
