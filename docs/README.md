@@ -296,5 +296,8 @@ when the page meets R6.
 9. Reference voice: present tense, no session narrative, no changelog.
 10. Finish means: R5 layout exact, links pass
     [`scripts/check-links.py`](../scripts/check-links.py), the lint passes,
-    the stub marker removed (only if the R6 bar is genuinely met), and the
-    section index updated.
+    the stub marker removed (only if the R6 bar is genuinely met), and, for a
+    hardware page, its entry in
+    [`reference/hardware/README.md`](reference/hardware/README.md) (the one
+    reference section with an index; `scripts/check-doc-inventories.py`
+    enforces it).
