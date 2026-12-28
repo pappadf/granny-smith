@@ -627,27 +627,24 @@ static inline void pd_movem_to_regs(cpu_t *restrict cpu, uint16_t mask, uint32_t
         PD_R((uint8_t)postinc_off) = ok ? ea : ea0;
 }
 
-// PUSH with the write-first ordering of cpu_ops.h.
+// Program flow: cpu_ops.h's PUSH32_BODY, BCC_BODY, DBCC_BODY, CALL_BODY,
+// JMP_BODY and RET_BODY with the entry's targets: an in-page entry index
+// (_IN) or a guest address (_OUT).
 #define PD_PUSH32(v)                                                                                                   \
     do {                                                                                                               \
-        WRITE32(PD_SP - 4, (v));                                                                                       \
-        if (__builtin_expect(!g_bus_error_pending, 1))                                                                 \
-            PD_SP -= 4;                                                                                                \
+        PUSH32_BODY(PD_SP, v)                                                                                          \
     } while (0)
+#define PD_STORE_B(bits, v) PD_STD(bits, e.b, v)
 
 // Bcc by condition: one _IN and one _OUT case each; cond 0 is BRA.
 #define PD_BCC_CASES(SZ, COND)                                                                                         \
     case PDF_BCC_##SZ##_IN + (COND): {                                                                                 \
         PD_ENTER(e.a);                                                                                                 \
-        if (conditional_test(cpu, (COND)))                                                                             \
-            PD_JUMP_IN(e.c);                                                                                           \
-        PD_NEXT(e.a);                                                                                                  \
+        BCC_BODY(conditional_test(cpu, (COND)), PD_JUMP_IN(e.c), PD_NEXT(e.a));                                        \
     }                                                                                                                  \
     case PDF_BCC_##SZ##_OUT + (COND): {                                                                                \
         PD_ENTER(e.a);                                                                                                 \
-        if (conditional_test(cpu, (COND)))                                                                             \
-            PD_JUMP_PC(e.c);                                                                                           \
-        PD_NEXT(e.a);                                                                                                  \
+        BCC_BODY(conditional_test(cpu, (COND)), PD_JUMP_PC(e.c), PD_NEXT(e.a));                                        \
     }
 #define PD_BCC_ALL(SZ)                                                                                                 \
     PD_BCC_CASES(SZ, 0)                                                                                                \
@@ -885,98 +882,66 @@ top:
         case PDF_BSR_W_IN: {
             PD_ENTER(e.a);
             PD_MAT(e.a);
-            PD_PUSH32(cpu->pc); // the return address is the materialized PC
-            PD_JUMP_IN(e.c);
+            CALL_BODY(e.c, cpu->pc, PD_PUSH32, PD_JUMP_IN); // the return address is the materialized PC
         }
         case PDF_BSR_B_OUT:
         case PDF_BSR_W_OUT: {
             PD_ENTER(e.a);
             PD_MAT(e.a);
-            PD_PUSH32(cpu->pc);
-            PD_JUMP_PC(e.c);
+            CALL_BODY(e.c, cpu->pc, PD_PUSH32, PD_JUMP_PC);
         }
         case PDF_DBF_IN: {
             PD_ENTER(2);
-            int16_t _counter = (int16_t)(PD_R(e.b) - 1);
-            PD_STD16(e.b, _counter);
-            if (_counter != -1)
-                PD_JUMP_IN(e.c);
-            PD_NEXT(2);
+            DBCC_BODY(0, PD_R(e.b), PD_STORE_B, PD_JUMP_IN(e.c), PD_NEXT(2));
         }
         case PDF_DBF_OUT: {
             PD_ENTER(2);
-            int16_t _counter = (int16_t)(PD_R(e.b) - 1);
-            PD_STD16(e.b, _counter);
-            if (_counter != -1)
-                PD_JUMP_PC(e.c);
-            PD_NEXT(2);
+            DBCC_BODY(0, PD_R(e.b), PD_STORE_B, PD_JUMP_PC(e.c), PD_NEXT(2));
         }
         case PDF_DBCC_IN: {
             PD_ENTER(2);
-            if (conditional_test(cpu, e.a))
-                PD_NEXT(2);
-            int16_t _counter = (int16_t)(PD_R(e.b) - 1);
-            PD_STD16(e.b, _counter);
-            if (_counter != -1)
-                PD_JUMP_IN(e.c);
-            PD_NEXT(2);
+            DBCC_BODY(conditional_test(cpu, e.a), PD_R(e.b), PD_STORE_B, PD_JUMP_IN(e.c), PD_NEXT(2));
         }
         case PDF_DBCC_OUT: {
             PD_ENTER(2);
-            if (conditional_test(cpu, e.a))
-                PD_NEXT(2);
-            int16_t _counter = (int16_t)(PD_R(e.b) - 1);
-            PD_STD16(e.b, _counter);
-            if (_counter != -1)
-                PD_JUMP_PC(e.c);
-            PD_NEXT(2);
+            DBCC_BODY(conditional_test(cpu, e.a), PD_R(e.b), PD_STORE_B, PD_JUMP_PC(e.c), PD_NEXT(2));
         }
         case PDF_JMP_IND: {
             PD_ENTER(1);
-            PD_JUMP_PC(PD_R(e.b));
+            JMP_BODY(PD_R(e.b), PD_JUMP_PC);
         }
         case PDF_JMP_D16: {
             PD_ENTER(2);
-            PD_JUMP_PC(PD_R(e.b) + (uint32_t)(int32_t)e.c);
+            JMP_BODY(PD_R(e.b) + (uint32_t)(int32_t)e.c, PD_JUMP_PC);
         }
         case PDF_JMP_ABS: {
             PD_ENTER(e.b);
-            PD_JUMP_PC(e.c);
+            JMP_BODY(e.c, PD_JUMP_PC);
         }
         case PDF_JSR_IND: {
             PD_ENTER(1);
             PD_MAT(1);
-            uint32_t _ea = PD_R(e.b);
-            PD_PUSH32(cpu->pc);
-            PD_JUMP_PC(_ea);
+            CALL_BODY(PD_R(e.b), cpu->pc, PD_PUSH32, PD_JUMP_PC);
         }
         case PDF_JSR_D16: {
             PD_ENTER(2);
             PD_MAT(2);
-            uint32_t _ea = PD_R(e.b) + (uint32_t)(int32_t)e.c;
-            PD_PUSH32(cpu->pc);
-            PD_JUMP_PC(_ea);
+            CALL_BODY(PD_R(e.b) + (uint32_t)(int32_t)e.c, cpu->pc, PD_PUSH32, PD_JUMP_PC);
         }
         case PDF_JSR_ABS: {
             PD_ENTER(e.b);
             PD_MAT(e.b);
-            PD_PUSH32(cpu->pc);
-            PD_JUMP_PC(e.c);
+            CALL_BODY(e.c, cpu->pc, PD_PUSH32, PD_JUMP_PC);
         }
         case PDF_RTS: {
             PD_ENTER(1);
             PD_MAT(1);
-            uint32_t _pc = READ32(PD_SP);
-            PD_SP += 4;
-            PD_JUMP_PC(_pc);
+            RET_BODY(PD_SP, 0, PD_JUMP_PC);
         }
         case PDF_RTD: {
             PD_ENTER(2);
             PD_MAT(2);
-            uint32_t _pc = READ32(PD_SP);
-            PD_SP += 4;
-            PD_SP += (uint32_t)(int32_t)e.c;
-            PD_JUMP_PC(_pc);
+            RET_BODY(PD_SP, (uint32_t)(int32_t)e.c, PD_JUMP_PC);
         }
         case PDF_NOP: {
             PD_ENTER(1);

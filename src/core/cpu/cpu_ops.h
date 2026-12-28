@@ -796,15 +796,50 @@ static inline int quick_data(uint16_t op) {
 
 #define CLR(size) CLR_BODY(size, STORE_EA, 1)
 
-#define DBCC_DN_LABEL                                                                                                  \
-    if (CC)                                                                                                            \
-        PC += 2;                                                                                                       \
-    else {                                                                                                             \
-        /* DBcc counts in the low word of Dn only */                                                                   \
-        int16_t counter = (int16_t)((uint16_t)DY - 1);                                                                 \
-        STORE_DN(16, EA_REG, counter);                                                                                 \
-        PC += counter == -1 ? 2 : (int32_t)(int16_t)FETCH16_NO_INC();                                                  \
+// Program-flow bodies shared with the predecoded executor.  TAKEN and
+// NOT_TAKEN are the two ways on (a PC update in the switch core, an in-page
+// or relookup jump in the predecoded executor), JUMP(target) a transfer,
+// PUSH(v) a longword push.
+//
+// Bcc / BRA: COND the condition (BRA's is always true).
+#define BCC_BODY(COND, TAKEN, NOT_TAKEN)                                                                               \
+    if (COND) {                                                                                                        \
+        TAKEN;                                                                                                         \
+    } else {                                                                                                           \
+        NOT_TAKEN;                                                                                                     \
     }
+// DBcc / DBF: COND the condition (0 for DBF), DREG the counter register, of
+// which only the low word counts, STORE(bits, v) its store.
+#define DBCC_BODY(COND, DREG, STORE, TAKEN, NOT_TAKEN)                                                                 \
+    if (COND) {                                                                                                        \
+        NOT_TAKEN;                                                                                                     \
+    } else {                                                                                                           \
+        int16_t _counter = (int16_t)((uint16_t)(DREG) - 1);                                                            \
+        STORE(16, _counter);                                                                                           \
+        if (_counter != -1) {                                                                                          \
+            TAKEN;                                                                                                     \
+        } else {                                                                                                       \
+            NOT_TAKEN;                                                                                                 \
+        }                                                                                                              \
+    }
+// BSR, JSR: TARGET computed before the push (JSR (An) reads An first), RET
+// the return address.
+#define CALL_BODY(TARGET, RET, PUSH, JUMP)                                                                             \
+    uint32_t _target = (TARGET);                                                                                       \
+    PUSH(RET);                                                                                                         \
+    JUMP(_target)
+// JMP.
+#define JMP_BODY(TARGET, JUMP) JUMP(TARGET)
+// RTS, RTD: pop the return address from SPR, then release ADJ more bytes
+// (RTD's displacement; 0 for RTS).
+#define RET_BODY(SPR, ADJ, JUMP)                                                                                       \
+    uint32_t _ret = READ32(SPR);                                                                                       \
+    SPR += 4;                                                                                                          \
+    SPR += (ADJ);                                                                                                      \
+    JUMP(_ret)
+// The switch core's transfer and its relative steps.
+#define SET_PC(target) PC = (target)
+#define DBCC_DN_LABEL  DBCC_BODY(CC, DY, STORE_DY_REG, PC += (int32_t)(int16_t)FETCH16_NO_INC(), PC += 2)
 
 #define NOT(size)                                                                                                      \
     LOAD_EA(size, dst, (ea_data & ea_alterable));                                                                      \
@@ -826,10 +861,12 @@ static inline int quick_data(uint16_t op) {
 // Fix: write to (SP-4) first; only commit the SP update if the write didn't
 // raise a deferred bus error.  Sibling of the MOVEM (65d3ff4), write_ea
 // (959728c), and MOVE src-An (82fb501) restart-safety fixes.
-#define PUSH(x)                                                                                                        \
-    WRITE32(SP - 4, (x));                                                                                              \
+// SPR the stack pointer lvalue; PUSH the switch core's (A7).
+#define PUSH32_BODY(SPR, x)                                                                                            \
+    WRITE32((SPR) - 4, (x));                                                                                           \
     if (__builtin_expect(!g_bus_error_pending, 1))                                                                     \
-        SP -= 4;
+        (SPR) -= 4;
+#define PUSH(x) PUSH32_BODY(SP, x)
 
 #define POP16(x)                                                                                                       \
     x = READ16(SP);                                                                                                    \
@@ -877,16 +914,16 @@ static inline int quick_data(uint16_t op) {
 #define OP_NOT_W_EA         OP(NOT(16))
 #define OP_NOT_L_EA         OP(NOT(32))
 #define OP_SWAP_DN          OP(SWAP_BODY(DY, 1))
-#define OP_JSR_EA           OP(VALID_EA(ea_control); uint32_t ea = GET_EA; PUSH(PC); PC = ea)
-#define OP_JMP_EA           OP(VALID_EA(ea_control); PC = GET_EA)
+#define OP_JSR_EA           OP(VALID_EA(ea_control); CALL_BODY(GET_EA, PC, PUSH, SET_PC))
+#define OP_JMP_EA           OP(VALID_EA(ea_control); JMP_BODY(GET_EA, SET_PC))
 #define OP_MOVEP_W_DX_D16AY OP(EA_D16_AN(ea); WRITE2x8(ea, DX))
 #define OP_MOVEP_L_D16AY_DX OP(EA_D16_AN(ea); DX = READ4x8(ea))
 #define OP_MOVEP_W_D16AY_DX OP(EA_D16_AN(ea); STORE_DN(16, opcode >> 9 & 7, READ2x8(ea)))
 #define OP_MOVEP_L_DX_D16AY OP(EA_D16_AN(ea); WRITE4x8(ea, DX))
 #define OP_PEA_EA           OP(VALID_EA(ea_control); uint32_t ea = GET_EA; PUSH(ea))
-#define OP_BSR_B_LABEL      OP(uint32_t p = PC + DISP8(); PUSH(PC); PC = p)
-#define OP_BSR_W_LABEL      OP(uint32_t p = PC + DISP16(); PUSH(PC); PC = p)
-#define OP_BSR_L_LABEL      OP(uint32_t p = PC + DISP32(); PUSH(PC); PC = p)
+#define OP_BSR_B_LABEL      OP(CALL_BODY(PC + DISP8(), PC, PUSH, SET_PC))
+#define OP_BSR_W_LABEL      OP(CALL_BODY(PC + DISP16(), PC, PUSH, SET_PC))
+#define OP_BSR_L_LABEL      OP(CALL_BODY(PC + DISP32(), PC, PUSH, SET_PC))
 #define OP_ORI_B_DATA_CCR   OP(TO_CCR(|))
 #define OP_ORI_W_DATA_SR    OP(TO_SR(|))
 #define OP_ORI_B_DATA_EA    OP(IMM_LOGICAL(8, |))
@@ -961,7 +998,7 @@ static inline int quick_data(uint16_t op) {
         memory_end_sprint(instructions);                                                                               \
         SET_SR(sr);                                                                                                    \
     }))
-#define OP_RTS   OP(POP32(PC))
+#define OP_RTS   OP(RET_BODY(SP, 0, SET_PC))
 #define OP_TRAPV OP(if (CC_V) EXC_TRAPV())
 #define OP_RTR   OP(uint16_t ccr; POP16(ccr); WRITE_CCR(ccr); POP32(PC))
 // LINK's body, shared with the predecoded executor (PDF_LINK_W/L): push An,
@@ -1014,9 +1051,9 @@ static inline int quick_data(uint16_t op) {
 #define OP_ADDQ_B_DATA_EA     OP(ADDQ(8))
 #define OP_ADDQ_W_DATA_EA     OP(ADDQ(16))
 #define OP_ADDQ_L_DATA_EA     OP(ADDQ(32))
-#define OP_BCC_L_DISPLACEMENT OP(PC += CC ? (int32_t)FETCH32_NO_INC() : 4)
-#define OP_BCC_W_DISPLACEMENT OP(PC += CC ? (int32_t)(int16_t)FETCH16_NO_INC() : 2)
-#define OP_BCC_B_DISPLACEMENT OP(PC += CC ? (int32_t)(int8_t)(opcode & 0xFF) : 0)
+#define OP_BCC_L_DISPLACEMENT OP(BCC_BODY(CC, PC += (int32_t)FETCH32_NO_INC(), PC += 4))
+#define OP_BCC_W_DISPLACEMENT OP(BCC_BODY(CC, PC += (int32_t)(int16_t)FETCH16_NO_INC(), PC += 2))
+#define OP_BCC_B_DISPLACEMENT OP(BCC_BODY(CC, PC += (int32_t)(int8_t)(opcode & 0xFF), (void)0))
 #define OP_MOVEQ_L_DATA_DN    OP(EXT_BODY(32, (int32_t)(int8_t)opcode, STORE_DX_REG, 1))
 #define OP_SBCD_DX_DY         OP(XBCD_DY_DX(SBCD))
 #define OP_SBCD_AX_AY         OP(XBCD_AY_AX(SBCD))
@@ -1601,8 +1638,7 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 #define OP_RTD_DISPLACEMENT                                                                                            \
     OP({                                                                                                               \
         int16_t d_ = (int16_t)FETCH16(); /* read displacement before popping return address */                         \
-        POP32(PC);                                                                                                     \
-        SP += (int32_t)d_;                                                                                             \
+        RET_BODY(SP, (int32_t)d_, SET_PC);                                                                             \
     })
 
 // --- MOVEC: Move Control Register ---
