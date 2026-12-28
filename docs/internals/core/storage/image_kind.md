@@ -183,7 +183,7 @@ Every export takes an optional `codec` and runs as an I/O job.
 ### 2.6 What stays device-side
 
 - Floppy: track and zone geometry, the GCR track cache, current-format
-  tracking (`cur_format`), motor and head, DiskCopy identity defaults set on
+  tracking (`floppy_media_current`), motor and head, DiskCopy identity defaults set on
   insert (`image_set_diskcopy_identity`, the Lisa).
 - SCSI: INQUIRY identity, chosen from the drive catalog **by the SCSI
   device** rather than inside `system_media_open`, since ATA does not use it. Also

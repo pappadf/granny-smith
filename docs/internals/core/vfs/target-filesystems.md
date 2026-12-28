@@ -166,7 +166,7 @@ the whole image (see §5).
 
 ## 3. HFS reader
 
-**Source:** `src/core/storage/image_hfs.{c,h}`. Read-only catalog walker plus an
+**Source:** `src/core/vfs/fs_hfs.{c,h}`. Read-only catalog walker plus an
 Extents Overflow walker.
 
 ### 3.1 Opening a volume
@@ -261,7 +261,7 @@ typedef struct hfs_fork {
 - Catalog names are transcoded from **MacRoman to UTF-8** via
   `macroman_to_utf8()` in `src/core/macroman.{c,h}` (a standalone
   translation unit so a future resource-fork parser or HFS+ walker can share the
-  128-entry table without depending on `image_hfs.c`).
+  128-entry table without depending on `fs_hfs.c`).
 - HFS uses `:` as its on-disk path separator and allows `/` **freely inside
   filenames**; the VFS uses `/` as the separator. To make slashed names
   addressable, the reader swaps the two characters on the boundary:
@@ -281,7 +281,7 @@ typedef struct hfs_fork {
   There is no aliasing risk: `:` cannot legally appear in an on-disk HFS name, so
   the mapping is one-way unambiguous, and names without `/` are unaffected.
 
-### 3.5 HFS API (`image_hfs.h`)
+### 3.5 HFS API (`fs_hfs.h`)
 
 ```c
 hfs_volume_t *hfs_open_source(source_t *src, uint64_t part_off, uint64_t part_size);
@@ -321,7 +321,7 @@ int hfs_read_fork(hfs_volume_t *vol, const hfs_fork_t *fork,
 
 ### 4.1 UFS (A/UX)
 
-**Source:** `src/core/storage/image_ufs.{c,h}`. Read-only UFS-1 walker targeting
+**Source:** `src/core/vfs/fs_ufs.{c,h}`. Read-only UFS-1 walker targeting
 A/UX 3.0.x.
 
 - `ufs_open_source(src, partition_byte_offset, partition_byte_size)` reads the **BSD FFS
@@ -340,7 +340,7 @@ A/UX 3.0.x.
 - Names are 8-bit clean and passed through unchanged. Symbolic links are
   *reported* (`is_symlink`) but **not followed** — callers see the link itself.
 
-### 4.2 UFS API (`image_ufs.h`)
+### 4.2 UFS API (`fs_ufs.h`)
 
 ```c
 bool          ufs_probe_source(source_t *src, uint64_t part_off, uint64_t part_size);

@@ -85,6 +85,5 @@ The byte-write latch that the machine wiring note above describes belongs
 to the **board**, not the chip: Apple's register window puts the 16-bit
 value in the low half of a 4-byte slot, so a byte write must be
 reassembled before it reaches the DP83932, which has no byte-write latch of
-its own. `struct sonic` carried a `byte2_latch` field that nothing ever
-read; it is gone. A second board wiring SONIC with different spacing would
+its own. A second board wiring SONIC with different spacing would
 need its own latch, which is exactly why it cannot live in the chip.

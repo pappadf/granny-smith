@@ -292,7 +292,7 @@ stage is a latent wrong-state bug that only a retried fault exposes.
 
 The AV families' DSP3210 is the one core that does **not** follow the shared
 decode-tree rule above. `dsp3210.c` and `dsp3210_disasm.c` each carry their own
-dispatch, and there is no `dsp3210_decode.h`.
+dispatch; there is no shared DSP3210 decode header.
 
 The duplication is concrete, not notional: `dsp3210_disassemble` and
 `exec_insn` carry **36 `case` labels each, in identical order**, behind the

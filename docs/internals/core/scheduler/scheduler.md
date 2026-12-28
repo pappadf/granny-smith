@@ -155,11 +155,6 @@ timeline from that point on, so it is a tuning tool only.
 function of the frame-unit count — in every pacing mode and on both targets. This is
 the **one guest timeline** property (§9, §10.4).
 
-> **History.** Before the two-mode change, CPI depended on the
-> scheduler mode (`cpi_hw` = 12 in `hw_accuracy`, `cpi_fast` = 4 elsewhere), which made
-> the cycles↔instructions relationship piecewise and mode switches guest-visible. On
-> the Plus this also meant the default mode emulated a ~3× overclocked 68000; the Plus
-> constant is now the calibrated CPI 10.
 
 ### 2.2 Effective CPI and the accelerated mode
 
@@ -994,12 +989,6 @@ A smoothed EWMA of host seconds per VBL/loop drives the turbo heuristic; a >1 s 
 the estimators and the accumulator on every switch, so turbo-shaped estimates never
 leak into paced pacing.
 
-> **History.** There used to be a third mode: `schedule_real_time` mapped host ticks
-> 1:1 onto frame-units when the host loop period was within ±50% of the VBL period,
-> falling back to the accumulator otherwise. The 1:1 branch carried a fixed 0.25–0.34%
-> rate bias at ~60 Hz hosts (right at the edge of the audio rate-trim window) and
-> already abandoned 1:1 on high-refresh displays; the accumulator subsumes it. The
-> old `hw_accuracy` mode's real content was the CPI, which is now per-machine (§2.1).
 
 ### 10.4 Determinism
 
@@ -1026,12 +1015,6 @@ consumers (fixed-budget tests, reproduction) use `paced` with the authentic CPI,
 in the browser set `machine.scheduler.min_speed = 1` so host load cannot move it. Headless
 is never governed.
 
-> **History.** Earlier, headless used a *cycle-driven* recurring `scheduler_vbl_tick`
-> event (and `scheduler_run_until_idle`) while WASM used `scheduler_main_loop`. The two
-> VBL cadences differed in phase, so a boot could behave differently on the two targets
-> — headless could mask a WASM-only bug (it did, for the IIfx 8bpp `f_trap` double-fault
-> hang). Unifying on the frame-unit removed that divergence: headless now reproduces the
-> web2 boot exactly, differing only in pacing.
 
 ### 10.5 Modes: every run has an owner and a reason
 
@@ -1129,14 +1112,6 @@ second. That is `frequency / CPI × speed × awake share`, follows from the spee
 and the machine's constants (§2.1), and would read the authentic rate in every mode but
 unthrottled whatever the host does — which is why it is not shown.
 
-> **History.** The MIPS figure was redefined four times in October 2026: wall-clock
-> instructions per second (idle OS X read 1 MIPS); instructions over the emulated awake
-> share of wall time (a fast-forwarded doze costs no host time, so an idle G3 at 8× read
-> 2000); instructions over awake host time (the definition above, which a 6100 under
-> Real "contradicted" at 160 only because the 1× chip was hidden); and a minimum of that
-> and the guest's emulated rate (a Plus in unthrottled would have read 0.78). The last two
-> complaints were the same misreading, cured by always showing the speed beside it and by
-> this section, not by another term.
 
 ---
 

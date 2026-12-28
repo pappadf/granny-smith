@@ -207,10 +207,9 @@ header names the track and side under the head.
 ## 11. Write protection
 
 `/WRTPRT` reads the image's writability. A disk opened read-only takes no
-writes at all: `floppy_iwm_write` drops the byte (the head keeps turning,
-so the position still advances) instead of storing it into the track
-buffer, where it used to reach the cache and a checkpoint's residue of a
-disk the guest could not write. An insert with no explicit `writable=`
+writes at all: the IWM's write path (`iwm_mode_write`, `iwm.c`) drops the
+byte (the head keeps turning, so the position still advances) instead of
+storing it into the track buffer. An insert with no explicit `writable=`
 opens a MOOF whose INFO chunk records write protection read-only, as the
 original disk's tab was ([image.md](../storage/image.md)); `writable=true`
 overrides it.

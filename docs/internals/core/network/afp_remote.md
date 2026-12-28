@@ -25,9 +25,9 @@ ASP keeps a table of services (`asp_add_service`, `ASP_MAX_SERVICES`): a
 listening socket, the AFP callbacks and their context.  An OpenSess on a
 service's socket opens a session with that service, and the reply names the
 service socket as the session's server socket (SSS), so the session's
-commands, attentions and write continuations all travel on it.  Before each
-callback the server switches `g_afp` to the server its context names, so a
-handler serves only that server's volumes; a client that names another
+commands, attentions and write continuations all travel on it.  Each
+callback carries its context, and a handler reads the server from it
+(`ctx->srv`), so it serves only that server's volumes; a client that names another
 server's volume ID gets ObjectNotFound.  Volume IDs are unique across all
 servers (`vol_id_in_use` looks at every one), and FPGetSrvrParms lists only
 the server's own volumes.
