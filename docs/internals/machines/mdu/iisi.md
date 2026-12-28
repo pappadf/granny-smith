@@ -1,49 +1,36 @@
-# Macintosh IIsi (`src/machines/mdu/iisi.c`)
+# Macintosh IIsi (`iisi`)
 
-Modelling notes for the IIsi, moved out of the hardware page
-([reference iisi.md](../../../reference/machines/mdu/iisi.md)); the MDU/RBV
-family internals are [rbv.md](rbv.md) and [iici.md](iici.md).
+`src/machines/mdu/iisi.c` (with `iisi_internal.h`) is the IIsi's board on
+the MDU family: the IIci's board code with the Egret companion chip added.
+Hardware reference: [iisi.md](../../../reference/machines/mdu/iisi.md); the
+family's model is [iici.md](iici.md) and the RBV [rbv.md](rbv.md).
 
-## CPU and execution model
+## 1. Profile
 
-- Emulate a 68030-class MMU environment, not a 68020 + external PMMU/HMMU machine.
-- The IIsi ROM expects to discover RAM size at startup, then program the MMU to construct logical memory from physical Bank A and Bank B.
-- FPU should be configurable: absent in a base model, present when an expansion adaptor with 68882 is installed.
+A 20 MHz 68030 with its on-chip MMU and no FPU in the base profile, the
+MDU's I/O map and soft power-off, SCSI interrupts through the RBV, and the
+Mode-24 framebuffer aliasing, all as on the IIci; the board's device run is
+`rbv_board.c`'s ([iici.md](iici.md) §1).
 
-## Logical address spaces and 24-bit compatibility mapping
+## 2. Deltas from the family model
 
-- The on-board video frame buffer is physically in Bank A, but the OS maps it into **NuBus super-slot logical address `$E`**, i.e. `$FE00_0000` range in 32-bit addressing and `$xxE0_0000` in 24-bit compatibility mapping.
-- A PDS expansion card should be modeled as occupying pseudo-NuBus address spaces `$F900_0000` - `$FBFF_FFFF`, corresponding to geographic pseudo-slots `$9`, `$A`, and `$B`.
-- A NuBus card via the IIsi NuBus adaptor is mapped as slot/geographic address `$9`.
+- **Egret.** VIA1's port B and shift register drive the Egret companion
+  (`egret.c`) instead of the classic transceiver and RTC bit-bang; Egret
+  owns ADB, the RTC, parameter RAM, the one-second tick and soft power-off.
+  ADB is delegated to the shared `adb_t` through `adb_transact()`.
+- **The RBV in its IIsi variant** (`RBV_VARIANT_V8_IISI`, [rbv.md](rbv.md)).
+- **Built-in video in the slot-`$E` aperture** (`$FEE08000`), where the IIci's
+  is in slot `$B` (`$FBB08000`).
+- **Machine ID.** VIA1 PA6/PA4/PA2/PA1 read 0/1/1/1 (mask `$56`, value `$16`),
+  where the IIci's read `$46`.
 
-## RAM subsystem
+## 3. Testing
 
-A functional emulator can usually ignore DRAM refresh as long as RAM contents persist. A cycle-accurate emulator should account for refresh-induced stalls only for RAM accesses, and independently for Bank A vs Bank B if modeling contention.
+`suite-iisi`: `iisi-chime` (the chime against a golden WAV), `iisi-701-fd`,
+`iisi-608-hd`, `iisi-71-kbd` (the ADB keyboard through Egret), `iisi-75-hd`,
+`iisi-701-depths`, `iisi-12in-rgb` and `iisi-checkpoint`.
 
-## ROM subsystem
+## 4. See also
 
-- Map the ROM image both at reset-vector address zero during the initial power-up map and at true ROM address `$4000_0000`.
-- Switch to the normal map after the first access in `$4000_0000` - `$4FFF_FFFF`.
-- Model ROM aliases/mirrors as needed; the map shows ROM-size alias boundaries at 512 KB, 1 MB, 2 MB, 8 MB, and 32 MB within the ROM region.
-
-## Serial and SCSI - Combo chip
-
-- Treat the Combo chip as SCC 85C30-compatible plus NCR 53C80-compatible at the documented I/O addresses.
-- Software that uses standard drivers should work; direct hardware access expects the IIsi address map.
-
-## Floppy subsystem
-
-Emulate a SWIM-compatible floppy controller. The IIsi-specific note mainly affects supported external drive types, not disk-image formats.
-
-## Sound output and sound input
-
-- For basic emulation, ASC output compatibility is more important than analog details.
-- If supporting IIsi-specific sound input, emulate a mono 8-bit capture device with FIFO and interrupt behavior at the sound I/O address range.
-- The developer note does not provide full sound input register definitions.
-
-## ADB microcontroller, RTC, PRAM, power, and reset
-
-- Model RTC/PRAM access through the IIsi ADB microcontroller mechanism if emulating ROM-level behavior.
-- Support PRAM persistence and a 32-bit RTC-like counter.
-- Implement keyboard reset/NMI sequences if emulating user input at that level.
-- Power-control behavior can be simplified unless boot/shutdown accuracy is important.
+- [iici.md](iici.md), [rbv.md](rbv.md)
+- [reference/hardware/egret.md](../../../reference/hardware/egret.md)

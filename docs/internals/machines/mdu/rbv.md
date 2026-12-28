@@ -1,4 +1,4 @@
-# RBV — RAM-Based Video chip
+# RBV — the RAM-Based Video chip
 
 The **RBV** ("RAM-Based Video", Apple part 343S1019) is the combined
 video-control + interrupt-aggregation ASIC used by the Macintosh IIci and
@@ -20,7 +20,41 @@ NuBus pseudo-card through a Bt478 VDAC at `$50F24000`; the RBV only holds the
 depth/monitor register (`RvMonP`) and the slot-0 video VBL interrupt
 (`RvIRQ0`).
 
-## Register file
+## 1. Responsibilities & design
+
+The RBV is a flat peripheral module the MDU boards (and, as Sonora's pseudo-VIA2, the V8 family) build: a register file that composes its interrupt flags live from level inputs and drives one combined interrupt, the soft-power and video control bits, and the monitor-sense and depth register. Its source is in `runtime/` because two families use it (the internals README registers the placement).
+
+## 2. Key types & files
+
+```c
+rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3); // RBV_VARIANT_IICI; sense3: the monitor strap (6 = 13" RGB, 7 = none)
+extern const struct class_desc rbv_class;          // the engine's `rbv` node; parameters `variant`, `sense`
+void rbv_load(rbv_t *rbv, checkpoint_t *cp);      // a saved RBV over one as built
+extern const reg_port8_t rbv_reg_port; // registers by their offsets; the island decodes the window
+line_t *rbv_irq(rbv_t *rbv);          // the combined interrupt -> IPL 2
+pulse_t *rbv_power_off(rbv_t *rbv);   // RvPowerOff's 1 -> 0 edge
+line_t *rbv_blank(rbv_t *rbv);        // RvVIDOff, on change
+pulse_t *rbv_mode(rbv_t *rbv);        // the depth field, on change
+pulse_t *rbv_exp_written(rbv_t *rbv);   // RvExp writes (the V8 family's bank sizes)
+pulse_t *rbv_datab_written(rbv_t *rbv); // RvDataB writes (the LC's address-map bit)
+void rbv_assert_slot_irq(rbv_t *rbv, int slot);  // slot 0 = built-in video
+void rbv_clear_slot_irq(rbv_t *rbv, int slot);
+void rbv_set_scsi_irq(rbv_t *rbv, bool active);  // RvSCSIRQ
+void rbv_set_scsi_drq(rbv_t *rbv, bool active);  // RvSCSIDRQ
+void rbv_set_snd_irq(rbv_t *rbv, bool active);   // RvSndIRQ
+```
+
+The outputs are connections (`line_t`, `pulse_t`) the board connects in
+its family's connect (`rbv_board_connect`, `mdu_connect`).
+
+The `RBV_VARIANT_V8_IISI` variant (the IIsi's RBV — Apple names the IIsi's part RBV, and the V8 is the LC's; the
+register file is identical in size and layout and a few bit names differ)
+is carried by the IIsi ([iisi.c](../../../../src/machines/mdu/iisi.c));
+the variant gates naming/inspection and any V8-only side effects.
+
+## 3. Behaviour/algorithms
+
+### 3.1 Register file
 
 Eight 8-bit registers at small byte offsets from `$50F26000`:
 
@@ -35,7 +69,7 @@ Eight 8-bit registers at small byte offsets from `$50F26000`:
 | `$012` | `RvSEnb`  | R/W | Slot-interrupt enable (bits 0-6; bit 7 = set-clr select on write) |
 | `$013` | `RvIER`   | R/W | Interrupt enable (bits 0-6; bit 7 = set-clr select on write) |
 
-### Byte-lane aliases
+**Byte-lane aliases**
 
 Apple's *shared* VIA2/RBV OS code reaches the IFR and IER not at the
 native offsets `$003`/`$013` but at the VIA-register-spaced aliases
@@ -45,10 +79,11 @@ headers). A/UX 3.0.1's level-2 interrupt handler likewise reads the
 slot-interrupt register at `vBufA + RvSInt = $1E02` (the 6522 VIA2's port
 A carried the slot lines). The RBV memory interface decodes the native
 small offsets and these three aliases, so code written either way reaches
-the same register. Undecoded, `$1E02` read `$FF` ("no slot pending") and the
-IIci kernel spun in its handler on the built-in video's VBL (`RvIRQ0`).
+the same register. A/UX's IIci kernel needs the `$1E02` alias: reading `$FF`
+("no slot pending") there, its handler would spin on the built-in video's
+VBL (`RvIRQ0`).
 
-## Behavioural model (v1)
+### 3.2 Behavioural model
 
 1. **Interrupt aggregation.** RBV's SCSI / slot / sound interrupts are
    level inputs. `RvIFR` is composed live from the source state on every
@@ -73,7 +108,7 @@ IIci kernel spun in its handler on the built-in video's VBL (`RvIRQ0`).
    built with, and the card's raster
    follows it (see "Monitor sense" below).
 
-## Monitor sense
+### 3.3 Monitor sense
 
 The monitor on the built-in port is chosen in the boot document, as on
 any display device: `displays.builtin.monitor` (`catalog.profile` lists
@@ -118,37 +153,24 @@ PDM); row `iici-portrait-mono`.
 
 The chip-test register, the genuine NuBus transfer-mode pins, the
 parity-error generation, and the external-cache side effects are
-accept-and-log in v1.
+accept-and-log.
 
-## Object / wiring surface
+## 4. Object-model / shell surface
 
-```c
-rbv_t *rbv_init(rbv_variant_t variant, uint8_t sense3); // RBV_VARIANT_IICI; sense3: the monitor strap (6 = 13" RGB, 7 = none)
-extern const struct class_desc rbv_class;          // the engine's `rbv` node; parameters `variant`, `sense`
-void rbv_load(rbv_t *rbv, checkpoint_t *cp);      // a saved RBV over one as built
-extern const reg_port8_t rbv_reg_port; // registers by their offsets; the island decodes the window
-line_t *rbv_irq(rbv_t *rbv);          // the combined interrupt -> IPL 2
-pulse_t *rbv_power_off(rbv_t *rbv);   // RvPowerOff's 1 -> 0 edge
-line_t *rbv_blank(rbv_t *rbv);        // RvVIDOff, on change
-pulse_t *rbv_mode(rbv_t *rbv);        // the depth field, on change
-pulse_t *rbv_exp_written(rbv_t *rbv);   // RvExp writes (the V8 family's bank sizes)
-pulse_t *rbv_datab_written(rbv_t *rbv); // RvDataB writes (the LC's address-map bit)
-void rbv_assert_slot_irq(rbv_t *rbv, int slot);  // slot 0 = built-in video
-void rbv_clear_slot_irq(rbv_t *rbv, int slot);
-void rbv_set_scsi_irq(rbv_t *rbv, bool active);  // RvSCSIRQ
-void rbv_set_scsi_drq(rbv_t *rbv, bool active);  // RvSCSIDRQ
-void rbv_set_snd_irq(rbv_t *rbv, bool active);   // RvSndIRQ
-```
+The engine's `rbv` node, with parameters `variant` and `sense`, the interrupt controller's attributes, and `variant`, `slot_pending`, `slot_enable`, `monp`, `datab` (read-only); `log.set class=rbv`.
 
-The outputs are connections (`line_t`, `pulse_t`) the board connects in
-its family's connect (`rbv_board_connect`, `mdu_connect`).
+## 5. Checkpointing
 
-The `RBV_VARIANT_V8_IISI` variant (the IIsi's RBV — the variant's name is
-historical; Apple names the IIsi's part RBV, and the V8 is the LC's; the
-register file is identical in size and layout and a few bit names differ)
-is carried by the IIsi ([iisi.c](../../../../src/machines/mdu/iisi.c));
-the variant gates naming/inspection and any V8-only side effects.
+The block is the RBV's plain-data register prefix (`rbv_checkpoint`), loaded over the RBV as built (`rbv_load`).
 
-## See also
+## 6. Testing
+
+`suite-iici` and `suite-iisi` (every row reaches the desktop through the RBV's interrupts and video register); the V8 suites ([v8.md](../v8/v8.md)).
+
+## 7. Known debts
+
+None.
+
+## 8. See also
 
 - [docs/internals/machines/mdu/iici.md](iici.md) — the machine that uses the RBV.
