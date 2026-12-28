@@ -522,10 +522,11 @@ static inline int quick_data(uint16_t op) {
     LOAD_EA_WITH_UPDATE(16, src);                                                                                      \
     MUL_W_BODY(type, src, DX, 1);
 
-#define EXG(rx, ry)                                                                                                    \
-    uint32_t tmp = rx;                                                                                                 \
-    rx = ry;                                                                                                           \
-    ry = tmp;
+// EXG, shared with the predecoded executor: RX and RY the two registers.
+#define EXG_BODY(RX, RY)                                                                                               \
+    uint32_t _exg = (RX);                                                                                              \
+    RX = (RY);                                                                                                         \
+    RY = _exg;
 
 #define SHIFT_EA(op)                                                                                                   \
     LOAD_EA(16, ea, (ea_memory & ea_alterable));                                                                       \
@@ -1103,10 +1104,10 @@ static inline int quick_data(uint16_t op) {
 #define OP_ABCD_DY_DX         OP(XBCD_DY_DX(ABCD))
 #define OP_ABCD_AY_AX         OP(XBCD_AY_AX(ABCD))
 #define OP_AND_B_DN_EA        OP(LOGICAL_DN_EA(8, &, (ea_memory & ea_alterable)))
-#define OP_EXG_DX_DY          OP(EXG(DX, DY))
-#define OP_EXG_AX_AY          OP(EXG(AX, AY))
+#define OP_EXG_DX_DY          OP(EXG_BODY(DX, DY))
+#define OP_EXG_AX_AY          OP(EXG_BODY(AX, AY))
 #define OP_AND_W_DN_EA        OP(LOGICAL_DN_EA(16, &, (ea_memory & ea_alterable)))
-#define OP_EXG_DX_AY          OP(EXG(DX, AY))
+#define OP_EXG_DX_AY          OP(EXG_BODY(DX, AY))
 #define OP_AND_L_DN_EA        OP(LOGICAL_DN_EA(32, &, (ea_memory & ea_alterable)))
 #define OP_MULS_W_EA_DN       OP(MUL_W(int))
 #define OP_ADD_B_EA_DN        OP(ADD_EA_DN(8, ea_any - ea_an))

@@ -869,9 +869,9 @@ top:
             PD_CASE(PDF_CMPM_W + 1, 1, 1, 16, PD_B_CMPM(16, PD_FLM))
             PD_CASE(PDF_CMPM_L, 1, 1, 32, PD_B_CMPM(32, 1))
             PD_CASE(PDF_CMPM_L + 1, 1, 1, 32, PD_B_CMPM(32, PD_FLM))
-            PD_CASE(PDF_EXG_DD, 0, 1, 32, uint32_t _t = PD_R(e.a); PD_R(e.a) = PD_R(e.b); PD_R(e.b) = _t)
-            PD_CASE(PDF_EXG_AA, 0, 1, 32, uint32_t _t = PD_R(e.a); PD_R(e.a) = PD_R(e.b); PD_R(e.b) = _t)
-            PD_CASE(PDF_EXG_DA, 0, 1, 32, uint32_t _t = PD_R(e.a); PD_R(e.a) = PD_R(e.b); PD_R(e.b) = _t)
+            PD_CASE(PDF_EXG_DD, 0, 1, 32, EXG_BODY(PD_R(e.a), PD_R(e.b)))
+            PD_CASE(PDF_EXG_AA, 0, 1, 32, EXG_BODY(PD_R(e.a), PD_R(e.b)))
+            PD_CASE(PDF_EXG_DA, 0, 1, 32, EXG_BODY(PD_R(e.a), PD_R(e.b)))
             PD_CASE(PDF_ABCD_DD, 0, 1, 8, PD_STD8(e.a, abcd(cpu, (uint8_t)PD_R(e.a), (uint8_t)PD_R(e.b))))
             PD_CASE(PDF_SBCD_DD, 0, 1, 8, PD_STD8(e.a, sbcd(cpu, (uint8_t)PD_R(e.a), (uint8_t)PD_R(e.b))))
 
