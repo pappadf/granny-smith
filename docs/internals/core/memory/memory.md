@@ -76,10 +76,10 @@ leaves every page decoding what its owners say.
 
 ### 1.2 Address Masking
 
-All memory accesses are masked by `g_address_mask` before page table lookup:
+All memory accesses are masked by `g_mem_active.address_mask` before page table lookup:
 
-- **Plus (24-bit):** `g_address_mask = 0x00FFFFFF` — upper 8 bits discarded
-- **IIcx (32-bit):** `g_address_mask = 0xFFFFFFFF` — full 32-bit addressing
+- **Plus (24-bit):** `g_mem_active.address_mask = 0x00FFFFFF` — upper 8 bits discarded
+- **IIcx (32-bit):** `g_mem_active.address_mask = 0xFFFFFFFF` — full 32-bit addressing
 
 A claim's owner can narrow the mask at run time with its `cpu_decode`
 (`decode_claim_t`), which also replaces the bus-error window; the memory core
@@ -119,8 +119,8 @@ entirely inline in `memory.h` with no function call overhead:
 ```c
 static inline uint8_t memory_read_uint8(uint32_t addr)
 {
-    uint32_t masked = addr & g_address_mask;
-    uintptr_t base = g_active_read[masked >> MEM_PAGE_SHIFT];
+    uint32_t masked = addr & g_mem_active.address_mask;
+    uintptr_t base = g_mem_active.active_read[masked >> MEM_PAGE_SHIFT];
     if (__builtin_expect(base != 0, 1))
         return LOAD_BE8((uint8_t *)(base + masked));
     return memory_read_uint8_slow(masked);
@@ -128,14 +128,14 @@ static inline uint8_t memory_read_uint8(uint32_t addr)
 ```
 
 The fast path reads a **structure-of-arrays** table, not the `page_entry_t`
-array: `g_active_read` and `g_active_write` hold one `uintptr_t` per page, and
+array: `g_mem_active.active_read` and `g_mem_active.active_write` hold one `uintptr_t` per page, and
 an entry that is **not a RAM entry means "take the slow path"**: zero for an
 unmapped page, a page not yet filled or a page covered by a memory logpoint,
 or a device page's descriptor, which the slow path dispatches from. The stored value is a host pointer
 pre-biased by the guest address, so the fast path indexes it directly with no
 second add.
 
-`g_active_read`/`g_active_write` point at the supervisor or user table
+`g_mem_active.active_read`/`g_mem_active.active_write` point at the supervisor or user table
 according to the current privilege level; `write_sr` and the exception paths
 repoint them. That is what makes a write-protected or supervisor-only page fall
 to the slow path without any per-access permission test.
@@ -148,7 +148,7 @@ opcode word when the 32-bit read would cross into the next page — real hardwar
 aligns its prefetch DOWN and never reads past the page (MC68030UM §7.2).
 
 There is no write-side test on this path: write protection is expressed by
-leaving the page's `g_active_write` entry zero.
+leaving the page's `g_mem_active.active_write` entry zero.
 
 #### 3.1.2 Slow Path
 
@@ -348,11 +348,17 @@ line of HOST_DATA to the draw engine with its state gathered once.
 
 #### 3.2.9 Per-Instance Ownership
 
-One map is active at a time, by design: the fast path reads the `g_*`
-globals rather than taking a `memory_map_t *`, because threading a context
-pointer through every guest access would cost the hot path for a use — two
-maps live at once — that nothing needs.  Each map owns its arrays and the
-globals alias the selected one (`memory_map_select`).
+One map is active at a time, by design: the fast path reads one global,
+`g_mem_active` (a `mem_active_t`), rather than taking a `memory_map_t *`,
+because threading a context pointer through every guest access would cost the
+hot path for a use — two maps live at once — that nothing needs.  Each map
+owns its arrays; `g_mem_active` holds the selected map's address mask, page
+count, the four SoA tables and the active pair, the logpoint counts, the
+chunk table and the CPU hooks' fields.  `memory_map_select` assigns it whole
+from the map (`mem_active_of`), so selecting another map cannot leave a field
+behind; the fields that change while the map stays selected (the CPU decode's
+address mask, the active pair) are written in place.  A field reads like a
+global: `g_mem_active.active_read[page]` compiles to the same single load.
 
 Each `memory_map_t` instance stores its own `page_table` and `page_count`.
 There is one machine at a time, so there is one map: a boot or a restore
@@ -477,18 +483,18 @@ that records every access to a range without halting execution;
 the accessing instruction (a watchpoint). The implementation must not slow
 down unrelated accesses, so the design is:
 
-- A per-page reference-count array `g_mem_logpoint_page_count[]` (one 16-bit
+- A per-page reference-count array `g_mem_active.logpoint_page_count[]` (one 16-bit
   counter per 4 KB page) tracks how many memory logpoints currently cover each page.
   Allocated alongside the SoA arrays; zeroed when no memory logpoints are set.
 - When a logpoint is installed, every page it covers has its reference count
-  incremented and **its SoA fast-path entries (`g_supervisor_read`,
-  `g_supervisor_write`, `g_user_read`, `g_user_write`) zeroed**. Subsequent
+  incremented and **its SoA fast-path entries (`g_mem_active.supervisor_read`,
+  `g_mem_active.supervisor_write`, `g_mem_active.user_read`, `g_mem_active.user_write`) zeroed**. Subsequent
   accesses to those pages take the slow path.
 - `mmu_fill_soa_page()` (every 68K MMU fill from a TLB miss goes through it)
   checks the same refcount and skips the fill, so the page stays slow-path even
   after the MMU re-walks.
 - **Physical-space logpoints** (`memory_logpoint_install_phys`) count the
-  physical pages they cover in `g_mem_logpoint_phys_page_count[]`; a fill whose
+  physical pages they cover in `g_mem_active.logpoint_phys_page_count[]`; a fill whose
   physical page is counted is skipped the same way, so a physical watch fires
   whichever logical address (or MMU context) reaches the page.
 - The slow-path functions detect this case (the page has host memory and the
@@ -532,7 +538,7 @@ breakpoint or a PC logpoint on every machine; a disabled entry costs
 nothing.
 
 Hooks and helpers:
-- `g_mem_logpoint_page_count` — per-page refcount (in `memory.h`)
+- `g_mem_active.logpoint_page_count` — per-page refcount (in `memory.h`)
 - `g_mem_logpoint_hook` — function pointer set by debug.c (`debug_memory_logpoint_hook`)
 - `memory_logpoint_install(start_page, end_page)` / `..._uninstall(...)` — page refcount helpers
 - `dev_read8/16/32`, `dev_write8/16/32` (memory.c) — device dispatch + hook notify
@@ -550,7 +556,7 @@ without a check on the fast path.
   another) and zeroes the
   page's write entries in every SoA table it has aliases in.  Aliases are
   found by a reverse scan over the 256-page chunks flagged in
-  `g_mem_soa_chunk` (the selected map's chunk table), and in the CPU's
+  `g_mem_active.soa_chunk` (the selected map's chunk table), and in the CPU's
   extra logical write table when it has one (`g_mem_extra_write`, the
   PowerPC MMU's supervisor-translated fills).  `memory_code_page_unmark` clears the mark; the
   entries come back on the next refill.

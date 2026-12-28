@@ -288,7 +288,7 @@ struct ppc {
     // Per logical page, the write entry the last user SoA fill would have
     // planted had the page not been a code page (0: the fill left it
     // read-only).  It describes the current mapping only while it equals the
-    // page's g_user_read entry: every fill sets both, every invalidation of a
+    // page's g_mem_active.user_read entry: every fill sets both, every invalidation of a
     // fill zeroes both.  The translation tier completes a store into a code
     // page through it (ppc_jit_code_store).  NULL where there is no tier.
     uintptr_t *user_wok;
@@ -445,7 +445,7 @@ static inline void ppc_set_ca(ppc_t *p, int ca) {
 // The running core's fetch window, checked inline in the sprint loops, and
 // the core it is.  Each core keeps its window in ppc_t.fetch; the one that
 // runs works on this alias of it, as the memory system works on the active
-// SoA maps (g_active_read), because the sprint loops pay for a window
+// SoA maps (g_mem_active.active_read), because the sprint loops pay for a window
 // behind `p` (the predecoded loop's register allocation: 2.7-3.9 % more
 // host instructions per guest instruction on the 604 and 750 bench rows).
 // ppc_run plants it (ppc_fetch_activate); the fetch paths -- the loops,
@@ -573,14 +573,14 @@ static inline void ppc_update_active_maps(ppc_t *p) {
     ppc_mmu_flush_fetch_window(p);
     uint32_t m = p->msr & (PPC_MSR_PR | PPC_MSR_DT);
     if (m == (PPC_MSR_PR | PPC_MSR_DT)) {
-        g_active_read = g_user_read;
-        g_active_write = g_user_write;
+        g_mem_active.active_read = g_mem_active.user_read;
+        g_mem_active.active_write = g_mem_active.user_write;
     } else if (m == PPC_MSR_DT && p->sv_read) {
-        g_active_read = p->sv_read;
-        g_active_write = p->sv_write;
+        g_mem_active.active_read = p->sv_read;
+        g_mem_active.active_write = p->sv_write;
     } else {
-        g_active_read = g_supervisor_read;
-        g_active_write = g_supervisor_write;
+        g_mem_active.active_read = g_mem_active.supervisor_read;
+        g_mem_active.active_write = g_mem_active.supervisor_write;
     }
 }
 
@@ -597,8 +597,8 @@ static inline bool ppc_dxlate(ppc_t *p, uint32_t iw, uint32_t *addr, bool store)
             return false;
         return ppc_dxlate_slow(p, iw, addr, store);
     }
-    if (g_active_read != g_supervisor_read) { // logical maps (never the physical view)
-        uintptr_t e = (store ? g_active_write : g_active_read)[*addr >> MEM_PAGE_SHIFT];
+    if (g_mem_active.active_read != g_mem_active.supervisor_read) { // logical maps (never the physical view)
+        uintptr_t e = (store ? g_mem_active.active_write : g_mem_active.active_read)[*addr >> MEM_PAGE_SHIFT];
         if (__builtin_expect(e != 0, 1))
             return false;
     }
@@ -761,13 +761,13 @@ static inline __attribute__((always_inline)) uint8_t *ppc_fast_host(const ppc_t 
     if ((ea & (size - 1u)) && !(int_split && ppc_is_604(p) && (ea & MEM_PAGE_MASK) <= MEM_PAGE_SIZE - size))
         return NULL;
     if (msr & PPC_MSR_DT) {
-        if (g_active_read == g_supervisor_read)
+        if (g_mem_active.active_read == g_mem_active.supervisor_read)
             return NULL;
     } else if (p->sr_t_mask & (1u << (ea >> 28))) {
         return NULL;
     }
-    uint32_t masked = ea & g_address_mask;
-    uintptr_t e = (store ? g_active_write : g_active_read)[masked >> MEM_PAGE_SHIFT];
+    uint32_t masked = ea & g_mem_active.address_mask;
+    uintptr_t e = (store ? g_mem_active.active_write : g_mem_active.active_read)[masked >> MEM_PAGE_SHIFT];
     if (!MEM_ENTRY_IS_RAM(e) || (masked & MEM_PAGE_MASK) > MEM_PAGE_SIZE - size)
         return NULL;
     return MEM_ENTRY_HOST(e, masked);

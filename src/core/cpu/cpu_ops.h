@@ -1842,10 +1842,10 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 // (for Rn→EA writes) instead of the CPU's current FC.  A/UX kernels set
 // SFC=DFC=1 (user data) and then use MOVES from supervisor mode to touch
 // user pages (copyin/copyout/copyinstr).  We honor this by temporarily
-// pointing g_active_read / g_active_write at the user SoA tables when the
+// pointing g_mem_active.active_read / g_mem_active.active_write at the user SoA tables when the
 // FC bit 2 is clear (1/2 = user data/program), and at the supervisor tables
 // when bit 2 is set (5/6 = supervisor data/program).  The hot-loop epilogue
-// re-establishes g_active_read/write based on cpu->supervisor, so any bus
+// re-establishes g_mem_active.active_read/write based on cpu->supervisor, so any bus
 // error raised by the swapped access still finds the correct tables when
 // the handler resumes.
 //
@@ -1857,8 +1857,8 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
 // register update manually.  A deferred bus error aborts before the commit,
 // leaving the register at its pre-instruction value so the retry places the
 // write at the correct address.
-#define MOVES_ALT_READ(FC)  ((((FC)) & 4u) ? g_supervisor_read : g_user_read)
-#define MOVES_ALT_WRITE(FC) ((((FC)) & 4u) ? g_supervisor_write : g_user_write)
+#define MOVES_ALT_READ(FC)  ((((FC)) & 4u) ? g_mem_active.supervisor_read : g_mem_active.user_read)
+#define MOVES_ALT_WRITE(FC) ((((FC)) & 4u) ? g_mem_active.supervisor_write : g_mem_active.user_write)
 
 // A MOVES in CPU space (FC 7) on a 68020/030 addressing the coprocessor
 // interface (A19-A16 = %0010) with no coprocessor at its cpID (A15-A13) to
@@ -1911,10 +1911,10 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
             if (MOVES_NO_COPROCESSOR(cpu->dfc, ea_)) {                                                                 \
                 memory_signal_bus_error(ea_, true);                                                                    \
             } else {                                                                                                   \
-                uintptr_t *saved_ = g_active_write;                                                                    \
-                g_active_write = MOVES_ALT_WRITE(cpu->dfc);                                                            \
+                uintptr_t *saved_ = g_mem_active.active_write;                                                         \
+                g_mem_active.active_write = MOVES_ALT_WRITE(cpu->dfc);                                                 \
                 WRITE##BITS(ea_, (uint##BITS##_t)MOVES_RN_SRC(SIZE, da_, rn_, ea_));                                   \
-                g_active_write = saved_;                                                                               \
+                g_mem_active.active_write = saved_;                                                                    \
             }                                                                                                          \
             if (!g_bus_error_pending) {                                                                                \
                 MOVES_COMMIT_EA(SIZE);                                                                                 \
@@ -1936,10 +1936,10 @@ static inline uint32_t bf_first_set(uint32_t f, uint32_t w) {
             if (MOVES_NO_COPROCESSOR(cpu->sfc, ea_)) {                                                                 \
                 memory_signal_bus_error(ea_, false);                                                                   \
             } else {                                                                                                   \
-                uintptr_t *saved_ = g_active_read;                                                                     \
-                g_active_read = MOVES_ALT_READ(cpu->sfc);                                                              \
+                uintptr_t *saved_ = g_mem_active.active_read;                                                          \
+                g_mem_active.active_read = MOVES_ALT_READ(cpu->sfc);                                                   \
                 v_ = READ##BITS(ea_);                                                                                  \
-                g_active_read = saved_;                                                                                \
+                g_mem_active.active_read = saved_;                                                                     \
             }                                                                                                          \
             if (!g_bus_error_pending) {                                                                                \
                 MOVES_COMMIT_EA(SIZE);                                                                                 \

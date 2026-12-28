@@ -7,7 +7,7 @@
 // full walk, and the `machine.cpu.mmu` debug node over it (at the end):
 //
 //   1. the user SoA fast path — with MSR[PR]=1 and MSR[DT]=1 the active
-//      maps are g_user_read/write, which hold LOGICAL page fills made
+//      maps are g_mem_active.user_read/write, which hold LOGICAL page fills made
 //      here (the supervisor arrays keep the machine's eager physical
 //      identity view, so exception entry/rfi cost nothing);
 //   2. the supervisor-translated SoA — with MSR[PR]=0 and MSR[DT]=1 the
@@ -167,10 +167,10 @@ static void user_wok_zero_range(ppc_t *p, uint32_t lo, uint32_t hi) {
 }
 static inline void user_wok_set(ppc_t *p, uint32_t pg, uintptr_t adjusted) {
     ppc_mmu_cache_t *mc = p->mmu_cache;
-    if (mc->user_wok_pages != g_page_count) {
+    if (mc->user_wok_pages != g_mem_active.page_count) {
         free(p->user_wok);
-        p->user_wok = calloc(g_page_count, sizeof(uintptr_t));
-        mc->user_wok_pages = p->user_wok ? g_page_count : 0;
+        p->user_wok = calloc(g_mem_active.page_count, sizeof(uintptr_t));
+        mc->user_wok_pages = p->user_wok ? g_mem_active.page_count : 0;
     }
     if (pg < mc->user_wok_pages)
         p->user_wok[pg] = adjusted;
@@ -211,10 +211,11 @@ bool ppc_mmu_create(ppc_t *p) {
         return false;
     mc->ut.over = 0xFFFFu; // conservative until the first invalidation
     mc->svt.over = 0xFFFFu;
-    // The user set's arrays are the memory map's (g_user_read/write, filled
+    // The user set's arrays are the memory map's (g_mem_active.user_read/write, filled
     // here only: user_soa_reserved); the supervisor-translated set's are
     // this core's own
-    mc->user = (soa_set_t){p, &g_user_read, &g_user_write, &mc->ut, &g_page_count, true, MEM_WT_USER};
+    mc->user = (soa_set_t){
+        p, &g_mem_active.user_read, &g_mem_active.user_write, &mc->ut, &g_mem_active.page_count, true, MEM_WT_USER};
     mc->sv = (soa_set_t){p, &p->sv_read, &p->sv_write, &mc->svt, &mc->sv_pages, false, 0};
     p->mmu_cache = mc;
     return true;
@@ -232,9 +233,9 @@ void ppc_mmu_destroy(ppc_t *p) {
         memory_dev_entries_forget(p->sv_write);
         if (g_mem_extra_write == p->sv_write)
             g_mem_extra_write = NULL;
-        if (g_active_read == p->sv_read) {
-            g_active_read = g_supervisor_read;
-            g_active_write = g_supervisor_write;
+        if (g_mem_active.active_read == p->sv_read) {
+            g_mem_active.active_read = g_mem_active.supervisor_read;
+            g_mem_active.active_write = g_mem_active.supervisor_write;
         }
     }
     free(p->sv_read);
@@ -288,10 +289,10 @@ static void soa_invalidate_all(const soa_set_t *s) {
 // reallocation makes the old ones unreachable before the maps switch back.
 static bool sv_soa_ready(ppc_t *p) {
     ppc_mmu_cache_t *mc = p->mmu_cache;
-    if (p->sv_read && mc->sv_pages == g_page_count)
+    if (p->sv_read && mc->sv_pages == g_mem_active.page_count)
         return true;
-    uintptr_t *r = calloc(g_page_count, sizeof(uintptr_t));
-    uintptr_t *w = calloc(g_page_count, sizeof(uintptr_t));
+    uintptr_t *r = calloc(g_mem_active.page_count, sizeof(uintptr_t));
+    uintptr_t *w = calloc(g_mem_active.page_count, sizeof(uintptr_t));
     if (!r || !w) {
         free(r);
         free(w);
@@ -305,7 +306,7 @@ static bool sv_soa_ready(ppc_t *p) {
     p->sv_read = r;
     p->sv_write = w;
     g_mem_extra_write = w;
-    mc->sv_pages = g_page_count;
+    mc->sv_pages = g_mem_active.page_count;
     memset(mc->svt.n, 0, sizeof mc->svt.n);
     mc->svt.over = 0;
     ppc_update_active_maps(p); // the supervisor-translated mode now runs on them
@@ -405,7 +406,7 @@ void ppc_mmu_tlbie(ppc_t *p, uint32_t ea) {
     uint32_t mask = tlbie_class_mask(p);
     uint32_t cls = (ea >> MEM_PAGE_SHIFT) & mask;
     ppc_mmu_cache_t *mc = p->mmu_cache;
-    if (g_user_read)
+    if (g_mem_active.user_read)
         track_tlbie(&mc->user, mask, cls);
     if (p->sv_read)
         track_tlbie(&mc->sv, mask, cls);
@@ -855,20 +856,20 @@ static xl_result_t xlate(ppc_t *p, uint32_t ea, bool user, bool store, bool ifet
 static void soa_fill(const soa_set_t *s, ppc_t *p, uint32_t ea, uint32_t pa, bool write_ok) {
     uint32_t lpage = ea >> MEM_PAGE_SHIFT;
     uint32_t ppage = pa >> MEM_PAGE_SHIFT;
-    if (lpage >= g_page_count || ppage >= g_page_count)
+    if (lpage >= g_mem_active.page_count || ppage >= g_mem_active.page_count)
         return;
     const page_entry_t *pe = memory_phys_page(ppage);
     if (!pe->dev && !pe->host_rd)
         return; // neither host memory nor a device
-    if (g_mem_logpoint_page_count && g_mem_logpoint_page_count[lpage])
+    if (g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[lpage])
         return; // logical logpoint: stay slow
-    if (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[ppage])
+    if (g_mem_active.logpoint_phys_page_count && g_mem_active.logpoint_phys_page_count[ppage])
         return; // physical logpoint: stay slow
     // Index-collision guard: dxlate_slow hands back PHYSICAL addresses that
     // then index these (logically-filled) arrays.  A fill at an index that
     // doubles as a watched physical page would swallow those accesses on
     // the fast path — through the WRONG host mapping — so keep it empty.
-    if (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[lpage])
+    if (g_mem_active.logpoint_phys_page_count && g_mem_active.logpoint_phys_page_count[lpage])
         return;
     if (!s->user && !sv_soa_ready(p))
         return; // the supervisor arrays could not be had
@@ -927,11 +928,11 @@ static bool soa_try_logical(ppc_t *p, bool user, uint32_t ea, uint32_t pa, bool 
     uint32_t lpage = ea >> MEM_PAGE_SHIFT;
     if (user) {
         soa_fill(&p->mmu_cache->user, p, ea, pa, w_ok);
-        return (store ? g_user_write : g_user_read)[lpage] != 0;
+        return (store ? g_mem_active.user_write : g_mem_active.user_read)[lpage] != 0;
     }
     soa_fill(&p->mmu_cache->sv, p, ea, pa, w_ok);
     uintptr_t *tab = store ? p->sv_write : p->sv_read;
-    return tab && g_active_read == p->sv_read && tab[lpage];
+    return tab && g_mem_active.active_read == p->sv_read && tab[lpage];
 }
 
 // ============================================================
@@ -972,8 +973,8 @@ bool ppc_dxlate_slow(ppc_t *p, uint32_t iw, uint32_t *addr, bool store) {
     // Logically-watched page (memory logpoint): skip the xtlb so the
     // access keeps its LOGICAL address through the memory slow path — the
     // logpoint must fire with the address the guest used, and the slow
-    // path resolves the physical backing via g_mem_logical_xlate.
-    bool lp_watched = g_mem_logpoint_page_count && g_mem_logpoint_page_count[ea >> MEM_PAGE_SHIFT];
+    // path resolves the physical backing via g_mem_active.logical_xlate.
+    bool lp_watched = g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[ea >> MEM_PAGE_SHIFT];
 
     // Translation TLB (serves supervisor accesses and user pages that
     // could not be SoA-filled).
@@ -1017,7 +1018,7 @@ bool ppc_dxlate_slow(ppc_t *p, uint32_t iw, uint32_t *addr, bool store) {
         // instructions.  Not a store into a code page: its write entry is
         // refused, so the fill would be redone, in vain, on every such store.
         uint32_t tppage = te->pa_page >> MEM_PAGE_SHIFT;
-        if (dt && tppage < g_page_count &&
+        if (dt && tppage < g_mem_active.page_count &&
             (memory_phys_page(tppage)->dev || (TLB_HIT_FILLS_RAM() && (!store || memory_phys_page(tppage)->host_wr)))) {
             if (soa_try_logical(p, user, ea, te->pa_page, te->w_ok, store))
                 return false; // *addr stays the EA
@@ -1100,7 +1101,7 @@ bool ppc_dxlate_slow(ppc_t *p, uint32_t iw, uint32_t *addr, bool store) {
 // walk -- return the host bytes, as that path would reach them, with its
 // side effect on the user write array.  NULL otherwise.
 uint8_t *ppc_mmu_user_store_host(ppc_t *p, uint32_t ea) {
-    if (g_mem_logpoint_page_count && g_mem_logpoint_page_count[ea >> MEM_PAGE_SHIFT])
+    if (g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[ea >> MEM_PAGE_SHIFT])
         return NULL;
     uint32_t tag = (ea & 0xFFFFF000u) | 2u | 1u;
     const xtlb_entry_t *te = &p->mmu_cache->xtlb[(ea >> MEM_PAGE_SHIFT) & (XTLB_SIZE - 1)];
@@ -1108,12 +1109,12 @@ uint8_t *ppc_mmu_user_store_host(ppc_t *p, uint32_t ea) {
         return NULL;
     uint32_t pa = te->pa_page | (ea & 0xFFFu);
     uint32_t ppage = pa >> MEM_PAGE_SHIFT;
-    if (ppage >= g_page_count)
+    if (ppage >= g_mem_active.page_count)
         return NULL;
     const page_entry_t *pe = memory_phys_page(ppage);
     if (!pe->host_wr || pe->dev)
         return NULL;
-    if (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[ppage])
+    if (g_mem_active.logpoint_phys_page_count && g_mem_active.logpoint_phys_page_count[ppage])
         return NULL;
     soa_phys_fallback(&p->mmu_cache->user, pa, true);
     return pe->host_wr + (pa & MEM_PAGE_MASK);
@@ -1230,8 +1231,8 @@ uint8_t *ppc_dcbz_host(ppc_t *p, uint32_t ea) {
         return NULL;
     if (p->sr_t_mask & (1u << (ea >> 28)))
         return NULL;
-    uint32_t masked = ea & g_address_mask;
-    uintptr_t base = g_active_write[masked >> MEM_PAGE_SHIFT];
+    uint32_t masked = ea & g_mem_active.address_mask;
+    uintptr_t base = g_mem_active.active_write[masked >> MEM_PAGE_SHIFT];
     if (!MEM_ENTRY_IS_RAM(base))
         return NULL;
     bool dt = (p->msr & PPC_MSR_DT) != 0;
@@ -1239,7 +1240,8 @@ uint8_t *ppc_dcbz_host(ppc_t *p, uint32_t ea) {
         if (dcbz_device(ea))
             return NULL;
     } else {
-        if (g_active_read == g_supervisor_read) // no logical maps: ppc_dxlate_dcbz rewrites the address
+        if (g_mem_active.active_read ==
+            g_mem_active.supervisor_read) // no logical maps: ppc_dxlate_dcbz rewrites the address
             return NULL;
         xl_out_t out;
         if (xlate(p, ea, (p->msr & PPC_MSR_PR) != 0, true, false, true, true, &out, NULL) != XL_OK ||
@@ -1313,8 +1315,9 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
         }
         pa = out.pa;
         uint8_t *host = phys_host(pa & ~(uint32_t)MEM_PAGE_MASK);
-        bool watched = (g_mem_logpoint_page_count && g_mem_logpoint_page_count[page >> MEM_PAGE_SHIFT]) ||
-                       (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[pa >> MEM_PAGE_SHIFT]);
+        bool watched =
+            (g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[page >> MEM_PAGE_SHIFT]) ||
+            (g_mem_active.logpoint_phys_page_count && g_mem_active.logpoint_phys_page_count[pa >> MEM_PAGE_SHIFT]);
         if (host && !watched) {
             uintptr_t adj = (uintptr_t)host - page;
             fe->tag = tag;
@@ -1331,8 +1334,8 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
     } else {
         uint32_t ppg = pa >> MEM_PAGE_SHIFT;
         uint8_t *host = phys_host(pa & ~(uint32_t)MEM_PAGE_MASK);
-        bool watched = (g_mem_logpoint_page_count && g_mem_logpoint_page_count[ppg]) ||
-                       (g_mem_logpoint_phys_page_count && g_mem_logpoint_phys_page_count[ppg]);
+        bool watched = (g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[ppg]) ||
+                       (g_mem_active.logpoint_phys_page_count && g_mem_active.logpoint_phys_page_count[ppg]);
         if (host && !watched) {
             g_ppc_fetch.lo = page;
             g_ppc_fetch.span = MEM_PAGE_SIZE;
@@ -1350,7 +1353,7 @@ bool ppc_fetch_fill(ppc_t *p, uint32_t pc, uint32_t *iw) {
     g_ppc_fetch.span = 0;
     g_ppc_fetch.blk = NULL;
     g_ppc_fetch.fe = NULL;
-    *iw = memory_read_uint32_slow((pa ^ le_xor) & g_address_mask);
+    *iw = memory_read_uint32_slow((pa ^ le_xor) & g_mem_active.address_mask);
     return !g_bus_error_pending;
 }
 

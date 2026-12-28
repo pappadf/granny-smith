@@ -664,11 +664,11 @@ prologue, verbatim:
 address:
 
 1. Take the PC (24-bit masked on the 68000) and its bus address
-   `pc & g_address_mask`.  The fast-path tables are sized to the mask, so a
+   `pc & g_mem_active.address_mask`.  The fast-path tables are sized to the mask, so a
    stray PC above the map must not index past them.
 2. **Same page, same mapping:** if the PC is even, still in
    `[page_lo, page_lo + 4K)`, and
-   `g_active_read[bus >> 12] + (page_lo & mask) == blk->host`, set
+   `g_mem_active.active_read[bus >> 12] + (page_lo & mask) == blk->host`, set
    `cur = blk->e + (pc - page_lo)/2` and go to `top`.  No memory access.
 
    The mapping comparison matters on the 030/040.  An `RTE` or a
@@ -1091,7 +1091,7 @@ from.  The memory layer guarantees that without a check on any fast path
      supervisor-translated write table through `g_mem_extra_write`.
 
    To find the logical aliases, the reverse scan walks only the 256-page
-   chunks flagged in `g_mem_soa_chunk` (chunks where a write entry was
+   chunks flagged in `g_mem_active.soa_chunk` (chunks where a write entry was
    ever planted), not the whole 1M-entry tables.
 2. **One planter.** Every site that plants a write entry goes through
    `memory_write_fill(page, host, adjusted, tables)`.  It flags the chunk

@@ -20,7 +20,7 @@
 //
 // Unlike the auxiliary DSP3210 core, this is a MAIN CPU (cores.md): it reads
 // and writes guest memory through the global fast-path accessors
-// (memory.h g_active_read/write), owns the supervisor/user SoA switch on
+// (memory.h g_mem_active.active_read/write), owns the supervisor/user SoA switch on
 // MSR[PR] transitions, and registers `machine.cpu` and the `$` register
 // aliases when instantiated by a machine.
 //

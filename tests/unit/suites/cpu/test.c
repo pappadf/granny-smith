@@ -292,14 +292,14 @@ static bool init_test_memory(void) {
                                                ((uint32_t)p << MEM_PAGE_SHIFT));
             uintptr_t wadj = memory_write_fill((uint32_t)p, test_memory_buffer + (p << MEM_PAGE_SHIFT), adjusted,
                                                MEM_WT_SUPER | MEM_WT_USER);
-            if (g_supervisor_read)
-                g_supervisor_read[p] = adjusted;
-            if (g_supervisor_write)
-                g_supervisor_write[p] = wadj;
-            if (g_user_read)
-                g_user_read[p] = adjusted;
-            if (g_user_write)
-                g_user_write[p] = wadj;
+            if (g_mem_active.supervisor_read)
+                g_mem_active.supervisor_read[p] = adjusted;
+            if (g_mem_active.supervisor_write)
+                g_mem_active.supervisor_write[p] = wadj;
+            if (g_mem_active.user_read)
+                g_mem_active.user_read[p] = adjusted;
+            if (g_mem_active.user_write)
+                g_mem_active.user_write[p] = wadj;
         }
     }
 

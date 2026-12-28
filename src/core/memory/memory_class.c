@@ -209,7 +209,7 @@ static const char *page_backing(const page_entry_t *pe) {
 }
 
 static DEF_METHOD(method_mem_translate) {
-    uint32_t addr = (uint32_t)argv[0].u & g_address_mask;
+    uint32_t addr = (uint32_t)argv[0].u & g_mem_active.address_mask;
     char buf[256];
     // An MMU that always translates, with no paging switch (the PowerPC MMU,
     // the Lisa's segment MMU): its answer in the CPU's current state, never

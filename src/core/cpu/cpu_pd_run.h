@@ -1159,11 +1159,11 @@ relookup:
 #else
         uint32_t pc = cpu->pc & 0x00FFFFFFu;
 #endif
-        // The bus address: the inline accessors apply g_address_mask to
+        // The bus address: the inline accessors apply g_mem_active.address_mask to
         // every access, and the fast-path tables are sized to it — a PC
         // above the map (an exception through a stray vector, a 24-bit
         // map under a 32-bit core) must not index past them.
-        uint32_t bus = pc & g_address_mask;
+        uint32_t bus = pc & g_mem_active.address_mask;
         // Same logical page: reuse the block only if the page still maps to
         // the host page it was found on.  The mapping can change under a
         // logical address without leaving the page: an RTE or MOVE to SR
@@ -1171,8 +1171,9 @@ relookup:
         // same user page differently in the two spaces), and a PMOVE /
         // PFLUSH through the generic step can remap it.
         if (blk && (pc - page_lo) < MEM_PAGE_SIZE && !(pc & 1u) &&
-            MEM_ENTRY_IS_RAM(g_active_read[bus >> MEM_PAGE_SHIFT]) &&
-            MEM_ENTRY_HOST(g_active_read[bus >> MEM_PAGE_SHIFT], page_lo & g_address_mask) == blk->host) {
+            MEM_ENTRY_IS_RAM(g_mem_active.active_read[bus >> MEM_PAGE_SHIFT]) &&
+            MEM_ENTRY_HOST(g_mem_active.active_read[bus >> MEM_PAGE_SHIFT], page_lo & g_mem_active.address_mask) ==
+                blk->host) {
             cur = blk->e + ((pc - page_lo) >> 1);
             goto top; // same block, same mapping: no memory access
         }
@@ -1182,9 +1183,9 @@ relookup:
         pd_held = false;
         page_lo = pc & ~(uint32_t)MEM_PAGE_MASK;
         if (!(pc & 1u)) {
-            uintptr_t base = g_active_read[bus >> MEM_PAGE_SHIFT];
+            uintptr_t base = g_mem_active.active_read[bus >> MEM_PAGE_SHIFT];
             if (MEM_ENTRY_IS_RAM(base)) {
-                blk = predecode_find(MEM_ENTRY_HOST(base, page_lo & g_address_mask), page_lo, PD_ARCH_68K);
+                blk = predecode_find(MEM_ENTRY_HOST(base, page_lo & g_mem_active.address_mask), page_lo, PD_ARCH_68K);
                 if (!blk) {
                     g_pd_stats.relookup_nopool++;
                     pd_held = true;

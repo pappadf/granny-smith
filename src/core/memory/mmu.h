@@ -8,7 +8,7 @@
 #ifndef MMU_H
 #define MMU_H
 
-#include "memory.h" // g_active_read/g_active_write/g_page_count for the shared fault epilogue
+#include "memory.h" // g_mem_active.active_read/g_mem_active.active_write/g_mem_active.page_count for the shared fault epilogue
 #include "mmu_trace.h" // mmu_xlate_t / mmu_trace_t for the debugger's translation
 #include "object.h" // the inspector methods' types (member_t, arg_decl_t, value_t)
 
@@ -345,9 +345,9 @@ extern struct mmu_state *g_mmu;
 static inline bool mmu_fault_epilogue(struct mmu_state *bus, uint32_t emu_page, uint32_t phys_page, bool write,
                                       bool supervisor) {
     uint32_t page_index = emu_page >> MEM_PAGE_SHIFT;
-    if (page_index < g_page_count) {
-        uintptr_t *filled =
-            write ? (supervisor ? g_supervisor_write : g_user_write) : (supervisor ? g_supervisor_read : g_user_read);
+    if (page_index < g_mem_active.page_count) {
+        uintptr_t *filled = write ? (supervisor ? g_mem_active.supervisor_write : g_mem_active.user_write)
+                                  : (supervisor ? g_mem_active.supervisor_read : g_mem_active.user_read);
         if (filled && filled[page_index] == 0) {
             // Closer unmapped ranges (e.g. $006DB000 from corrupted page
             // tables) do not fault here; an instruction fetch from one reads
