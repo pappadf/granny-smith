@@ -864,3 +864,16 @@ The genuinely new silicon is the **segment MMU**, the **COPS**, and the
 **parallel hard-disk** interface; everything else is either a thin Lisa-specific
 front-end over an existing block/image path or a reuse of the generic 6522/8530
 and 68000 models with Lisa wiring.
+
+## 19. Open questions
+
+None are listed yet: this page has not had its R6 audit, which is where its gaps get recorded.
+Its claims are not yet cited by number (R4); the sources it rests on are listed below.
+
+## References
+
+1. Apple Computer Inc., *Apple Lisa Computer: Hardware Manual*, April 1983 (with errata).
+2. Apple Computer Inc., *Lisa Device Driver Manual*, 1984.
+3. Lisa boot ROM, revision 2.48 ("H"), disassembly.
+4. Apple Computer Inc., Lisa Office System driver source, as released by the Computer History
+   Museum.

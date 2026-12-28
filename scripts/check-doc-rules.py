@@ -107,12 +107,7 @@ BASELINE = {
 ROOT_DOCS = ["README.md", "CONTRIBUTING.md", "USAGE.md", "AGENTS.md"]
 
 # Rule 4: pages whose R5 layout is not normalized yet.  May only shrink.
-LAYOUT_BASELINE = {
-    "docs/reference/machines/glue/iicx.md",
-    "docs/reference/machines/glue/se30.md",
-    "docs/reference/machines/iifx/iop.md",
-    "docs/reference/machines/lisa/lisa.md",
-}
+LAYOUT_BASELINE = set()
 
 # Rule 3: pointers at Apple source.  Labels are what BASELINE keys on.
 # A capitalised name ending in .a (assembly) or .r (Rez) is an Apple source

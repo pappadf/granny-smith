@@ -506,3 +506,15 @@ Despite sharing the same ROM and most logic, several hardware details differ bet
 8. **ADB initialization**: `_ADBReInit` sends `SendReset` (`$00`) to reset all devices, enumerates addresses 1–15 via `Talk R3`, builds device table (keyboard at address 2, mouse at address 3).
 9. **RTC read**: Parameter RAM and clock data read via bit-banged serial protocol through VIA1 PB2/PB1/PB0.
 10. **System startup**: OS loads from SCSI disk or floppy. Normal VBL-driven polling begins for ADB, cursor updates, and display refresh.
+
+## 20. Open questions
+
+None are listed yet: this page has not had its R6 audit, which is where its gaps get recorded.
+Its claims are not yet cited by number (R4); the sources it rests on are listed below.
+
+## References
+
+1. Apple Computer, Inc., *Guide to the Macintosh Family Hardware*, second edition, Addison-Wesley,
+   1990 — p. 134 (RAM and ROM wait states), p. 192 (32-bit addressing).
+2. Apple Computer, Inc., *Inside Macintosh*, Volume VI, Addison-Wesley, 1991 — p. 3-42 (the
+   Gestalt machine ID).

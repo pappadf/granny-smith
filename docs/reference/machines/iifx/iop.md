@@ -1391,4 +1391,16 @@ read and write in `$50F1E000..$50F1E01F` to model the absent-RPU
 case. This is the only way to reach Finder without an out-of-band
 software patch to `AddrMapFlags`.
 
----
+## 20. Open questions
+
+None are listed yet: this page has not had its R6 audit, which is where its gaps get recorded.
+Its claims are not yet cited by number (R4); the sources it rests on are listed below.
+
+## References
+
+1. Macintosh IIfx boot ROM (512 KB image dated 5 February 1990, checksum `$4147DD77`),
+   disassembly, with the SCC IOP and SWIM IOP firmware images it downloads.
+2. Apple Computer, Inc., *Peripheral Interface Controller Specification*, revision 1 — the
+   Macintosh IIfx "F19" theory of operation (PIC overview and host interface §1.0–§1.2).
+3. The Linux kernel, `arch/m68k/mac/iop.c` (the IOP driver and its notes on the SCC IOP's
+   bypass mode).
