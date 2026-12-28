@@ -86,7 +86,7 @@ read PCBR0 back: `$06` ⇒ AC842a, 0 ⇒ AC842) [R]. On the AC842a
   ("Thousands"; written only when entering the FifthVidMode);
 - PCBR1 also latches the acdcPCS clock-select bit (unmodeled).
 
-### The monitor's response
+### 3.4 The monitor's response
 
 The driver pre-corrects each CLUT write with the gamma table the ROM names for
 the sensed monitor. The Quadra 700/900 ROM names **`Page-White Gamma`** for the
@@ -119,7 +119,7 @@ no correction and get no response.
 driver's 33 MHz path shifts by 9 and compares with DAFB3Vers to decide
 16 bpp is always allowed.
 
-### 3.4 TurboSCSI DRQ readback
+### 3.5 TurboSCSI DRQ readback
 
 DAFB channel control registers expose the 53C96's live DRQ in **bit 9**
 (`dafb_scsi_drq`, a slot the family's connect points at each 53C96's DREQ
@@ -127,7 +127,7 @@ line; channel 0 = internal, channel 1 = the tower's external controller). The fu
 acknowledge timing immediately — see
 [scsi_53c96.md](../../core/peripherals/scsi_53c96.md).
 
-### 3.5 Interrupts and scanout
+### 3.6 Interrupts and scanout
 
 (Reference: [dafb.md](../../../reference/machines/mcu/dafb.md) §3.3–§3.4.)
 
