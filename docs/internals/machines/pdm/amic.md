@@ -133,7 +133,8 @@ address with the full physical address, window base + `$15000`, which the
 `.Sony` driver's track-cache pointer is derived from).  The
 transfer engines live with their devices — the SCSI DMA pump is the 53C96's
 shared bus-master pump (`scsi_53c96_dma_pump`) with the AMIC channel as its
-memory side, the floppy in its own files, the SCC serial and Ethernet engines below.
+memory side (channel A for the Curio's 53C94, channel B for the 8100's
+53CF96; one pump event serves whichever has RUN set), the floppy in its own files, the SCC serial and Ethernet engines below.
 
 ### 3.5 SCC serial DMA engines
 

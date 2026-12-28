@@ -327,8 +327,8 @@ static void dma_ctrl_write(pdm_amic_t *a, pdm_dma_ch_t *ch, uint8_t value, uint8
 
 // A SCSI DMA channel's control byte ($1008 chip 0, $1009 chip 1).  The bus
 // speed bits 3:2 share the register and must stick (the ROM's AMIC-2
-// probe); DIR survives RST; FLUSH self-clears.  Only chip 0 has a bus, so
-// only its RUN arms the pump.
+// probe); DIR survives RST; FLUSH self-clears.  Either chip's RUN arms the
+// pump.
 static void scsi_ctrl_write(pdm_amic_t *a, int chip, uint8_t value) {
     pdm_dma_ch_t *ch = &a->scsi[chip];
     if (value & DMA_RST) {
@@ -337,7 +337,7 @@ static void scsi_ctrl_write(pdm_amic_t *a, int chip, uint8_t value) {
     }
     LOG(4, "scsi dma %c ctrl=$%02X addr=$%08X", chip ? 'B' : 'A', value, ch->addr);
     ch->ctrl = value & (uint8_t) ~(DMA_RST | 0x10u);
-    if (chip == 0 && (value & DMA_RUN))
+    if (value & DMA_RUN)
         pdm_scsi_pump_arm(a);
 }
 
@@ -607,27 +607,31 @@ static bool pdm_scsi_sink_get(void *ctx, uint8_t *byte) {
 static const scsi_53c96_dma_sink_t pdm_scsi_sink = {
     .dir = pdm_scsi_sink_dir, .ready = pdm_scsi_sink_ready, .put = pdm_scsi_sink_put, .get = pdm_scsi_sink_get};
 
-// One pump pass on channel 0.  Channel 1 (the 8100/9150 fast 53CF96) has no
-// bus behind it, so its DREQ never asserts: a RUN on it is never work, and
-// must not keep the event alive (sprint length is capped by the next event).
+// One pump pass on each running channel: 0 the Curio's 53C94, 1 the
+// 8100/9150 fast 53CF96.  The event keeps itself alive while either channel
+// has RUN set.
 static void pdm_scsi_pump_event(void *source, uint64_t data) {
     (void)data;
     pdm_amic_t *a = source;
-    pdm_dma_ch_t *ch = &a->scsi[0];
-    scsi_53c96_t *c96 = a->scsi96[0];
-    if (!c96 || !(ch->ctrl & DMA_RUN))
-        return;
-    int moved = scsi_53c96_dma_pump(c96, &pdm_scsi_sink, ch);
-    if (moved) {
-        LOG(4, "pump moved %d, addr now $%08X dreq=%d phase=%d", moved, ch->addr, scsi_53c96_dreq(c96),
-            scsi_get_bus_phase(a->scsi_bus));
-        pdm_amic_recompute(a);
+    bool running = false;
+    for (int chip = 0; chip < 2; chip++) {
+        pdm_dma_ch_t *ch = &a->scsi[chip];
+        scsi_53c96_t *c96 = a->scsi96[chip];
+        if (!c96 || !(ch->ctrl & DMA_RUN))
+            continue;
+        running = true;
+        int moved = scsi_53c96_dma_pump(c96, &pdm_scsi_sink, ch);
+        if (moved) {
+            LOG(4, "pump %c moved %d, addr now $%08X dreq=%d", chip ? 'B' : 'A', moved, ch->addr, scsi_53c96_dreq(c96));
+            pdm_amic_recompute(a);
+        }
     }
-    scheduler_new_cpu_event(a->sched, a->ev_scsi_pump, 0, 0, (uint64_t)SCSI_53C96_DMA_PUMP_NS);
+    if (running)
+        scheduler_new_cpu_event(a->sched, a->ev_scsi_pump, 0, 0, (uint64_t)SCSI_53C96_DMA_PUMP_NS);
 }
 
 // Arm the pump when a SCSI channel starts running (ctrl-write hook; the
-// event keeps itself alive while channel 0 has RUN set).  Idempotent: an
+// event keeps itself alive while a channel has RUN set).  Idempotent: an
 // already-scheduled pump keeps its cadence, as on the AV board (av.c) --
 // re-adding it would restart its phase on every RUN write.
 static void pdm_scsi_pump_arm(pdm_amic_t *a) {
@@ -1327,11 +1331,11 @@ static void amic_children(const void *params, struct object_emit *e) {
     object_emit_entry_with(e, "scsi", 0, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
                            &(machine_scsi_params_t){.ncr53c96_hz = 20000000, .bus_master = true});
     if (bd->has_fast_scsi)
-        // The 8100's discrete 53CF96 (40 MHz) on an empty bus of its own
-        // (scsi[1], no bays): every select times out, the empty-bus
-        // presentation
+        // The 8100's discrete 53CF96 (40 MHz) on the fast internal bus
+        // (scsi[1]): the internal hard disk's (the profile's storage), a bus
+        // master on the AMIC's channel B
         object_emit_entry_with(e, "scsi", 1, &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
-                               &(machine_scsi_params_t){.ncr53c96_hz = 40000000});
+                               &(machine_scsi_params_t){.ncr53c96_hz = 40000000, .bus_master = true});
 }
 
 // Built by the engine (machine_build.h): the register file at its /RESET

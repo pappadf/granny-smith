@@ -198,9 +198,14 @@ for m in pm6100 pm7100 pm8100; do
     assert_contains "$m" '"fpu":true' "$m FPU capability on"
     assert_contains "$m" '"address_bits":32' "$m is 32-bit"
     assert_contains "$m" '"label":"ID 3 · CD-ROM bay","short":"ID 3"}' "$m has the Curio-bus CD-ROM bay"
-    assert_contains "$m" '"storage":[{"bay":"machine.board.amic.scsi[0].bus.device[0]","type":"hd"},{"bay":"machine.board.amic.scsi[0].bus.device[3]","type":"cd"}]' "$m opens with a hard disk at ID 0 and the CD-ROM drive at ID 3"
+    if [ "$m" = pm8100 ]; then
+        assert_contains "$m" '"storage":[{"bay":"machine.board.amic.scsi[1].bus.device[0]","type":"hd"},{"bay":"machine.board.amic.scsi[0].bus.device[3]","type":"cd"}]' "$m opens with a hard disk at ID 0 on the fast bus and the CD-ROM drive at ID 3 on the Curio bus"
+        assert_contains "$m" '{"path":"machine.board.amic.scsi[1].bus","label":"Internal fast SCSI","kind":"scsi"' "$m has the fast internal bus"
+    else
+        assert_contains "$m" '"storage":[{"bay":"machine.board.amic.scsi[0].bus.device[0]","type":"hd"},{"bay":"machine.board.amic.scsi[0].bus.device[3]","type":"cd"}]' "$m opens with a hard disk at ID 0 and the CD-ROM drive at ID 3"
+    fi
     assert_contains "$m" '"floppies":[{"path":"machine.board.amic.floppy.drive[0]","label":"Internal floppy drive","types":[{"id":"hd","label":"SuperDrive (1.4 MB)"}],"default":"hd"}]' "$m offers the one internal SuperDrive"
-    assert_contains "$m" '{"path":"machine.board.amic.scsi[0].bus","label":"SCSI","kind":"scsi"' "$m has the one Curio SCSI bus"
+    assert_contains "$m" '{"path":"machine.board.amic.scsi[0].bus","label":"SCSI","kind":"scsi"' "$m has the Curio SCSI bus"
 done
 # NuBus splits the family in two, and that split is the point of these
 # rows.  The 7100 and 8100 carry BART and three connectors on the logic
@@ -298,7 +303,7 @@ for m in wgs9150 wgs9150_120; do
     assert_contains "$m" '{"id":"nubus_a","label":"NuBus slot A","detail":"Slot ID $A"' "$m declares socket \$A"
     assert_contains "$m" '{"id":"nubus_b","label":"NuBus slot B","detail":"Slot ID $B"' "$m declares socket \$B"
     assert_absent "$m" '"id":"nubus_e"' "$m must not offer \$E"
-    assert_contains "$m" '"storage":[{"bay":"machine.board.amic.scsi[0].bus.device[0]","type":"hd"},{"bay":"machine.board.amic.scsi[0].bus.device[3]","type":"cd"}]' "$m opens with a hard disk at ID 0 and the CD-ROM drive at ID 3"
+    assert_contains "$m" '"storage":[{"bay":"machine.board.amic.scsi[1].bus.device[0]","type":"hd"},{"bay":"machine.board.amic.scsi[0].bus.device[3]","type":"cd"}]' "$m opens with a hard disk at ID 0 on the fast bus and the CD-ROM drive at ID 3 on the Curio bus"
 done
 assert_contains wgs9150 '"freq":80000000' "wgs9150 runs at 80 MHz"
 assert_contains wgs9150_120 '"freq":120000000' "wgs9150_120 runs at 120 MHz"

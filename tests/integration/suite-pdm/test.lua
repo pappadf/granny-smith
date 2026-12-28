@@ -6,8 +6,8 @@ local run_pdm_75
 --   6100-75-hd   pm6100 × 7.5: SCSI cold boot to the Finder desktop,
 --                desktop + About goldens, BootDrive set, BoxFlag identity
 --   7100-75-hd   pm7100 × 7.5: same coverage on the 7100 board profile
---   8100-75-hd   pm8100 × 7.5: same, plus the has_fast_scsi second bus
---                present (its empty-bus probe must not disturb the boot).
+--   8100-75-hd   pm8100 × 7.5: same, booting from the internal hard disk
+--                on the fast bus (the 53CF96, AMIC DMA channel B).
 --                16 MB — 24 MB is not in the 8100's ram_options (8 MB
 --                soldered + paired 16 MB SIMMs), so this row also spreads
 --                the RAM axis.
@@ -91,7 +91,10 @@ end
 -- model and RAM boots it itself, then runs this).
 function run_pdm_75(model, id)
     machine.board.amic.rtc.time = 0xE0000000
-    machine.board.amic.scsi[0].bus.attach_hd(hd_75, id)
+    -- The internal hard disk's bus: the 8100's fast bus behind the 53CF96
+    -- (scsi[1], SCSI Manager bus 0), the Curio's on the 6100 and 7100
+    local bus = model == "pm8100" and 1 or 0
+    machine.board.amic.scsi[bus].bus.attach_hd(hd_75, id)
     -- The Start Manager's default startup device is the disk's own id --
     -- the core writes the PRAM bytes, as the web page asks it to.
     machine.board.amic.rtc.pram.boot_device = id

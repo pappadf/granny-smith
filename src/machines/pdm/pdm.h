@@ -253,6 +253,10 @@ extern const struct nubus_slot_decl pdm_nubus_slots_bcd[];
 // 8 MB soldered + four SIMM pairs, carved into fixed-window banks of
 // {2,8,32} MB: every total the pairs make, up to 264 MB (pm8100.c).
 extern const uint32_t pm8100_ram_options_kb[];
+// Its two SCSI buses: the fast internal bus (the hard disk) and the Curio
+// bus (the CD-ROM drive, the external connector) -- pm8100.c.
+extern const storage_bus_decl_t pm8100_storage[];
+extern const storage_device_decl_t pm8100_default_storage[];
 // The board facts: a 40 MHz bus, eight fixed-window SIMM banks, and the
 // discrete 53CF96 on the fast internal bus (island +$11000, DMA channel B).
 #define PDM_8100_BOARD_COMMON                                                                                          \
@@ -265,10 +269,9 @@ extern const uint32_t pm8100_ram_options_kb[];
 #define PDM_8100_PROFILE_COMMON                                                                                        \
     .cpu_model = CPU_MODEL_PPC601, .mmu_kind = MMU_PPC_601, .address_bits = 32, .ram_default = 0x2000000,              \
     .ram_max = 0x10800000, .rom_size = 0x400000, .ram_options = pm8100_ram_options_kb,                                 \
-    .floppy_slots = mac_floppy_slots_1hd, .floppy_path = "machine.board.amic.floppy",                                  \
-    .storage = pdm_storage_scsi_cd_bay, .default_storage = mac_default_storage_hd0_cd3, .appletalk = true,             \
-    .cdrom_drive = &scsi_cd_drive_applecd_300i_plus, .builtin_video = &pdm_builtin_video, .pram = &pram_defaults_pdm,  \
-    .family = &pdm_family.ops
+    .floppy_slots = mac_floppy_slots_1hd, .floppy_path = "machine.board.amic.floppy", .storage = pm8100_storage,       \
+    .default_storage = pm8100_default_storage, .appletalk = true, .cdrom_drive = &scsi_cd_drive_applecd_300i_plus,     \
+    .builtin_video = &pdm_builtin_video, .pram = &pram_defaults_pdm, .family = &pdm_family.ops
 
 // === Video presentation state (ariel.c) =====================================
 // Everything here is DERIVED from the amic register file (vid_mode/vid_depth/
