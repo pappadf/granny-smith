@@ -32,6 +32,7 @@
 #include "card_registry.h" // card_monitor_frame_ns, card_monitor_vtotal
 #include "card_view.h"
 #include "checkpoint.h"
+#include "crt_response.h"
 #include "declrom.h"
 #include "display.h"
 #include "gsvrom.h"
@@ -56,6 +57,7 @@
 LOG_USE_SHARED(mdc);
 
 static pixel_format_t format_for_bpp(int bpp); // fwd (video-mode section)
+static void gc_apply_response(display_card_824gc_priv_t *p); // fwd (bus side)
 static uint32_t gc_config_row_bytes(const struct gc_config *c, int bpp); // fwd (monitor configurations)
 
 // === Accelerator: bring-up state machine ====================================
@@ -450,6 +452,7 @@ static void gc_vidcomm(display_card_824gc_priv_t *p, bool booted) {
         bool fits = display_set_scanout(&p->display, p->dram, GC824_DRAM_SIZE, fboff - GC824_DRAM_OFFSET, rowbytes,
                                         width, height, p->blank, GC824_DRAM_SIZE);
         p->display.shape_dirty = true;
+        gc_apply_response(p);
         display_mark_dirty(&p->display);
         LOG_OBJ(p->card->object, fits ? 2 : 0,
                 "8*24 GC: VidComm mode change%s: fb=$%08x rowBytes=%u bpp=%u scanlines=%u",
@@ -712,6 +715,18 @@ static uint32_t gc_read(display_card_824gc_priv_t *p, uint32_t phys, unsigned wi
     return 0xFFFFFFFFu >> ((4 - width) * 8); // NuBus unmapped reads float high
 }
 
+// Put the monitor's response on the display for the format it now scans.  The
+// direct modes send the frame buffer's bytes past the CLUT in this model, so
+// they do not carry the driver's correction and there is nothing to invert.
+static void gc_apply_response(display_card_824gc_priv_t *p) {
+    bool indexed = p->display.format != PIXEL_16BPP_555 && p->display.format != PIXEL_32BPP_XRGB;
+    const uint8_t(*r)[256] = p->monitor && indexed ? p->monitor->crt_response : NULL;
+    if (p->display.crt_response == r)
+        return;
+    p->display.crt_response = r;
+    p->display.response_dirty = true;
+}
+
 // A write to the ACDC's PCBR0: the pixel depth.  This is how the depth reaches
 // the display while the GC OS is not running -- PrimaryInit's 1 bpp screen and
 // the video driver's SetMode at Open -- and it is what the guest chose, which
@@ -748,6 +763,7 @@ static void gc_write_pcbr0(display_card_824gc_priv_t *p, uint8_t v) {
     display_set_scanout(&p->display, p->dram, GC824_DRAM_SIZE, p->fb_offset, gc_config_row_bytes(p->config, bpp),
                         p->mon_w, p->jmfb.raster_h, p->blank, GC824_DRAM_SIZE);
     p->display.shape_dirty = true;
+    gc_apply_response(p);
     display_mark_dirty(&p->display);
     LOG_OBJ(p->card->object, 2, "8*24 GC: PCBR0 = $%02x -> %d bpp", v, bpp);
 }
@@ -981,7 +997,7 @@ static void set_poweron_defaults(display_card_824gc_priv_t *p) {
     // scanout buffer doubles as engine memory has to keep powering up zeroed.
     p->display.clut = p->clut;
     p->display.clut_len = 256;
-    p->display.crt_response = NULL;
+    gc_apply_response(p);
     display_mark_all_dirty(&p->display);
 
     // Accelerator: cold, no firmware.  DRAM/SRAM buffers keep their contents
@@ -1318,6 +1334,7 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     }
     display_set_scanout(&p->display, buf, size, p->scan_offset, p->display.stride, p->display.width, p->display.height,
                         p->blank, GC824_DRAM_SIZE);
+    gc_apply_response(p);
 
     display_mark_all_dirty(&p->display);
 }
@@ -1360,6 +1377,8 @@ static const int display_card_824gc_depths_21[] = {1, 2, 4, 0};
 // id, which the slot PRAM keeps).  Ids are prefixed "gc_" so they do not
 // collide with another card's when a slot entry's video_mode= names one.
 // The 13" RGB leads: the card's default monitor.
+// The card's ROM names "Page-White Gamma" for the 16" and 21" RGB, so those
+// two monitors carry its inverse (crt_response.h).
 static const nubus_monitor_t display_card_824gc_monitors[] = {
     {.id = "gc_13in_rgb",
      .monitor = "13in_rgb",
@@ -1395,7 +1414,8 @@ static const nubus_monitor_t display_card_824gc_monitors[] = {
      .height = 870,
      .depths = display_card_824gc_depths_21,
      .sense_code = 0,
-     .srsrc_sister = 0xA7},
+     .srsrc_sister = 0xA7,
+     .crt_response = crt_response_page_white},
     {.id = "gc_832x624",
      .monitor = "16in_rgb",
      .width = 832,
@@ -1404,6 +1424,7 @@ static const nubus_monitor_t display_card_824gc_monitors[] = {
      .sense_code = 7,
      .ext_sense = 0x2D,
      .srsrc_sister = 0xA5,
+     .crt_response = crt_response_page_white,
      .refresh_mhz = 74550,
      .vtotal = 667},
     {.id = "gc_ntsc",

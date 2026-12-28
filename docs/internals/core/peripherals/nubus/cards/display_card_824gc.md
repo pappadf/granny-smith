@@ -113,6 +113,12 @@ SecondaryInit rewrites the first to the 32-bit family's `$Ax` id, so the record
 the model seeds (`startup_record`) names that id in both; it then still matches
 at the next restart.
 
+The ROM names `Page-White Gamma` as the default for the 16-inch and 21-inch RGB,
+so the driver sends (255, 247, 214) for white there.  Those two monitors carry
+`crt_response_page_white` (`crt_response.h`) at the indexed depths, and the
+picture on the monitor is neutral; `machine.screen.save` captures the DAC's
+bytes, cream included.
+
 ### 3.3 Bring-up and transport
 
 `gc_check_triggers` drives the state machine from DRAM writes: the boot magic

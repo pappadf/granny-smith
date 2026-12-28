@@ -11,7 +11,7 @@ local function row(label, t)
     t.bus().attach_hd("../../data/systems/system_7_1_20mb_24ac_cd_32bit.img", 0)
     machine.scheduler.run(t.budget)
     local s = machine.screen.source
-    assert(s.width == t.width and s.height == t.height and s.depth == 8, F"${label}: ${s.width}x${s.height}x${s.depth}")
+    assert(s.width == t.width and s.height == t.height and s.depth == (t.depth or 8), F"${label}: ${s.width}x${s.height}x${s.depth}")
     local golden = F"goldens/${t.golden}.png"
     local out = mac.REGEN_MODE == "1" and golden or F"${vars.WORK_DIR}/${label}.png"
     recorder.snapshot(out)
@@ -44,5 +44,13 @@ row("q700-portrait", {golden = "q700-portrait", model = "q700", rom = q700, bus 
 row("iici-mdc824-21in", {golden = "iici-mdc824-21in", model = "iici", rom = "iici-368cadfe.rom", bus = function() return machine.scsi.bus end,
     budget = 200000000, width = 1152, height = 870, corrected = true,
     config = "{\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"mdc_8_24\"}],\"displays\":{\"builtin\":{\"monitor\":\"none\"},\"nubus_c\":{\"monitor\":\"21in_rgb\",\"mode\":\"1152x870x8\"}}}"})
+-- The 8•24 GC, whose ROM names Page-White for both monitors (the 21" is 4 bpp
+-- at most at boot)
+row("iici-824gc-16in", {golden = "iici-824gc-16in", model = "iici", rom = "iici-368cadfe.rom", bus = function() return machine.scsi.bus end,
+    budget = 200000000, width = 832, height = 624, corrected = true,
+    config = "{\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"824gc\"}],\"displays\":{\"builtin\":{\"monitor\":\"none\"},\"nubus_c\":{\"monitor\":\"16in_rgb\",\"mode\":\"832x624x8\"}}}"})
+row("iici-824gc-21in", {golden = "iici-824gc-21in", model = "iici", rom = "iici-368cadfe.rom", bus = function() return machine.scsi.bus end,
+    budget = 200000000, width = 1152, height = 870, depth = 4, corrected = true,
+    config = "{\"cards\":[{\"slot\":\"nubus_c\",\"card\":\"824gc\"}],\"displays\":{\"builtin\":{\"monitor\":\"none\"},\"nubus_c\":{\"monitor\":\"21in_rgb\",\"mode\":\"1152x870x4\"}}}"})
 
 quit()
