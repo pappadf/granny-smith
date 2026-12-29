@@ -9,7 +9,8 @@ TEST_NAME    := declrom
 TEST_SRCS    := test.c
 TEST_HARNESS := isolated
 EXTRA_SRCS   := ../../../../src/core/peripherals/nubus/declrom.c \
-                ../../../../src/core/peripherals/nubus/gsvrom_data.c
+                ../../../../src/core/peripherals/nubus/gsvrom_data.c \
+                ../../../../src/core/peripherals/nubus/cards/display_card_824gc_config.c
 EXTRA_CFLAGS := -I$(abspath ../../../..)/build/vrom68k
 
 include ../../common.mk

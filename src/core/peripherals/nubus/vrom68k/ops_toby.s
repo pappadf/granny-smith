@@ -19,7 +19,9 @@
 .equ GS_NPAGES,        1               | one framebuffer declared (mPageCnt)
 .equ GS_FIRSTDIRECT,   8               | no direct-RGB depth codes on this card
 .equ GS_SISTER24,     0               | no f32BitMode family, so no 24-bit sister
-.equ GS_DEFER_SPID,    0               | no deferred 32-bit sResource family
+.equ GS_ALT_BIT,       0               | no monitor with an alternate raster
+.equ GS_MONO_CONFIGS,  0               | no monitor the driver grays by itself
+.equ GS_FBOFS_REC,     0               | the FbBase op gives the page itself
 
 	.macro	GSDrvrName
 	dc.b	24

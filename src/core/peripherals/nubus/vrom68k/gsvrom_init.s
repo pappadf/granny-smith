@@ -36,6 +36,23 @@ GSPrimaryInit:
 	| sResource spID directly (sense strategy is personality-private)
 	bsr	PIReadSense
 	move.b	d0,d6                   | D6.b = chosen spID (0 = none)
+	.if	GS_ALT_BIT
+	| A monitor with two rasters (its spID's low two bits clear) boots the one
+	| slot PRAM names: a saved record for this configuration carries the
+	| alternate's bit into the choice, as the genuine ROM does ($1DC4).
+	beq.s	PIAltDone
+	bsr	PIReadPRAM              | A1 = the record, D0 = its savedSRsrcID
+	move.b	d0,d1
+	eor.b	d6,d1
+	and.b	#7,d1
+	bne.s	PIAltDone               | another configuration's record
+	moveq	#3,d1
+	and.b	d6,d1
+	bne.s	PIAltDone               | this monitor has one raster
+	and.b	#GS_ALT_BIT,d0
+	or.b	d0,d6
+PIAltDone:
+	.endif
 	.if	GS_SISTER24
 	| A machine whose ROM has no 32-bit QuickDraw boots the monitor's 24-bit
 	| sister (spID ^ GS_SISTER24, no f32BitMode): its device base is the
@@ -53,11 +70,9 @@ PISisterKept:
 	.endif
 
 	| prune: delete every top-level video sResource except the sensed
-	| monitor's (and the deferred 32-bit family, when the personality has
-	| one — the boot-time Slot Manager follows the PRAM savedSRsrcID to the
-	| boot family, and 32-Bit QuickDraw's slot upgrade re-opens the driver
-	| on the 32-bit sister once it loads).  The set of top-level spIDs is
-	| the one private convention the fragment still carries ("the sister
+	| monitor's (and its alternate raster, which stays disabled where the
+	| Slot Manager can do that, so Monitors lists it).  The set of
+	| top-level spIDs is the one private convention the fragment still carries ("the sister
 	| ids the emulator seeds into PRAM" -- see
 	| docs/internals/core/peripherals/nubus_generic_vrom.md); it is NOT mode geometry
 	| (that now lives only in the generated records) — so the personality's
@@ -74,25 +89,55 @@ PIPruneLoop:
 	.endif
 	addq.w	#2,a3
 	bra.s	PIPruneLoop
-| D0.B = a top-level video spID: delete it unless it is the one chosen (or
-| the deferred 32-bit family).
+| D0.B = a top-level video spID: delete it unless it is the one chosen.
 PIPruneOne:
 	cmp.b	d0,d6
 	beq.s	PIPruneKeep             | the chosen monitor stays
-	.if	GS_DEFER_SPID
-	cmp.b	#GS_DEFER_SPID,d0
-	beq.s	PIPruneKeep             | the 32-bit family stays for QD32
-	.endif
 	suba.w	#spBlockSize,sp
 	movea.l	sp,a0
 	move.b	d5,spSlot(a0)
 	move.b	d0,spID(a0)
 	clr.b	spExtDev(a0)
+	.if	GS_ALT_BIT
+	| Only an sResource the monitor has two of can be its alternate, and the
+	| 24-bit family's Slot Manager has no sSetSRsrcState: SecondaryInit
+	| inserts the alternate there.
+	eor.b	d6,d0
+	cmp.b	#GS_ALT_BIT,d0
+	bne.s	PIPruneDelete
+	btst	#4,d6
+	bne.s	PIPruneDelete
+	moveq	#3,d0
+	and.b	d6,d0
+	bne.s	PIPruneDelete
+	moveq	#1,d0
+	move.l	d0,spParamData(a0)      | 1 = disabled
+	moveq	#sSetSRsrcState,d0
+	dc.w	_SlotManager
+	bra.s	PIPruneOut
+PIPruneDelete:
+	.endif
 	moveq	#sDeleteSRTRec,d0
 	dc.w	_SlotManager
+PIPruneOut:
 	adda.w	#spBlockSize,sp
 PIPruneKeep:
 	rts
+	.if	GS_ALT_BIT
+| Out: D0.B = the slot PRAM record's savedSRsrcID.  Entered in 32-bit mode,
+| like the rest of the block.
+PIReadPRAM:
+	suba.w	#spBlockSize+8,sp
+	lea	8(sp),a0
+	move.l	sp,spResult(a0)
+	move.b	d5,spSlot(a0)
+	clr.b	spExtDev(a0)
+	moveq	#sReadPRAMRec,d0
+	dc.w	_SlotManager
+	move.b	3(sp),d0
+	adda.w	#spBlockSize+8,sp
+	rts
+	.endif
 PIPruned:
 	tst.b	d6
 	beq	PIDone                  | no monitor: slot goes quietly dark
@@ -130,17 +175,24 @@ PIPruned:
 	bne	PIVPFail
 	move.w	8(a1),d2                | D2 = vpRowBytes (1-bpp boot mode)
 	move.w	14(a1),d3               | D3 = height (vpBounds bottom)
+	movea.l	4(a1),a5                | A5 = vpBaseOffset
 	adda.w	#spBlockSize+20,sp
 
 	| hardware bring-up quirks, then the 1-bpp boot mode
 	bsr	PIHwInit
 	moveq	#0,d0                   | depth code 0 = 1 bpp
 	move.w	d2,d1                   | boot-mode row bytes for the op
+	move.l	d2,-(sp)
+	move.w	d6,d2                   | the op may need the sResource: its spID
 	bsr	PISetDepth
+	move.l	(sp)+,d2
 
 	| gray the screen: alternating 0xAAAAAAAA / 0x55555555 rows at 1 bpp
 	bsr	PIFbBase                | A1 = framebuffer base (op-provided)
 	movea.l	a1,a0
+	.if	GS_FBOFS_REC
+	adda.l	a5,a0                   | the op gives the window, the record the page
+	.endif
 	move.w	d2,d0
 	lsr.w	#2,d0                   | longs per row = vpRowBytes / 4
 	move.l	#0xAAAAAAAA,d1
@@ -181,6 +233,9 @@ PIModeOk:
 	.endif                          | its 24-bit $B6 runs)
 	cmp.b	3(a1),d0                | sister must name the chosen monitor
 	beq.s	PIPramOk
+	.if	GS_ALT_BIT
+	move.b	#0x80,2(a1)             | another configuration's depth, which this
+	.endif                          | one need not have (the genuine ROM, $1E12)
 	move.b	d0,3(a1)                | savedSRsrcID
 	move.b	d0,4(a1)                | savedRawSRsrcID
 	move.l	a1,spsPointer(a3)

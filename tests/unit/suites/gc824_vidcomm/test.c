@@ -173,7 +173,7 @@ static void vidcomm(display_card_824gc_priv_t *p, uint32_t rowbytes, uint32_t bp
     dram_set_be32(p, vc + GC824_VC_BPP, bpp);
     dram_set_be32(p, vc + GC824_VC_SCANLINES, 545);
     dram_set_be32(p, vc + GC824_VC_GO, 0x80000000u);
-    gc_vidcomm(p, true);
+    gc_vidcomm(p);
 }
 
 // Whatever the request, the advertised raster lies inside the buffer behind it.

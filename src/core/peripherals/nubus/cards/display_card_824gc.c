@@ -427,12 +427,7 @@ static bool gc_vidcomm_depth_ok(uint32_t bpp) {
 // request the DRAM cannot back; setting bits and stride directly would let
 // the renderer (and this card's own drawing engine) read and write past the
 // DRAM.
-//
-// Before the GC OS has booted, the record's page still holds downloaded
-// firmware bytes (stored, never run), so a GO pattern there that does not
-// decode as a mode change is left alone (`booted` false): only the substitute
-// ROM's driver, which has no firmware to boot, publishes a real request then.
-static void gc_vidcomm(display_card_824gc_priv_t *p, bool booted) {
+static void gc_vidcomm(display_card_824gc_priv_t *p) {
     uint32_t vc = GC824_DRAM_VIDCOMM;
     uint32_t fbbase = dram_be32(p, vc + GC824_VC_FBBASE);
     uint32_t rowbytes = dram_be32(p, vc + GC824_VC_ROWBYTES);
@@ -441,8 +436,6 @@ static void gc_vidcomm(display_card_824gc_priv_t *p, bool booted) {
     uint32_t fboff = fbbase & 0x0FFFFFFFu; // card-local
     bool decodes = fboff >= GC824_DRAM_OFFSET && fboff - GC824_DRAM_OFFSET < GC824_DRAM_SIZE && rowbytes >= 8 &&
                    rowbytes <= 8192 && scanlines >= 1 && scanlines <= 2048 && gc_vidcomm_depth_ok(bpp);
-    if (!decodes && !booted)
-        return;
     dram_set_be32(p, vc + GC824_VC_GO, 0); // consume the request
     if (decodes) {
         int b = (bpp == 24) ? 32 : (int)bpp; // programMode folds 32 -> 24
@@ -474,16 +467,15 @@ static void gc_vidcomm(display_card_824gc_priv_t *p, bool booted) {
 // react.  Writes may be byte/word/long; the driver issues these as MOVE.L, so
 // reading the full longword back is robust.
 static void gc_check_triggers(display_card_824gc_priv_t *p) {
-    // VidComm mode-change request (geometry published + go raised).  Also
-    // before the boot handshake: the substitute ROM's driver changes depth
-    // this way and never boots the GC OS.
-    if (dram_be32(p, GC824_DRAM_VIDCOMM + GC824_VC_GO) == 0x80000000u)
-        gc_vidcomm(p, p->booted);
     if (!p->booted) {
         if (dram_be32(p, GC824_DRAM_PUBLICIN + GC824_PI_MAGIC) == GC824_BOOT_MAGIC)
             gc_boot(p);
         return;
     }
+    // VidComm mode-change request (geometry published + go raised).  The GC
+    // OS's: until it has booted, the record's page holds downloaded firmware.
+    if (dram_be32(p, GC824_DRAM_VIDCOMM + GC824_VC_GO) == 0x80000000u)
+        gc_vidcomm(p);
     // Arm: reply-mailbox address + arm magic.
     if (!p->armed && dram_be32(p, GC824_DRAM_CB + GC824_CB_STATUS) == GC824_ARM_MAGIC) {
         p->armed = true;
@@ -724,10 +716,11 @@ static uint32_t gc_read(display_card_824gc_priv_t *p, uint32_t phys, unsigned wi
 
 // Put the monitor's response on the display for the format it now scans.  The
 // direct modes send the frame buffer's bytes past the CLUT in this model, so
-// they do not carry the driver's correction and there is nothing to invert.
+// they do not carry the driver's correction and there is nothing to invert;
+// nor does the substitute ROM's driver, whose gamma table is the identity.
 static void gc_apply_response(display_card_824gc_priv_t *p) {
     bool indexed = p->display.format != PIXEL_16BPP_555 && p->display.format != PIXEL_32BPP_XRGB;
-    const uint8_t(*r)[256] = p->monitor && indexed ? p->monitor->crt_response : NULL;
+    const uint8_t(*r)[256] = p->monitor && indexed && !p->substitute ? p->monitor->crt_response : NULL;
     if (p->display.crt_response == r)
         return;
     p->display.crt_response = r;
@@ -1157,6 +1150,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     const nubus_monitor_t *monitor = nubus_entry_monitor(&display_card_824gc_kind, opts);
     p->jmfb.sense_code = opts->sense;
     p->monitor = monitor;
+    p->substitute = opts->substitute;
     const monitor_catalog_entry_t *shown = monitor ? monitor_catalog_find(monitor->monitor) : NULL;
     p->mono = shown && shown->grays;
     p->seeded_bpp = seeded_depth_bpp ? seeded_depth_bpp : 1;
@@ -1608,22 +1602,6 @@ static const card_view_t display_card_824gc_views[] = {
     {0},
 };
 
-// The rows the substitute ROM carries: config 0 (640×480) only for now --
-// the 16" config rides the GC-OS VidComm channel and lands with the
-// extended-mode work.
-static const nubus_monitor_t display_card_824gc_substitute_monitors[] = {
-    {.id = "gc_640x480",
-     .monitor = "13in_rgb",
-     .width = 640,
-     .height = 480,
-     .depths = display_card_824gc_depths,
-     .sense_code = 6,
-     // The GS ROM's boot family id (low 3 bits = config 0); its
-     // PrimaryInit rewrites the sister bytes to this id.
-     .srsrc_sister = 0x80},
-    {0},
-};
-
 static bool startup_record(const slot_opts_t *e, uint8_t rec[8]);
 
 const nubus_card_kind_t display_card_824gc_kind = {
@@ -1635,7 +1613,6 @@ const nubus_card_kind_t display_card_824gc_kind = {
     .requires_vrom = true,
     .substitute = true,
     .monitors = display_card_824gc_monitors,
-    .substitute_monitors = display_card_824gc_substitute_monitors,
     .declrom_bus_size = GC824_DECLROM_BUS_SIZE,
     .gsvrom = GSVROM_MDCGC,
     .ops = &display_card_824gc_ops,
@@ -1656,8 +1633,7 @@ static bool video_mode_lookup(const char *id, const nubus_monitor_t **out_monito
 static bool startup_record(const slot_opts_t *e, uint8_t rec[8]) {
     const nubus_monitor_t *row = NULL;
     int depth = 0;
-    if (!e->video_mode[0] || !nubus_monitor_mode_lookup(nubus_kind_monitors(&display_card_824gc_kind, e->substitute),
-                                                        e->video_mode, &row, &depth))
+    if (!e->video_mode[0] || !video_mode_lookup(e->video_mode, &row, &depth))
         return false;
     uint8_t sp_depth = nubus_spdepth_for_bpp(depth, 0x83);
     const uint8_t r[8] = {0x00, 0x2C, sp_depth, row->srsrc_sister, row->srsrc_sister, 0, 0, 0};

@@ -83,7 +83,19 @@ static const nubus_monitor_t boogie_mons[] = {
     {0},
 };
 static const nubus_monitor_t gc_mons[] = {
-    {.id = "gc_640x480", .width = 640, .height = 480, .depths = depths4, .srsrc_sister = 0x80},
+#define GC(i, w, h, sense, ext, spid)                                                                                  \
+    {.id = i, .width = w, .height = h, .depths = depths4, .sense_code = sense, .ext_sense = ext, .srsrc_sister = spid}
+    GC("13in_rgb", 640, 480, 6, 0, 0xA6),
+    GC("12in_rgb", 512, 384, 2, 0, 0xA2),
+    GC("15in_bw", 640, 870, 1, 0, 0xA1),
+    GC("21in_mono", 1152, 870, 3, 0, 0xA3),
+    GC("21in_rgb", 1152, 870, 0, 0, 0xA7),
+    GC("16in_rgb", 832, 624, 7, 0x2D, 0xA5),
+    GC("ntsc", 512, 384, 7, 0x14, 0xA4),
+    GC("ntsc_full", 640, 480, 7, 0x14, 0xAC),
+    GC("pal", 640, 480, 7, 0x00, 0xA0),
+    GC("pal_full", 768, 576, 7, 0x00, 0xA8),
+#undef GC
     {0},
 };
 static const nubus_monitor_t se30_mons[] = {
@@ -102,13 +114,13 @@ static const struct {
     uint16_t board_id;
     const char *vid_name;
     size_t n_vidsrsrc; // directory video entries (a 24-bit sister per monitor where the
-                       // family declares f32BitMode; the GC adds the $A0 family)
+                       // family declares f32BitMode)
 } PERSONALITIES[] = {
-    {GSVROM_JMFB,   jmfb_mons,   0x0027, "Display_Video_Apple_MDC",    8},
-    {GSVROM_BOOGIE, boogie_mons, 0x05FA, "Display_Video_Apple_Boogie", 6},
-    {GSVROM_MDCGC,  gc_mons,     0x002C, "Display_Video_Apple_MDCGC",  3},
-    {GSVROM_SE30,   se30_mons,   0x000C, "Display_Video_Apple_SE30",   1},
-    {GSVROM_TOBY,   toby_mons,   0x0005, "Display_Video_Apple_TFB",    1},
+    {GSVROM_JMFB,   jmfb_mons,   0x0027, "Display_Video_Apple_MDC",    8 },
+    {GSVROM_BOOGIE, boogie_mons, 0x05FA, "Display_Video_Apple_Boogie", 6 },
+    {GSVROM_MDCGC,  gc_mons,     0x002C, "Display_Video_Apple_MDCGC",  20},
+    {GSVROM_SE30,   se30_mons,   0x000C, "Display_Video_Apple_SE30",   1 },
+    {GSVROM_TOBY,   toby_mons,   0x0005, "Display_Video_Apple_TFB",    1 },
 };
 
 // --- Image walking helpers ---------------------------------------------------
@@ -311,6 +323,69 @@ TEST(test_fragment_tables_checked) {
     ASSERT_TRUE(!gsvrom_tables_check(GSVROM_JMFB, deep, why, sizeof why));
 }
 
+// The top-level sResource `spid`'s list; SIZE_MAX if absent.
+static size_t find_srsrc(const uint8_t *img, size_t size, uint8_t spid) {
+    for (size_t e = target_of(img, size - 20); (be32(img + e) >> 24) != 0xFF; e += 4)
+        if ((uint8_t)(be32(img + e) >> 24) == spid)
+            return target_of(img, e);
+    return (size_t)-1;
+}
+
+// The 8*24 GC's sResources as its genuine v1.1 ROM (341-0266) declares them:
+// each family's address window and page offset, and its row bytes per mode.
+TEST(test_gc_srsrcs_match_the_genuine_rom) {
+    static const struct {
+        uint8_t spid;
+        uint32_t base; // MajorBaseOS, or MinorBaseOS in the 24-bit family
+        uint32_t page;
+        int row_bytes[7]; // modes $80 up, 0-terminated
+    } want[] = {
+        {0xA0, 0xC000000, 0x11400, {1024, 1024, 1024, 1024, 2560, 2560}},
+        {0xA1, 0xC000000, 0x10000, {128, 256, 512, 1024}               },
+        {0xA2, 0xC000000, 0x10000, {64, 128, 256, 512, 1024, 2048}     },
+        {0xA3, 0xC000000, 0x10000, {256, 512, 576, 1152}               },
+        {0xA4, 0xC000000, 0x11400, {1024, 1024, 1024, 1024, 1280, 2560}},
+        {0xA5, 0xC000000, 0x10000, {128, 256, 512, 1024, 1664}         },
+        {0xA6, 0xC000000, 0x10000, {128, 256, 320, 640, 1280, 2560}    },
+        {0xA7, 0xC000000, 0x10000, {256, 512, 576, 1152}               },
+        {0xA8, 0xC000000, 0x11400, {1024, 1024, 1024, 1024, 2560}      },
+        {0xAC, 0xC000000, 0x11400, {1024, 1024, 1024, 1024, 1280, 2560}},
+        {0xB0, 0,         0x11400, {1024, 1024, 1024, 1024}            },
+        {0xB3, 0,         0x10000, {256, 512, 576}                     }, // 8 bpp does not fit 1 MB
+        {0xB5, 0,         0x10000, {128, 256, 512, 1024}               },
+        {0xB7, 0,         0x10000, {256, 512, 576}                     },
+        {0xB8, 0,         0x11400, {1024, 1024, 1024, 1024}            },
+    };
+    declrom_builder_t *b = gsvrom_generate(GSVROM_MDCGC, gc_mons);
+    ASSERT_TRUE(b != NULL);
+    size_t n = 0;
+    const uint8_t *img = declrom_builder_bytes(b, &n);
+    for (size_t i = 0; i < sizeof want / sizeof want[0]; i++) {
+        size_t sr = find_srsrc(img, n, want[i].spid);
+        ASSERT_TRUE(sr != (size_t)-1);
+        int modes = 0;
+        for (size_t e = sr; (be32(img + e) >> 24) != 0xFF; e += 4) {
+            uint8_t id = (uint8_t)(be32(img + e) >> 24);
+            if (id == 10 || id == 12)
+                ASSERT_EQ_INT((int)want[i].base, (int)be32(img + target_of(img, e)));
+            if (id < 0x80)
+                continue;
+            const uint8_t *vp = img + target_of(img, target_of(img, e)) + 4; // mVidParams leads the mode list
+            ASSERT_EQ_INT((int)want[i].page, (int)be32(vp));
+            ASSERT_TRUE(modes < 6);
+            ASSERT_EQ_INT(want[i].row_bytes[modes++], vp[4] << 8 | vp[5]);
+        }
+        ASSERT_EQ_INT(0, want[i].row_bytes[modes]);
+    }
+    declrom_builder_free(b);
+    // An alternate raster needs its monitor's own row first
+    char why[160];
+    nubus_monitor_t orphan[11];
+    memcpy(orphan, gc_mons, sizeof orphan);
+    orphan[6].ext_sense = 0x15; // "ntsc" gone: "ntsc_full" stands alone
+    ASSERT_TRUE(!gsvrom_tables_check(GSVROM_MDCGC, orphan, why, sizeof why));
+}
+
 TEST(test_validation_guards) {
     declrom_builder_t *b = declrom_builder_new(0x8000);
     ASSERT_TRUE(declrom_set_board(b, "Guard", 0x0001));
@@ -379,6 +454,7 @@ int main(void) {
     RUN(test_generate_all_personalities);
     RUN(test_generate_determinism);
     RUN(test_fragment_tables_checked);
+    RUN(test_gc_srsrcs_match_the_genuine_rom);
     RUN(test_validation_guards);
     RUN(test_builder_input_guards);
     fprintf(stderr, "declrom: all tests passed\n");
