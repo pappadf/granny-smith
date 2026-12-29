@@ -361,6 +361,10 @@ static DEF_GETTER(image_attr_encoding) {
     return val_str(s ? s : "");
 }
 
+static DEF_GETTER(image_attr_notice) {
+    return val_str(image_get_notice(image_node_image(self)));
+}
+
 static DEF_GETTER(image_attr_size) {
     return val_uint(8, disk_size(image_node_image(self)));
 }
@@ -476,6 +480,10 @@ static const member_t image_members[] = {
      .name = "encoding",
      .doc = "Wrapper layers peeled to reach the disk, outermost first: raw, dc42, udif, bin+ndif, moof+dc42, ...",
      .attr = {.type = VK_STRING, .get = image_attr_encoding, .set = NULL} },
+    {.kind = MK_ATTR,
+     .name = "notice",
+     .doc = "What was repaired to use a damaged image, or why its system cannot start; \"\" for a sound one",
+     .attr = {.type = VK_STRING, .get = image_attr_notice, .set = NULL}   },
     {.kind = MK_ATTR,
      .name = "size",
      .doc = "The disk's data bytes (512 per sector; tags not counted)",

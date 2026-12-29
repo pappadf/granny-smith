@@ -51,6 +51,18 @@ LOG_CLASS(image, .role = "image");
 // Image lifecycle
 // ============================================================================
 
+void image_add_notice(image_t *image, const char *text) {
+    char *all = image->notice ? str_printf("%s %s", image->notice, text) : gs_strdup(text);
+    if (!all)
+        return;
+    free(image->notice);
+    image->notice = all;
+}
+
+const char *image_get_notice(const image_t *image) {
+    return image && image->notice ? image->notice : "";
+}
+
 uint64_t disk_size(image_t *disk) {
     if (!disk)
         return 0;
@@ -320,6 +332,7 @@ void image_close(image_t *image) {
     if (image->storage)
         storage_delete(image->storage);
     free(image->wrap_prefix);
+    free(image->notice);
     source_release(image->capture_src);
     image_capture_release(image->capture);
     // Ghost (read-only) instances, and writable ones created in the scratch
@@ -707,7 +720,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
                                   open_mode_t mode, const char *dir) {
     format_unwrapped_t u;
     t_open_error[0] = '\0';
-    format_unwrap(data, rsrc, &u);
+    format_unwrap_opts(data, rsrc, &(format_unwrap_opts_t){.no_recovery = geom.as_is || geom.tag_bytes != 0}, &u);
     // A UDIF, NDIF or QCOW2 image that would not open is no disk: read raw
     // it is its container, which no guest should see.  Nor is a MOOF that
     // does not decode -- its magic is unambiguous.  (DiskCopy 4.2 and
@@ -791,6 +804,8 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
     // The capture behind the sector view, kept for the GCR read path.
     image->capture_src = source_retain(u.capture);
     image->format = gs_strdup(u.chain[0] ? u.chain : "raw");
+    if (u.note[0])
+        image_add_notice(image, u.note);
     image->raw_size = raw / file_block * STORAGE_BLOCK_SIZE; // the data bytes
     image->block_size = block_size;
     image->tag_bytes = t;
@@ -916,7 +931,7 @@ image_t *image_open_readonly_source(const char *name, source_t *data, source_t *
         errno = EINVAL;
         return NULL;
     }
-    return image_open_source(name, data, rsrc, (image_geometry_t){0}, OPEN_READONLY, NULL);
+    return image_open_source(name, data, rsrc, (image_geometry_t){.as_is = true}, OPEN_READONLY, NULL);
 }
 
 image_t *image_create(const char *base_path, const char *delta_dir) {
@@ -1040,6 +1055,12 @@ static uint64_t wrap_bytes(const image_t *disk) {
     return (uint64_t)disk->wrap_blocks * disk->block_size;
 }
 
+// Bytes of the volume behind the prefix (the whole disk without one).  A
+// wrapped CD's disk may be a little longer: it is whole 2048-byte blocks.
+static uint64_t volume_bytes(const image_t *disk) {
+    return disk->wrap_prefix ? disk->wrap_params.volume_blocks * disk->block_size : disk->raw_size;
+}
+
 static size_t storage_read_range(image_t *disk, uint64_t offset, uint8_t *buf, size_t size);
 static size_t storage_write_range(image_t *disk, uint64_t offset, uint8_t *buf, size_t size);
 
@@ -1069,7 +1090,7 @@ size_t disk_read_data(image_t *disk, uint64_t offset, uint8_t *buf, size_t size)
 // Read whole blocks at `offset` of the image's volume (past any wrapper
 // prefix; wrap_base bytes into the storage).  Returns `size`, or 0 on a backing failure.
 static size_t storage_read_range(image_t *disk, uint64_t offset, uint8_t *buf, size_t size) {
-    uint64_t vol_size = disk->raw_size - wrap_bytes(disk);
+    uint64_t vol_size = volume_bytes(disk);
     // An undersized / truncated image (a host file shorter than the media it
     // backs) can be read past its end — e.g. the Finder reading high tracks
     // while ejecting a 400K/800K-geometry floppy backed by a too-small file.
@@ -1138,7 +1159,7 @@ size_t disk_write_data(image_t *disk, uint64_t offset, uint8_t *buf, size_t size
 // Write whole blocks at `offset` of the image's volume (past any wrapper
 // prefix; wrap_base bytes into the storage).  Returns `size`, or the bytes written before a backing failure.
 static size_t storage_write_range(image_t *disk, uint64_t offset, uint8_t *buf, size_t size) {
-    uint64_t vol_size = disk->raw_size - wrap_bytes(disk);
+    uint64_t vol_size = volume_bytes(disk);
     // Symmetric with disk_read_data: a write past the end of an undersized
     // image targets sectors with no backing store.  Drop the unbacked tail
     // (it cannot be stored) rather than asserting, so the guest's volume
@@ -1267,7 +1288,8 @@ source_t *image_open_decoded(const char *path, image_t **img, char *err, size_t 
         return NULL;
     }
     format_unwrapped_t u;
-    format_unwrap_opts(data, NULL, &(format_unwrap_opts_t){.udif_max_chunk = NDIF_MAX_CHUNK_BYTES}, &u);
+    format_unwrap_opts(data, NULL, &(format_unwrap_opts_t){.udif_max_chunk = NDIF_MAX_CHUNK_BYTES, .no_recovery = true},
+                       &u);
     source_release(data);
     if (u.failed == &udif_format) {
         snprintf(err, cap, "'%s' is a UDIF image this emulator cannot decode (%s)", path,
@@ -1283,7 +1305,7 @@ source_t *image_open_decoded(const char *path, image_t **img, char *err, size_t 
         return s;
     }
     format_unwrapped_free(&u);
-    *img = image_open_readonly(path);
+    *img = image_open_readonly_with_geometry(path, (image_geometry_t){.as_is = true});
     if (!*img) {
         image_open_error_text(err, cap, path);
         return NULL;

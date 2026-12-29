@@ -353,7 +353,7 @@ static int ata_unit_insert(gos_ata_t *a, int unit, bool cdrom, const char *path,
         return -EINVAL;
     }
     media_slot_t slot;
-    if (!system_media_open(cdrom ? IMAGE_KIND_CD : IMAGE_KIND_HD, path, &slot)) {
+    if (!system_media_open(cdrom ? IMAGE_KIND_CD : IMAGE_KIND_HD, path, cdrom, &slot)) {
         snprintf(err, errlen, "cannot open '%s'", path ? path : "");
         return -EINVAL;
     }

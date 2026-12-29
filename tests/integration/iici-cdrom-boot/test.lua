@@ -11,48 +11,30 @@
 -- nothing else in the suites does.  se30-cdrom only proves a CD on the bus does
 -- not BREAK a floppy boot; nothing until now booted FROM one.
 --
--- THE DISC IS AN ORDINARY HD IMAGE.  Because "bootable CD" is just that layout,
--- the main rows need no CD-specific media at all: they attach
--- system_7_1_20mb_24ac_cd_32bit.img — 20 MB, already in gs-test-data, already
--- booted as a hard disk by suite-iici — through scsi.bus.attach_cdrom instead of
--- attach_hd.  That makes it a read-only, CD-typed device answering INQUIRY as a
--- SONY CD-ROM, and it boots.  Its volume is still called "Macintosh HD", which
--- is honest: the disc's name is not what makes it a CD.
+-- THE DISC IS AN ORDINARY HD IMAGE.  The rows need no CD-specific media: they
+-- attach system_7_1_20mb_24ac_cd_32bit.img — 20 MB, already in gs-test-data,
+-- already booted as a hard disk by suite-iici — through
+-- scsi.bus.attach_cdrom instead of attach_hd.  Its driver is a hard disk's, in
+-- 512-byte blocks, which the ROM cannot load from a CD-ROM drive, so the
+-- volume wrapper supplies a CD-ROM driver
+-- (docs/internals/core/storage/bare-volume-wrapper.md, "The CD-ROM
+-- variant").  Its volume is still called "Macintosh HD", which is honest: the
+-- disc's name is not what makes it a CD.
 --
 -- Attaching it read-only is not cosmetic either — a CD boot is a LOCKED-volume
--- boot, and no HD row covers that path.
---
--- NOTE ON BLOCK SIZE: every image in gs-test-data is mastered at 512
--- bytes/block, so these rows exercise the 512-byte path.  The 2048-byte path a
--- pressed Apple CD uses is covered by the scsi_cdrom unit suite instead, which
--- needs no media — see tests/unit/suites/scsi_cdrom.
---
--- Discs that are NOT usable, recorded so nobody re-tests them.  Note that in
--- every case the fault is the CAPTURE, not the original disc:
---   * tests/data/cdroms/Misc_Mac_Drivers.toast and the A/UX retail ISO have an
---     Apple Partition Map but no driver partition;
---   * the Quadra 660AV/840AV "Install Me First" CD likewise — and it carries a
---     complete System Folder (System, Finder, System Enabler 088) and a properly
---     blessed volume, so the original certainly booted.  Its map is named
---     'MRKS' / 'Toast 3.5.7 Partition' and its boot blocks are zeroed: a
---     file-level re-master that dropped everything living outside a file.  A
---     second capture of the same disc (.cdr) keeps the boot blocks but has no
---     partition map at all, so neither boots on its own;
---   * the 1994 Apple Restoration CD ships as a bare HFS volume (block 0 is an
---     'LK' HFS boot block, not a Driver Descriptor Map), so there is no
---     partition map for the Start Manager to read at all.
+-- boot, and no HD row covers that path.  A disc with a CD-ROM driver of its
+-- own is booted by iici-mactest-pro, and damaged ones by boot-defects.
 
 local mac = dofile("../lib/mac.lua")
 
 -- An ordinary HD image, attached as a CD.  DDM blockSize 512, Apple_Driver43 +
--- Apple_HFS, System 7.1 — the same image suite-iici boots as a hard disk.
+-- Apple_HFS, System 7.1.
 local disc = "../../data/systems/system_7_1_20mb_24ac_cd_32bit.img"
 
 -- ---- cd-device --------------------------------------------------------------
 -- The plug contract: what the guest sees on the bus before anything boots.
 -- read_only is what makes this a different transport from every HD row in the
--- suites, and block_size is taken from the disc's own Driver Descriptor Map
--- rather than assumed.
+-- suites.
 local function row_cd_device()
     machine.boot{model = "iici", ram = 8192, rom = vars.ROM}
     machine.scsi.bus.attach_cdrom(disc, 3)
@@ -74,7 +56,7 @@ end
 -- ---- cd-boot ----------------------------------------------------------------
 -- The claim: with ONLY the read-only disc attached, the machine runs a System.
 --
--- Every assertion here can only be true if the driver partition was loaded and
+-- Every assertion here can only be true if a driver was loaded and
 -- the HFS volume mounted and blessed — there is no other source of a System on
 -- this machine.
 local function row_cd_boot()
@@ -120,20 +102,7 @@ end
 
 mac.row("cd-device", row_cd_device)
 mac.row("cd-boot", row_cd_boot)
--- cd-desktop needs a disc MASTERED for CD, which `disc` is not: it is a hard
--- disk image, so its map is addressed in 512-byte units and its driver
--- partition holds a hard-disk driver.  A CD-ROM drive presents 2048-byte
--- blocks, so that driver talks the wrong block size to the drive and the boot
--- stops short of the Finder.  A real bootable Mac CD is mastered sbBlkSize=2048
--- and carries Apple_Driver43_CD instead (verified on the Mac OS 8.1 retail
--- disc, which boots a pm6100 to the desktop) — so this row wants such a disc
--- and skips cleanly until one is in gs-test-data, exactly like cd-2048 above.
-local boot_cd = "../../data/systems/mac_os_8_1_retail.iso"
-if mac.row_on("cd-desktop") and mac.have_media(boot_cd) then
-    mac.row("cd-desktop", row_cd_desktop)
-else
-    echo(F"skip: cd-desktop (no CD-mastered bootable disc at ${boot_cd})")
-end
+mac.row("cd-desktop", row_cd_desktop)
 
 mac.suite_done()
 quit()

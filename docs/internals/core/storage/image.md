@@ -47,7 +47,7 @@ The image layer opens the path it is given. It does not copy volatile media into
 |---|---|
 | `src/core/storage/image.c`, `image.h`, `image_internal.h` | `image_t`, the three openers and their geometry variants, the read/write calls, export |
 | `src/core/storage/image_kind.c`, `image_kind.h` | the kind table, `image_open_kind`, `image_medium_open`, `image_create_file_kind` |
-| `src/core/storage/format_registry.c`, `image_dc42.c`, `image_ndif.c`, `image_udif.c`, `image_qcow2.c`, `image_moof.c`, `image_wrap.c` | the base formats and the volume wrapper |
+| `src/core/storage/format_registry.c`, `image_dc42.c`, `image_ndif.c`, `image_udif.c`, `image_qcow2.c`, `image_moof.c`, `image_cdraw.c`, `image_wrap.c` | the base formats and the volume wrapper; damaged disks are repaired after the last format ([image_recover.md](../vfs/image_recover.md)) |
 | `src/core/storage/udif_writer.c`, `udif_writer.h` | writing UDIF, `image_create_empty_udif` |
 | `src/core/storage/media.c` | ejected media |
 

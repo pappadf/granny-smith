@@ -91,7 +91,8 @@ image_t *image_open_readonly(const char *base_path);
 // such container).  Valid until the thread's next open.
 const char *image_open_error(void);
 
-// The same over forks already open (the VFS mounting a file it holds).
+// The same over forks already open (the VFS exporting a file it holds), the
+// disk as it is: a damaged one is not repaired (image_recover.h).
 // `name` is what image_get_filename reports.
 typedef struct peel_source source_t; // source.h's byte source, without peeler.h
 image_t *image_open_readonly_source(const char *name, source_t *data, source_t *rsrc);
@@ -172,15 +173,28 @@ bool image_key_is_open_writable(const char *key);
 // the view cannot be taken.
 source_t *image_live_source(const char *key, int *err);
 
+// A partition the bare-volume wrapper presents.
+typedef struct image_wrap_part {
+    uint32_t start, blocks; // an HFS partition of the storage, in 512-byte blocks
+} image_wrap_part_t;
+
+// The most HFS partitions the wrapper presents: the drives GSDisk makes.
+#define IMAGE_WRAP_MAX_PARTS 4u
+
 // The bare-volume wrapper's parameters (image_wrap.h): what the attach
 // found by sniffing the disk, kept with the image so a checkpoint records
 // them and a restore wraps the disk again without looking at it.
 typedef struct image_wrap_params {
-    uint8_t kind; // IMAGE_WRAP_NONE, _BARE or _DRIVERLESS (image_wrap.h)
+    uint8_t kind; // IMAGE_WRAP_NONE, _BARE, _DRIVERLESS or _WHOLE (image_wrap.h)
+    bool cd; // for a CD-ROM drive: 2048-byte blocks and the CD-ROM driver
     bool has_entry; // hfs_entry holds the volume's own map entry
     uint64_t base; // where the volume starts in the storage, in bytes
     uint64_t volume_blocks; // the volume's 512-byte blocks
     uint8_t hfs_entry[512]; // the volume's own 'PM' entry (its boot fields)
+    // _WHOLE: the HFS partitions of the disk behind the prefix (base 0,
+    // volume_blocks the whole disk).
+    uint8_t n_parts;
+    image_wrap_part_t parts[IMAGE_WRAP_MAX_PARTS];
 } image_wrap_params_t;
 
 // A medium's parameters: what a checkpoint's description records of an
@@ -294,6 +308,12 @@ size_t disk_write_data(image_t *disk, uint64_t offset, uint8_t *buf, size_t size
 // 0 for a NULL image -- no opened image is empty (the openers refuse a
 // zero-length one), so 0 always means "no image".
 uint64_t disk_size(image_t *disk);
+
+// What opening or attaching the image had to repair, or why the system it
+// holds cannot start, in plain words for the user; "" for a sound image.
+const char *image_get_notice(const image_t *image);
+// Add a sentence to it.
+void image_add_notice(image_t *image, const char *text);
 
 // Bytes per stored block: 512 plus the tags each sector carries (524 for a
 // GCR floppy, 532 for a ProFile).  disk_read_units moves whole ones.

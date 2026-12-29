@@ -8,6 +8,7 @@
 #include "namespace.h"
 
 #include "format_registry.h"
+#include "image_recover.h"
 #include "image_volume.h"
 
 #include <errno.h>
@@ -172,4 +173,5 @@ void ns_register_formats(void) {
     format_register(&zip_format);
     format_register(&tar_format);
     format_set_wrapper_namespace(ns_open_archive);
+    format_set_recovery(image_recover);
 }

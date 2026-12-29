@@ -434,7 +434,7 @@ TEST(test_wrap_volume_keeps_boot_fields) {
     memset(&img, 0, sizeof img);
     img.block_size = BLK;
     img.raw_size = blocks * BLK;
-    ASSERT_EQ_INT(IMAGE_WRAP_DRIVERLESS, image_wrap_volume(&img));
+    ASSERT_EQ_INT(IMAGE_WRAP_DRIVERLESS, image_wrap_volume(&img, false));
     ASSERT_TRUE(img.wrap_prefix != NULL);
     check_boot_fields(img.wrap_prefix + 3 * BLK);
     free(img.wrap_prefix);
@@ -457,6 +457,140 @@ TEST(test_wrap_refuses_4gib_volumes) {
     free(img.wrap_prefix);
 }
 
+// A disk of `blocks` blocks with startable volumes at `at` (n of them), a
+// driver partition at 64 and a DDM counting in `unit` bytes that names it.
+static uint8_t *disk_with_driver(uint32_t blocks, const uint32_t *at, uint32_t n, uint32_t unit) {
+    uint8_t *d = (uint8_t *)calloc(blocks, BLK);
+    WR_BE16(d, DDM_SIG_ER);
+    WR_BE16(d + DDM_OFF_BLK_SIZE, unit);
+    WR_BE16(d + DDM_OFF_DRVR_COUNT, 1);
+    WR_BE32(d + DDM_OFF_DD_BLOCK, 64 * BLK / unit);
+    WR_BE16(d + DDM_OFF_DD_SIZE, 1);
+    WR_BE16(d + DDM_OFF_DD_TYPE, 1);
+    map_entry(d, 1, 2 + n, 1, 63, "Apple_partition_map");
+    map_entry(d, 2, 2 + n, 64, 32, "Apple_Driver43");
+    d[64 * BLK] = 0x60;
+    for (uint32_t i = 0; i < n; i++) {
+        map_entry(d, 3 + i, 2 + n, at[i], 50, "Apple_HFS");
+        bare_head(d + at[i] * BLK);
+        WR_BE32(d + at[i] * BLK + 1024 + MDB_OFF_FNDR_INFO, 16); // a System Folder
+    }
+    return d;
+}
+
+// What wrapping `d` for a kind of drive answers; the wrapped image in *img.
+static int wrap_disk(const uint8_t *d, uint32_t blocks, bool cd, image_t *img) {
+    g_disk = d;
+    g_disk_len = blocks * BLK;
+    memset(img, 0, sizeof *img);
+    img->block_size = BLK;
+    img->raw_size = blocks * BLK;
+    bool needed = image_wrap_needed(img, cd);
+    int rc = image_wrap_volume(img, cd);
+    ASSERT_TRUE(needed == (rc != IMAGE_WRAP_NONE));
+    return rc;
+}
+
+// A driver counts when the ROM can load it: named by a DDM in the drive's
+// own blocks, inside the disk, and not empty.
+TEST(test_unloadable_drivers) {
+    const uint32_t at = 100, blocks = 200;
+    image_t img;
+    uint8_t *d = disk_with_driver(blocks, &at, 1, 512);
+    ASSERT_EQ_INT(IMAGE_WRAP_NONE, wrap_disk(d, blocks, false, &img)); // sound
+    // ... for a hard disk; a CD-ROM drive counts in other blocks.
+    ASSERT_EQ_INT(IMAGE_WRAP_DRIVERLESS, wrap_disk(d, blocks, true, &img));
+    ASSERT_EQ_INT(img.wrap_base, at * BLK);
+    free(img.wrap_prefix);
+    d[64 * BLK] = 0; // no code
+    ASSERT_EQ_INT(IMAGE_WRAP_DRIVERLESS, wrap_disk(d, blocks, false, &img));
+    free(img.wrap_prefix);
+    d[64 * BLK] = 0x60;
+    WR_BE32(d + DDM_OFF_DD_BLOCK, 5000); // outside the disk
+    ASSERT_EQ_INT(IMAGE_WRAP_DRIVERLESS, wrap_disk(d, blocks, false, &img));
+    free(img.wrap_prefix);
+    memset(d, 0, BLK); // no DDM
+    ASSERT_EQ_INT(IMAGE_WRAP_DRIVERLESS, wrap_disk(d, blocks, false, &img));
+    free(img.wrap_prefix);
+    d[510] = 0x55; // a PC's boot record instead: another system's disk
+    d[511] = 0xAA;
+    ASSERT_EQ_INT(IMAGE_WRAP_NONE, wrap_disk(d, blocks, false, &img));
+    free(d);
+    d = disk_with_driver(blocks, &at, 1, 2048);
+    ASSERT_EQ_INT(IMAGE_WRAP_NONE, wrap_disk(d, blocks, true, &img)); // a sound CD
+    g_disk = NULL;
+    free(d);
+}
+
+// A CD is wrapped only when it can start a Macintosh.
+TEST(test_data_cds_are_left_alone) {
+    image_t img;
+    uint8_t *d = (uint8_t *)calloc(20, BLK);
+    bare_head(d);
+    ASSERT_EQ_INT(IMAGE_WRAP_NONE, wrap_disk(d, 20, true, &img)); // names no System Folder
+    ASSERT_EQ_INT(IMAGE_WRAP_BARE, wrap_disk(d, 20, false, &img)); // as a hard disk it needs a driver to mount
+    free(img.wrap_prefix);
+    WR_BE32(d + 1024 + MDB_OFF_FNDR_INFO, 16);
+    ASSERT_EQ_INT(IMAGE_WRAP_BARE, wrap_disk(d, 19, true, &img));
+    ASSERT_EQ_INT(img.raw_size, (IMAGE_WRAP_PREFIX_BLOCKS + 20) * BLK); // whole 2048-byte blocks
+    free(img.wrap_prefix);
+    d[0] = 0; // no boot blocks
+    ASSERT_EQ_INT(IMAGE_WRAP_NONE, wrap_disk(d, 20, true, &img));
+    g_disk = NULL;
+    free(d);
+}
+
+// The CD's prefix, read as the ROM reads it: entry n of the map at the
+// drive's block n, the driver where the DDM and its entry agree, its
+// checksum good; and as a reader of 512-byte entries does.
+TEST(test_cd_prefix) {
+    const uint32_t at[] = {101, 151}, blocks = 204;
+    for (uint32_t n = 1; n <= 2; n++) {
+        uint8_t *d = disk_with_driver(blocks, at, n, 512);
+        image_t img;
+        ASSERT_EQ_INT(n == 1 ? IMAGE_WRAP_DRIVERLESS : IMAGE_WRAP_WHOLE, wrap_disk(d, blocks, true, &img));
+        const uint8_t *p = img.wrap_prefix;
+        ASSERT_EQ_INT(RD_BE16(p + DDM_OFF_BLK_SIZE), 2048);
+        ASSERT_EQ_INT(RD_BE32(p + DDM_OFF_BLK_COUNT) * 2048u, img.raw_size);
+        uint32_t drv = RD_BE32(p + DDM_OFF_DD_BLOCK), drivers = 0, volumes = 0;
+        ASSERT_EQ_INT(drv * 2048, IMAGE_WRAP_DRIVER_START * BLK);
+        for (uint32_t i = 1; i <= 2 + n; i++) {
+            const uint8_t *e = p + i * 2048;
+            ASSERT_EQ_INT(RD_BE16(e), APM_SIG_PM);
+            ASSERT_EQ_INT(RD_BE32(e + APM_OFF_MAP_BLKCNT), 2 + n);
+            if (memcmp(e + APM_OFF_TYPE, "Apple_Driver", 13) == 0) {
+                drivers++;
+                ASSERT_EQ_INT(RD_BE32(e + APM_OFF_PY_START), drv);
+                uint32_t len = RD_BE32(e + APM_OFF_BOOT_SIZE);
+                ASSERT_TRUE(len <= RD_BE16(p + DDM_OFF_DD_SIZE) * 2048u);
+                ASSERT_EQ_INT(RD_BE32(e + APM_OFF_BOOT_CKSUM), image_wrap_boot_checksum(p + drv * 2048, len));
+            }
+            volumes += memcmp(e + APM_OFF_TYPE, "Apple_HFS", 10) == 0;
+        }
+        ASSERT_EQ_INT(drivers, 1);
+        ASSERT_EQ_INT(volumes, n);
+        apm_table_t *t = image_apm_parse_buffer(p, IMAGE_WRAP_PREFIX_BLOCKS * BLK, NULL);
+        ASSERT_TRUE(t != NULL);
+        ASSERT_EQ_INT(t->n_partitions, 2 + n);
+        ASSERT_EQ_INT(t->partitions[1].start_block, IMAGE_WRAP_DRIVER_START);
+        for (uint32_t i = 0; i < n; i++)
+            ASSERT_EQ_INT(t->partitions[2 + i].start_block, IMAGE_WRAP_PREFIX_BLOCKS + (n == 1 ? 0 : at[i]));
+        image_apm_free(t);
+        // The parameters alone make the same prefix again (a restore).
+        image_t again;
+        memset(&again, 0, sizeof again);
+        again.block_size = BLK;
+        again.raw_size = blocks * BLK;
+        ASSERT_EQ_INT(0, image_wrap_apply(&again, &img.wrap_params));
+        ASSERT_EQ_INT(0, memcmp(again.wrap_prefix, p, IMAGE_WRAP_PREFIX_BLOCKS * BLK));
+        ASSERT_EQ_INT(again.raw_size, img.raw_size);
+        free(again.wrap_prefix);
+        free(img.wrap_prefix);
+        free(d);
+    }
+    g_disk = NULL;
+}
+
 int main(void) {
     RUN(test_ddm_names_one_68k_driver);
     RUN(test_partition_map_parses_to_three_entries);
@@ -473,6 +607,9 @@ int main(void) {
     RUN(test_boot_fields_are_carried);
     RUN(test_wrap_volume_keeps_boot_fields);
     RUN(test_wrap_refuses_4gib_volumes);
+    RUN(test_unloadable_drivers);
+    RUN(test_data_cds_are_left_alone);
+    RUN(test_cd_prefix);
     fprintf(stderr, "All image_wrap tests passed\n");
     return 0;
 }

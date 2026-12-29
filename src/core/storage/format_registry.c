@@ -8,6 +8,7 @@
 #include "format_registry.h"
 
 #include "common.h"
+#include "image_cdraw.h"
 #include "image_dc42.h"
 #include "image_moof.h"
 #include "image_ndif.h"
@@ -111,10 +112,13 @@ static const format_t gz_format = {"gz",      GS_FMT_WRAPPER, "gzip",        gz_
 // image_qcow2.c, image_moof.c, image_dc42.c); peeler's one-file wrappers
 // are the registry's.
 static const format_t *const s_wrappers[] = {&udif_format, &ndif_format, &qcow2_format, &moof_format, &lisaem_format,
-                                             &dc42_format, &hqx_format,  &bin_format,   &gz_format};
+                                             &dc42_format, &hqx_format,  &bin_format,   &gz_format,   &cdraw_format};
 #define N_WRAPPERS (sizeof(s_wrappers) / sizeof(s_wrappers[0]))
 
 #define MAX_FORMATS 32
+
+// The smallest file a listing looks into for a damaged disk: a 400K floppy, a little cut off.
+#define RECOVER_LISTING_MIN (300u * 1024u)
 static const format_t *s_all[MAX_FORMATS];
 static int s_n_all;
 
@@ -144,6 +148,12 @@ static struct ns *(*s_wrapper_ns)(source_t *src, const char *format);
 
 void format_set_wrapper_namespace(struct ns *(*open)(source_t *src, const char *format)) {
     s_wrapper_ns = open;
+}
+
+static source_t *(*s_recover)(source_t *disk, char *note, size_t note_cap);
+
+void format_set_recovery(source_t *(*recover)(source_t *disk, char *note, size_t note_cap)) {
+    s_recover = recover;
 }
 
 // ============================================================================
@@ -180,6 +190,21 @@ static void chain_add(char *chain, size_t cap, const char *name) {
 
 static bool is_peeler_wrapper(const format_t *f) {
     return (f->flags & GS_FMT_PEELER) != 0;
+}
+
+// The disk `src` repaired when it is a damaged one (a new reference), else
+// NULL, with the recovery's note.  An archive is not searched for disks: a
+// member stored uncompressed is no disk of its own here.
+static source_t *recover_disk(source_t *src, source_t *rsrc, char *note, size_t cap) {
+    note[0] = '\0';
+    format_probe_t p;
+    if (!s_recover || !src || format_probe_init(&p, src, rsrc) != 0)
+        return NULL;
+    const format_t *f = format_detect(&p, GS_FMT_NAMESPACE);
+    format_probe_free(&p);
+    if (f && strcmp(f->name, "disk") != 0)
+        return NULL;
+    return s_recover(src, note, cap);
 }
 
 int format_unwrap(source_t *data, source_t *rsrc, format_unwrapped_t *out) {
@@ -225,6 +250,15 @@ int format_unwrap_opts(source_t *data, source_t *rsrc, const format_unwrap_opts_
         source_release(out->rsrc);
         out->data = nd;
         out->rsrc = nr;
+    }
+    // A payload that is no disk, or one a drive reads bit by bit, is not repaired.
+    if (!out->failed && !out->capture && !(opts && opts->no_recovery)) {
+        source_t *sound = recover_disk(out->data, out->rsrc, out->note, sizeof out->note);
+        if (sound) {
+            chain_add(out->chain, sizeof(out->chain), "repaired");
+            source_release(out->data);
+            out->data = sound;
+        }
     }
     return 0;
 }
@@ -287,6 +321,13 @@ bool format_is_namespace(source_t *data, source_t *rsrc) {
     else
         yes = format_detect(&p, GS_FMT_NAMESPACE) != NULL;
     format_probe_free(&p);
+    if (!yes && !w && source_size(data) >= RECOVER_LISTING_MIN) {
+        // A damaged disk opens as a tree once it is repaired.
+        char note[FORMAT_NOTE_MAX];
+        source_t *sound = recover_disk(data, rsrc, note, sizeof note);
+        yes = sound != NULL;
+        source_release(sound);
+    }
     return yes;
 }
 
