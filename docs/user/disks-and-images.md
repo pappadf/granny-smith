@@ -43,6 +43,29 @@ front of the disc's HFS volume, as it does for any HFS volume without a
 driver: the Mac mounts it, and can start up from it. The image file is not
 changed.
 
+### 1.2 Damaged images
+
+Many images hold a complete system but lack something the Mac needs to start
+from them: a CD rebuilt from its files, a volume saved without its partition
+map, a download cut short. Granny Smith finds the Mac volume in such an image
+and supplies what is missing, whether it is used as a hard disk, a CD or a
+floppy: the startup signature or all of the boot blocks, the partition map,
+the driver, the volume header (from the volume's spare copy), which folder is
+the System Folder when there is only one, or the 2048 data bytes out of each
+raw 2352-byte CD sector.
+
+A notice says once what was repaired, and so does the Terminal. If the disk
+holds a system but cannot be made to start, it says why: for example, that
+there are two System Folders and none is chosen.
+
+The image file is never changed, and converting it (**Compact**, **Export as
+raw image…**) keeps the damage. To get a repaired copy, attach the image and
+save the drive's disk in the Terminal, for example
+`machine.scsi.bus.device[0].image.export "/opfs/images/hd/copy.img"`.
+
+What cannot be repaired this way is damage to the files and folders
+themselves; run Disk First Aid in the Mac for that.
+
 ## 2. Loading images
 
 | Where | How |
