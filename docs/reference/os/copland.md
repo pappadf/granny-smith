@@ -129,6 +129,11 @@ functionality" [1]; the observed boot deliberately ran with empty NuBus slots an
 video [7], so the boot's interaction with those cards is untraced ([§6](#6-open-questions),
 item 9).
 
+A volume installed on a 7100 does not start Copland on a Power Macintosh 7200 (*observed* [15]): the
+Caps Lock latch reaches `KeyMap` (`($017B) = $02`), but `($240B)` reads `$61` there, with bit 6 set, so
+the boot blocks' disable test (§2.2) sends the machine to the ordinary boot, which the volume's System
+7.5.0 refuses ("This startup disk will not work on this Macintosh model").
+
 ### 1.4 The two-boot volume and the Caps Lock gate
 
 D11E4 installs onto the **same volume** as a resident System 7.5 installation [1], and the two
@@ -830,6 +835,16 @@ From Apple's own documents, observed to be warned about rather than observed to 
 - **The screen saver** is off by default; a file named "Enable Screen Saver" at the root of
   the Mac OS 8 drive turns it on [1].
 
+- **"List has loops"** (*observed* [15]): with everything on the startup volume selected, Duplicate can
+  stop the whole system while the copy is being prepared. It looks like a kernel panic — interrupts
+  off, `LLNubDriver_WaitForByte` polling the serial port, every later click ignored — but it is the
+  Finder's own `DebugStr`. The desktop's idle routine (`TDesktop::DesktopIdle` → `TIcon::Guess` →
+  `TList::Guess`) wants to resize the list of desktop icons, and `TList::AssertNoLoops` finds an
+  iteration still open on it (the count at offset 16 is 1). `DebugStr` ends in `tw 20,r1,r1`, which
+  enters the low-level debugger nub, and with no debugger attached the nub waits for ever (§3.9).
+  With that one trap patched to a `nop` the copy goes on normally, to its own "not enough room on the
+  disk" alert. Duplicating three small items did not trip it.
+
 ### 5.5 Small observed behaviours
 
 - The Finder is launched by type and creator (`'MACS'`, `'ÄNDR'`): "any app used as a
@@ -953,3 +968,6 @@ From Apple's own documents, observed to be warned about rather than observed to 
     build history (D7E1, D9, D11E4), the cancellation history, the debugger discrepancy,
     real-hardware RAM and CPU constraints, version strings and the disc's circulation;
     cited only where marked, never as sole authority for a technical claim.
+15. The volume of reference 7 on an emulated Power Macintosh 7100/66 (24 MB) and Power Macintosh 7200
+    (32 MB), observed, 2026 — the Finder's "List has loops" stop (stack walk with the traceback names,
+    the string passed to `DebugStr`, the run with the trap patched out) and the 7200's boot-block gate.
