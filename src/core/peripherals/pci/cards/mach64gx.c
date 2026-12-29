@@ -1196,7 +1196,6 @@ static void mach64_update(mach64_t *m) {
     m->display.format = format;
     m->display.par_w = 0;
     m->display.par_h = 0;
-    m->display.crt_response = NULL;
 
     // Blanked when the CRTC is held in reset, when the raster is disabled, or
     // when no pitch has been programmed -- nothing sane is being scanned in
@@ -1739,6 +1738,7 @@ const memory_interface_t mach64_aper_iface = {MEMORY_IFACE_FIELDS(aper)}; // BAR
 // is the first row, as for a bare card): its primary and extended codes.
 void mach64_strap_monitor(mach64_t *m, const slot_opts_t *opts) {
     m->mon = card_monitor_row(mach64_monitors, opts ? opts->monitor : "");
+    display_set_monitor(&m->display, m->mon ? m->mon->monitor : NULL);
     m->mon_primary = m->mon ? m->mon->sense_code : 7u;
     m->mon_ext = card_monitor_ext_sense(m->mon);
 }

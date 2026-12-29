@@ -10,4 +10,7 @@ TEST_SRCS    := test.c
 TEST_HARNESS := none
 STUBS        := memory checkpoint display_class assert
 EXTRA_SRCS   := ../../../../src/machines/av/civic.c
+# The monitor on the connector and its response (display_set_monitor)
+EXTRA_SRCS   += ../../../../src/core/peripherals/monitor_catalog.c \
+                ../../../../src/core/peripherals/crt_response.c
 include ../../common.mk

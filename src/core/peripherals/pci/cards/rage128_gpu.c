@@ -1356,10 +1356,11 @@ bool r128_gpu_vblank(r128_gpu_t *g) {
     // The display table: the DAC's direct-colour table, then the CRT's
     // response — what the WebGL renderer composes (em_video.c).
     uint8_t lut[3][256];
+    const uint8_t(*crt)[256] = display_response(d);
     for (int c = 0; c < 3; c++)
         for (int v = 0; v < 256; v++) {
             uint8_t x = d->dac_lut ? d->dac_lut[c][v] : (uint8_t)v;
-            lut[c][v] = d->crt_response ? d->crt_response[c][x] : x;
+            lut[c][v] = crt ? crt[c][x] : x;
         }
     if (!g->lut_sent || memcmp(lut, g->lut, sizeof(lut))) {
         close_draw(g);

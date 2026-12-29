@@ -40,6 +40,7 @@
 #include "machine_build.h"
 #include "memory.h"
 #include "mmu.h"
+#include "monitor_catalog.h"
 #include "scheduler.h"
 #include "system.h"
 
@@ -871,8 +872,11 @@ static void *av_civic_construct(struct object *self, const void *params, config_
     // The built-in port's sense lines, the strap the description gives, and
     // the VRAM the board carries
     const av_board_desc_t *desc = ((const av_board_t *)cfg->machine->board)->desc;
-    return av_civic_init(cfg, (uint8_t)desc_int(desc_root(cfg->desc), "builtin_sense", MACHINE_SENSE_NONE),
-                         desc->vram_size);
+    uint8_t sense = (uint8_t)desc_int(desc_root(cfg->desc), "builtin_sense", MACHINE_SENSE_NONE);
+    av_civic_t *cv = av_civic_init(cfg, sense, desc->vram_size);
+    if (cv)
+        display_set_monitor(&cv->display, builtin_video_monitor(cfg->machine->builtin_video, sense));
+    return cv;
 }
 OBJECT_DESTROY_WITH(av_civic_destroy, av_civic_t, av_civic_delete)
 static const object_build_ops_t av_civic_build = {.construct = av_civic_construct, .destroy = av_civic_destroy};

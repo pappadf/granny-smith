@@ -14,4 +14,7 @@ EXTRA_SRCS   := ../../../../src/machines/av/vdc.c \
                 ../../../../src/machines/av/civic.c \
                 ../../../../src/core/peripherals/cuda.c \
                 ../../../../src/core/peripherals/adb_mcu_link.c
+# The monitor on the connector and its response (display_set_monitor)
+EXTRA_SRCS   += ../../../../src/core/peripherals/monitor_catalog.c \
+                ../../../../src/core/peripherals/crt_response.c
 include ../../common.mk

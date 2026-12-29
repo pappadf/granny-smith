@@ -152,6 +152,22 @@ typedef struct builtin_video_desc {
     bool slot_monitors;
 } builtin_video_desc_t;
 
+// The catalogue id of the monitor that straps a port's sense lines to `sense`,
+// for a port that enumerates its own monitors: the built-in CRT where there is
+// nothing to choose, NULL where no listed monitor answers with that code.
+static inline const char *builtin_video_monitor(const builtin_video_desc_t *bv, uint8_t sense) {
+    const char *id, *monitor;
+    uint8_t code;
+    if (!bv || !bv->monitor_at)
+        return NULL;
+    if (!bv->monitor_sense)
+        return bv->default_monitor;
+    for (size_t i = 0; bv->monitor_at(i, &id, &monitor); i++)
+        if (bv->monitor_sense(id, &code) && code == sense)
+            return monitor;
+    return NULL;
+}
+
 // One floppy drive position.  Positions are fixed (at most two per machine);
 // a position whose real counterpart can be empty (an external port, a second
 // internal bay) is `optional` and offers "None".  The document names a

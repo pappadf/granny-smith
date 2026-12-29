@@ -51,6 +51,26 @@ and so on. [Supported machines](machines.md) lists what each model offers.
 3. **Video mode** — **Default (chosen by the Mac)** lets the Mac pick, as
    a new Mac would; or choose a resolution and colour depth to start in.
 
+**The same monitor can look different on two Macs.** Each emulated monitor
+has its own colour response, as a real one has, and each Mac or display card
+corrects for it in its own way:
+
+- The **16″ and 21″ Macintosh Color Displays** show neutral grays on the
+  Quadra 700 and 900 and with the Display Card 8•24 and 8•24 GC. On the
+  Quadra 950, the Centris and Quadra 610 to 800, the LC III and later LCs, the
+  AV Macs and the Power Macs, and with the Display Card 24AC and the ATI
+  cards, light grays and colours are **bluish**. This is intended: those Macs
+  start with a different correction ("Mac Std Gamma"). Pure white stays white.
+- To make them neutral where the Mac offers it, open the **Monitors** control
+  panel, hold down **Option** while you click **Options…**, and choose
+  **Page-White Gamma**.
+- Or choose another monitor: the 13″ RGB and the Multiple Scan displays are
+  neutral on every Mac.
+
+Apple published no measurements of these monitors. Their response is worked
+out from the corrections in Apple's own software, so take the exact tint as an
+estimate.
+
 ## 3. Expansion cards
 
 Machines with NuBus or PCI slots list their cards, each with its slot and

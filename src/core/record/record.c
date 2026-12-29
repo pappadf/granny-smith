@@ -218,7 +218,7 @@ static void segment_path(uint32_t index, char *out, size_t cap) {
 
 // True when the display has a response table to apply.
 static bool display_tables(const display_t *d) {
-    return d && (d->crt_response || d->dac_lut);
+    return d && (display_response(d) || d->dac_lut);
 }
 
 // Start a segment for a screen of w x h in `fmt` (tables: one applies) and
@@ -366,17 +366,18 @@ static uint32_t tables_check(const display_t *d) {
             flags |= REC_FR_CLUT;
         }
     }
-    bool dac = d->dac_lut != NULL, crt = d->crt_response != NULL;
+    const uint8_t(*response)[256] = display_response(d);
+    bool dac = d->dac_lut != NULL, crt = response != NULL;
     bool changed = R.resync || dac != R.has_dac || crt != R.has_crt ||
                    (dac && memcmp(d->dac_lut, R.dac, REC_TABLE_BYTES) != 0) ||
-                   (crt && memcmp(d->crt_response, R.crt, REC_TABLE_BYTES) != 0);
+                   (crt && memcmp(response, R.crt, REC_TABLE_BYTES) != 0);
     if (changed) {
         R.has_dac = dac;
         R.has_crt = crt;
         if (dac)
             memcpy(R.dac, d->dac_lut, REC_TABLE_BYTES);
         if (crt)
-            memcpy(R.crt, d->crt_response, REC_TABLE_BYTES);
+            memcpy(R.crt, response, REC_TABLE_BYTES);
         flags |= REC_FR_TABLES | (dac ? REC_FR_DAC : 0) | (crt ? REC_FR_CRT : 0);
     }
     return flags;

@@ -52,6 +52,7 @@
 #include "display.h"
 #include "log.h"
 #include "machine_build.h"
+#include "monitor_catalog.h"
 #include "ppc.h"
 #include "scheduler.h"
 
@@ -229,7 +230,6 @@ static void tnt_plat_update(tnt_platinum_t *p) {
     p->fb.display.format = tnt_fb_format(p->dac_reg[DAC_CTRL]);
     p->fb.display.par_w = 0;
     p->fb.display.par_h = 0;
-    p->fb.display.crt_response = NULL;
     uint32_t stride = pitch ? pitch : width * (bpp / 8u);
     uint32_t base = plat_scan_base(p);
     bool blanked = p->reg[PR_DISP_OFF] != 0 || pitch == 0;
@@ -680,7 +680,9 @@ static void *plat_construct(struct object *self, const void *params, config_t *c
     p->map = cfg->memory_map;
     p->cpu = cfg->ppc;
     plat_bank_inventory(p, memory_ram_size(cfg->memory_map));
-    p->mon_grounded = (uint8_t)(~(uint8_t)desc_int(desc_root(cfg->desc), "builtin_sense", MACHINE_SENSE_NONE) & 7u);
+    uint8_t sense = (uint8_t)desc_int(desc_root(cfg->desc), "builtin_sense", MACHINE_SENSE_NONE);
+    p->mon_grounded = (uint8_t)(~sense & 7u);
+    display_set_monitor(&p->fb.display, builtin_video_monitor(cfg->machine->builtin_video, sense));
     if (tnt_fb_alloc(&p->fb, cfg, "Platinum", p->object) != 0) {
         free(p);
         return NULL;
@@ -709,7 +711,6 @@ static void *plat_construct(struct object *self, const void *params, config_t *c
                                            .level = 1,
                                            .resolve = plat_vram_resolve,
                                            .name = "Platinum VRAM"});
-    p->fb.display.response_dirty = true;
     tnt_fb_attach_node(&p->fb, plat_fb_resolve, plat_fb_base, p, "Video (Platinum)");
     ram_banks_claim(p->map, &p->ram, 0, PLAT_DECODE_TOP, "Platinum DRAM");
     plat_reset_regs(p);

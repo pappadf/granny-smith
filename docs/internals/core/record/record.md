@@ -53,7 +53,7 @@ decoders, built into a module of their own
   build without threads falls back to); with `block = true` the two give
   byte-identical files.
 - **The picture is the monitor's.** Both response tables apply (the card's
-  `dac_lut`, then the monitor's `crt_response`, display.h's order): for
+  `dac_lut`, then the monitor's response, `display_response`, display.h's order): for
   indexed pixels through the palette, per pixel for direct colour. A
   decoded frame therefore equals the canvas and differs from
   `machine.screen.save` on a monitor with a curve (the Kong 21").

@@ -23,4 +23,7 @@ EXTRA_SRCS    := ../../../../src/core/peripherals/pci/pci.c \
                  ../../../../src/core/peripherals/display.c
 STUBS         := assert checkpoint prom machine_object code_marks
 EXTRA_CFLAGS  := -Wno-unused-parameter
+# The monitor on the connector and its response (display_set_monitor)
+EXTRA_SRCS   += ../../../../src/core/peripherals/monitor_catalog.c \
+                ../../../../src/core/peripherals/crt_response.c
 include ../../common.mk

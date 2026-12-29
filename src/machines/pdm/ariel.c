@@ -135,15 +135,7 @@ static pixel_format_t pdm_depth_format(uint8_t code) {
 // picture is blue as luminance, not the RGB triple (which would draw pure
 // blue).
 static void pdm_video_refresh_clut(pdm_video_t *v) {
-    bool mono = false;
-    for (const pdm_monitor_kind_t *m = pdm_monitors; m->id; m++) {
-        if (m->sense == v->sense) {
-            const monitor_catalog_entry_t *c = monitor_catalog_find(m->monitor);
-            mono = c && c->grays;
-            break;
-        }
-    }
-    ariel_refresh_view(&v->amic->ariel, &v->display, v->clut_view, mono ? 2 : ARIEL_COLOUR);
+    ariel_refresh_view(&v->amic->ariel, &v->display, v->clut_view, v->mono ? 2 : ARIEL_COLOUR);
 }
 
 // Re-derive the whole descriptor from the register file.  Called on reset,
@@ -160,7 +152,6 @@ void pdm_video_update(pdm_video_t *v) {
     v->display.format = f;
     v->display.par_w = 0;
     v->display.par_h = 0;
-    v->display.crt_response = NULL;
     uint32_t stride = w * display_bpp(f) / 8u;
 
     // The blank bit stops syncs; the monitor shows black.  Presenting a
@@ -221,6 +212,10 @@ static void *video_construct(struct object *self, const void *params, config_t *
     if (!v)
         return NULL;
     v->sense = *(const uint8_t *)params;
+    const monitor_catalog_entry_t *mon =
+        monitor_catalog_find(builtin_video_monitor(cfg->machine->builtin_video, v->sense));
+    v->mono = mon && mon->grays;
+    display_set_monitor(&v->display, mon ? mon->id : NULL);
     v->map = cfg->memory_map;
     v->blank = calloc(1, PDM_VIDEO_MAX_BYTES);
     if (!v->blank)
