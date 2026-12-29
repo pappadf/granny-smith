@@ -134,7 +134,8 @@ monitor's response as its inverse:
   the identity.
 
 `display_response` gives the curve only for a picture that went through a DAC
-table (`clut` or `dac_lut`), since that is where the driver's correction is.
+table (`clut` in an indexed format, or `dac_lut`), since that is where the
+driver's correction is.
 Several devices' models send the direct-colour depths past the table; those
 pictures are shown as they are. The one-bit screens of the compact Macintoshes
 and the Lisa have no table either. The Voodoo2 passes the 2D card's signal

@@ -146,8 +146,9 @@ typedef struct rgba8 {
 //
 // Consumers take it through display_response().  The driver's correction sits
 // in the DAC's table, so only a picture that went through one carries it: a
-// device whose model sends a direct-colour frame buffer past the table
-// (neither `clut` nor `dac_lut`) shows its bytes as they are.
+// device whose model sends a direct-colour frame buffer past the table (no
+// `dac_lut`; `clut` may still point at an idle palette) shows its bytes as they
+// are.
 //
 // Layout: 3 × 256 bytes.  crt_response[c][v] = the perceptual output
 // value when channel c receives byte v on the bus.  Channel order is
@@ -227,7 +228,8 @@ typedef struct display {
 // The monitor's response to apply to the picture `d` scans out now, or NULL for
 // none: an identity monitor, or a format past the DAC's table (see above).
 static inline const uint8_t (*display_response(const display_t *d))[256] {
-    return d->clut || d->dac_lut ? d->crt_response : NULL;
+    bool direct = d->format == PIXEL_16BPP_555 || d->format == PIXEL_32BPP_XRGB;
+    return d->dac_lut || (d->clut && !direct) ? d->crt_response : NULL;
 }
 
 // ============================================================================

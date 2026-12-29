@@ -73,7 +73,7 @@ TEST(responses_are_monotonic) {
 // one is the identity
 TEST(a_display_takes_its_monitors_response) {
     static const rgba8_t clut[1];
-    display_t d = {.clut = clut, .clut_len = 1};
+    display_t d = {.format = PIXEL_8BPP, .clut = clut, .clut_len = 1};
     display_set_monitor(&d, "21in_rgb");
     ASSERT_TRUE(d.response_dirty);
     ASSERT_TRUE(display_response(&d) == monitor_catalog_find("21in_rgb")->response);
@@ -91,6 +91,13 @@ TEST(the_response_applies_behind_the_dac_table) {
     static const uint8_t lut[3][256];
     display_t d = {.format = PIXEL_32BPP_XRGB};
     display_set_monitor(&d, "21in_rgb");
+    ASSERT_TRUE(display_response(&d) == NULL);
+    // A card whose palette stays attached, unused, in its direct modes
+    static const rgba8_t clut[256];
+    d.clut = clut;
+    d.clut_len = 256;
+    ASSERT_TRUE(display_response(&d) == NULL);
+    d.format = PIXEL_16BPP_555;
     ASSERT_TRUE(display_response(&d) == NULL);
     d.dac_lut = lut;
     ASSERT_TRUE(display_response(&d) == crt_response_page_white);
