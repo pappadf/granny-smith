@@ -1053,6 +1053,12 @@ static uint64_t wrap_bytes(const image_t *disk) {
     return (uint64_t)disk->wrap_blocks * disk->block_size;
 }
 
+// Bytes of the volume behind the prefix (the whole disk without one).  A
+// wrapped CD's disk may be a little longer: it is whole 2048-byte blocks.
+static uint64_t volume_bytes(const image_t *disk) {
+    return disk->wrap_prefix ? disk->wrap_params.volume_blocks * disk->block_size : disk->raw_size;
+}
+
 static size_t storage_read_range(image_t *disk, uint64_t offset, uint8_t *buf, size_t size);
 static size_t storage_write_range(image_t *disk, uint64_t offset, uint8_t *buf, size_t size);
 
@@ -1082,7 +1088,7 @@ size_t disk_read_data(image_t *disk, uint64_t offset, uint8_t *buf, size_t size)
 // Read whole blocks at `offset` of the image's volume (past any wrapper
 // prefix; wrap_base bytes into the storage).  Returns `size`, or 0 on a backing failure.
 static size_t storage_read_range(image_t *disk, uint64_t offset, uint8_t *buf, size_t size) {
-    uint64_t vol_size = disk->raw_size - wrap_bytes(disk);
+    uint64_t vol_size = volume_bytes(disk);
     // An undersized / truncated image (a host file shorter than the media it
     // backs) can be read past its end — e.g. the Finder reading high tracks
     // while ejecting a 400K/800K-geometry floppy backed by a too-small file.
@@ -1151,7 +1157,7 @@ size_t disk_write_data(image_t *disk, uint64_t offset, uint8_t *buf, size_t size
 // Write whole blocks at `offset` of the image's volume (past any wrapper
 // prefix; wrap_base bytes into the storage).  Returns `size`, or the bytes written before a backing failure.
 static size_t storage_write_range(image_t *disk, uint64_t offset, uint8_t *buf, size_t size) {
-    uint64_t vol_size = disk->raw_size - wrap_bytes(disk);
+    uint64_t vol_size = volume_bytes(disk);
     // Symmetric with disk_read_data: a write past the end of an undersized
     // image targets sectors with no backing store.  Drop the unbacked tail
     // (it cannot be stored) rather than asserting, so the guest's volume

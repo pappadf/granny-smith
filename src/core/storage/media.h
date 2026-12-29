@@ -162,7 +162,9 @@ struct floppy *system_floppy(void);
 // 532-byte block.  slot->unit is left 0 for the caller.  False (and says
 // why) when the file cannot be opened.
 struct media_slot;
-bool system_media_open(image_kind_t kind, const char *path, struct media_slot *slot);
+// `atapi`: the CD-ROM drive is an ATAPI one, which the SCSI driver a disc
+// can be given does not serve.
+bool system_media_open(image_kind_t kind, const char *path, bool atapi, struct media_slot *slot);
 // Attach one opened medium to a SCSI bus at slot->unit.  0 attached (the
 // bus owns the handle); <0 refused (the caller closes it).
 int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const struct media_slot *slot);

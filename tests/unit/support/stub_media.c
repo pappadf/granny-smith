@@ -54,7 +54,8 @@ __attribute__((weak)) bool machine_desc_add_bay(machine_desc_t *d, const machine
     (void)label;
     return false;
 }
-__attribute__((weak)) int image_wrap_volume(image_t *image) {
+__attribute__((weak)) int image_wrap_volume(image_t *image, bool cd) {
+    (void)cd;
     (void)image;
     return -1;
 }
@@ -102,4 +103,10 @@ __attribute__((weak)) void scsi_add_device(scsi_t *restrict scsi, int scsi_id, c
 __attribute__((weak)) const struct drive_model *drive_catalog_find_closest(uint64_t size) {
     (void)size;
     return NULL;
+}
+
+__attribute__((weak)) bool image_wrap_needed(image_t *image, bool cd) {
+    (void)image;
+    (void)cd;
+    return false;
 }

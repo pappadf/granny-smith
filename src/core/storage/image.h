@@ -174,15 +174,28 @@ bool image_key_is_open_writable(const char *key);
 // the view cannot be taken.
 source_t *image_live_source(const char *key, int *err);
 
+// A partition the bare-volume wrapper presents.
+typedef struct image_wrap_part {
+    uint32_t start, blocks; // an HFS partition of the storage, in 512-byte blocks
+} image_wrap_part_t;
+
+// The most HFS partitions the wrapper presents: the drives GSDisk makes.
+#define IMAGE_WRAP_MAX_PARTS 4u
+
 // The bare-volume wrapper's parameters (image_wrap.h): what the attach
 // found by sniffing the disk, kept with the image so a checkpoint records
 // them and a restore wraps the disk again without looking at it.
 typedef struct image_wrap_params {
-    uint8_t kind; // IMAGE_WRAP_NONE, _BARE or _DRIVERLESS (image_wrap.h)
+    uint8_t kind; // IMAGE_WRAP_NONE, _BARE, _DRIVERLESS or _WHOLE (image_wrap.h)
+    bool cd; // for a CD-ROM drive: 2048-byte blocks and the CD-ROM driver
     bool has_entry; // hfs_entry holds the volume's own map entry
     uint64_t base; // where the volume starts in the storage, in bytes
     uint64_t volume_blocks; // the volume's 512-byte blocks
     uint8_t hfs_entry[512]; // the volume's own 'PM' entry (its boot fields)
+    // _WHOLE: the HFS partitions of the disk behind the prefix (base 0,
+    // volume_blocks the whole disk).
+    uint8_t n_parts;
+    image_wrap_part_t parts[IMAGE_WRAP_MAX_PARTS];
 } image_wrap_params_t;
 
 // A medium's parameters: what a checkpoint's description records of an

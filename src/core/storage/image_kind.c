@@ -369,6 +369,16 @@ value_t image_medium_value(const image_medium_t *m) {
         for (size_t i = 0; i < sizeof m->wrap.hfs_entry; i++)
             snprintf(entry + 2 * i, 3, "%02x", m->wrap.hfs_entry[i]);
     val_map_put(w, "entry", val_str(entry));
+    // Each only when it says something: a CD's wrapper, and a whole disk's
+    // partitions, 16 hex digits (start, blocks) each.
+    if (m->wrap.cd)
+        val_map_put(w, "cd", val_bool(true));
+    if (m->wrap.n_parts) {
+        char parts[16 * IMAGE_WRAP_MAX_PARTS + 1];
+        for (size_t i = 0; i < m->wrap.n_parts; i++)
+            snprintf(parts + 16 * i, 17, "%08x%08x", m->wrap.parts[i].start, m->wrap.parts[i].blocks);
+        val_map_put(w, "parts", val_str(parts));
+    }
     value_map_builder_t *b = val_map_new();
     val_map_put(b, "source", str_or_empty(m->name));
     val_map_put(b, "key", str_or_empty(m->key));
@@ -415,6 +425,36 @@ static bool medium_bool(const value_t *map, const char *key, bool *out) {
     return true;
 }
 
+// The number in the `n` (at most 8) hex digits at `s`; false when one is no hex digit.
+static bool hex_field(const char *s, size_t n, uint32_t *out) {
+    char hex[9] = {0};
+    for (size_t i = 0; i < n; i++) {
+        if (!isxdigit((unsigned char)s[i]))
+            return false;
+        hex[i] = s[i];
+    }
+    *out = (uint32_t)strtoul(hex, NULL, 16);
+    return true;
+}
+
+// The wrapper's optional fields (image_medium_value): absent, they are none.
+static bool wrap_extras(const value_t *wrap, image_wrap_params_t *w) {
+    const value_t *parts = value_map_get(wrap, "parts");
+    if (value_map_get(wrap, "cd") && !medium_bool(wrap, "cd", &w->cd))
+        return false;
+    if (!parts)
+        return true;
+    size_t len = parts->kind == VK_STRING && parts->s ? strlen(parts->s) : 1;
+    if (len % 16 || len / 16 > IMAGE_WRAP_MAX_PARTS)
+        return false;
+    w->n_parts = (uint8_t)(len / 16);
+    for (size_t i = 0; i < w->n_parts; i++)
+        if (!hex_field(parts->s + 16 * i, 8, &w->parts[i].start) ||
+            !hex_field(parts->s + 16 * i + 8, 8, &w->parts[i].blocks))
+            return false;
+    return true;
+}
+
 bool image_medium_from_value(const value_t *v, image_medium_t *m) {
     memset(m, 0, sizeof *m);
     m->laid_format = -1;
@@ -430,10 +470,10 @@ bool image_medium_from_value(const value_t *v, image_medium_t *m) {
               medium_bool(v, "whole", &m->whole) && medium_int(v, "sectors", 1, UINT32_MAX, &sectors) &&
               medium_int(v, "tag_bytes", 0, STORAGE_MAX_BLOCK_SIZE - STORAGE_BLOCK_SIZE, &tags) && tags % 4 == 0 &&
               medium_int(v, "generation", 0, INT64_MAX, &gen) && medium_int(v, "capture_crc", 0, UINT32_MAX, &crc) &&
-              medium_int(wrap, "kind", 0, IMAGE_WRAP_DRIVERLESS, &wk) &&
-              medium_int(wrap, "base", 0, INT64_MAX, &wbase) &&
+              medium_int(wrap, "kind", 0, IMAGE_WRAP_WHOLE, &wk) && medium_int(wrap, "base", 0, INT64_MAX, &wbase) &&
               medium_int(wrap, "volume_blocks", 0, INT64_MAX, &wblocks) && entry && entry->kind == VK_STRING &&
-              entry->s && (!*entry->s || strlen(entry->s) == 2 * sizeof m->wrap.hfs_entry);
+              entry->s && (!*entry->s || strlen(entry->s) == 2 * sizeof m->wrap.hfs_entry) &&
+              wrap_extras(wrap, &m->wrap);
     if (ok) {
         m->kind = (uint8_t)image_kind_by_name(kind->s);
         ok = m->kind != IMAGE_KIND_NONE;
@@ -443,12 +483,9 @@ bool image_medium_from_value(const value_t *v, image_medium_t *m) {
         // Exactly two hex digits per byte: sscanf's %2x would also take
         // leading white space or a sign.
         for (size_t i = 0; ok && i < sizeof m->wrap.hfs_entry; i++) {
-            const char *h = entry->s + 2 * i;
-            ok = isxdigit((unsigned char)h[0]) && isxdigit((unsigned char)h[1]);
-            if (ok) {
-                char hex[3] = {h[0], h[1], 0};
-                m->wrap.hfs_entry[i] = (uint8_t)strtoul(hex, NULL, 16);
-            }
+            uint32_t byte = 0;
+            ok = hex_field(entry->s + 2 * i, 2, &byte);
+            m->wrap.hfs_entry[i] = (uint8_t)byte;
         }
     }
     if (!ok) {

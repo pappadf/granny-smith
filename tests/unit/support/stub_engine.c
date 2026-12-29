@@ -123,7 +123,8 @@ __attribute__((weak)) value_t io_leaf_dispatch(io_leaf_t *j) {
 struct image;
 struct image_wrap_params;
 struct image_medium;
-__attribute__((weak)) int image_wrap_volume(struct image *image) {
+__attribute__((weak)) int image_wrap_volume(struct image *image, bool cd) {
+    (void)cd;
     (void)image;
     return 0; // IMAGE_WRAP_NONE
 }

@@ -672,7 +672,7 @@ static value_t identify_volumes(image_t *img) {
     value_t *items = NULL;
     size_t len = 0, cap = 0;
     // The same presentation attach gives the disk (system_media_open).
-    if (image_wrap_volume(img) < 0)
+    if (image_wrap_volume(img, false) < 0)
         return val_list(NULL, 0);
     uint64_t size = disk_size(img);
     source_t *src = image_source(img);

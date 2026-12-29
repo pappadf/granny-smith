@@ -62,13 +62,27 @@ checksum), [`gsdisk/gsdisk_drvr.s`](../../../../src/core/storage/gsdisk/gsdisk_d
   already. Row `iici-cd-as-hd` boots a IIci from the MacTest Pro 68k disc
   attached as its SCSI hard disk.
 
-It is called on the SCSI hard-disk attach path (`system_media_open` in
-`media.c`), and by `files.identify` on its own private copy of the image (to
-number the volumes as an attached machine would see them):
+- **A partitioned disk whose driver the ROM cannot load** (`wrap_plan`,
+  `image_wrap_has_driver`): block 0 is empty, or is a DDM that names no
+  driver, names code outside the disk or all zero, or counts in another
+  block size. Anything else in block 0 (a PC's boot record) is another
+  system's disk and is left alone, as is a disk whose map has an A/UX
+  partition.
+- **Several HFS partitions without a driver** (`IMAGE_WRAP_WHOLE`): the
+  prefix goes in front of the whole disk, and its map lists each HFS
+  partition (up to four, the drives GSDisk makes) where it lies.
 
-- **CD-ROM attaches are not wrapped.** The Apple CD-ROM driver reads bare HFS
-  itself, and a CD presents 2048-byte blocks that a 512-byte map would
-  misdescribe.
+It is called on the SCSI attach paths (`system_media_open` in `media.c`), and
+by `files.identify` on its own private copy of the image (to number the
+volumes as an attached machine would see them):
+
+- **A CD-ROM attach is wrapped only when the disc can start a Macintosh and
+  has no driver for a CD-ROM drive** (§3.6). Every other disc is served as it
+  is: a data disc is the guest's own CD-ROM software's business, and it reads
+  bare HFS itself.
+- What a volume itself lacks (its boot blocks' signature, its System Folder's
+  ID, its header) or an unusable map is put right below, before the wrapper
+  looks: [image_recover.md](../vfs/image_recover.md).
 - **Floppies are never wrapped**: floppies are bare by design.
 - **The VFS is unaffected**: browsing goes through the bare-HFS namespace as
   before.
@@ -85,13 +99,14 @@ number the volumes as an attached machine would see them):
 | `src/core/storage/image_wrap.c`, `image_wrap.h` | `image_wrap_params_t`, `image_wrap_volume` (the sniff at attach), `image_wrap_apply` (the prefix from the parameters), the layout and the driver-partition checksum |
 | `src/core/storage/image_volume.c` | the bare-volume and driverless-disk sniffs and the trimmed-volume sizing, which need no driver |
 | `src/core/storage/gsdisk/gsdisk_drvr.s`, `gsdisk.mk` | the GSDisk driver and its build |
-| `src/core/storage/media.c` | the SCSI hard-disk attach that wraps |
+| `src/core/storage/media.c` | the SCSI attaches that wrap |
 
 ### 2.1 Build
 
 `gsdisk.mk` is included by both `Makefile` (wasm) and `Makefile.headless`,
 like `vrom68k.mk`: `m68k-linux-gnu-as -m68000` → `objcopy -O binary` →
-`build/gsdisk/gsdisk_drvr.bin` → `scripts/bin2c.py` →
+`build/gsdisk/gsdisk_drvr.bin` (and, with `CDROM` defined,
+`gsdisk_cd_drvr.bin`, §3.6) → `scripts/bin2c.py` →
 `build/gsdisk/gsdisk_driver.h`, which `image_wrap.c` includes. There is no
 fallback when the assembler is missing. The sniffs and sizing live with
 the volume classifier in `image_volume.c`, which does not need the driver,
@@ -205,6 +220,12 @@ Plain `Apple_Driver` is used rather than `Apple_Driver43`: every ROM accepts it
 (the pre-SCSI-Manager-4.3 loaders compare only the first 12 characters), and
 it keeps the old, well-defined entry convention.
 
+The same code starts a CD: nothing in these ROMs knows a CD-ROM drive, so a
+bootable disc is laid out like a hard disk, with everything the ROM reads
+counted in the drive's 2048-byte blocks (the DDM's `sbBlkSize` 2048, its
+`ddBlock` and `ddSize`, and a second copy of the map's entries at every
+2048th byte).
+
 After `SCSILoad`, the Start Manager walks the drive queue, `_Read`s each
 drive's first 1024 bytes through its driver looking for `LK` boot blocks, and
 `_MountVol`s the one it boots from.
@@ -299,20 +320,50 @@ row).
 bytes; `image_wrap_build_prefix` writes the emulator's build id there before
 computing the checksum, so a guest's disk names the driver that ran.
 
+### 3.6 The CD-ROM variant
+
+`gsdisk_drvr.s` assembles twice (`gsdisk.mk`): as above, and with `CDROM`
+defined as `gsdisk_cd_drvr`, for a wrapped CD. The variant
+
+- reads the drive in its own 2048-byte blocks and never changes the drive's
+  block size, a partial or misaligned request going through a 2048-byte
+  bounce buffer; a partition may start between two of the drive's blocks;
+- reports its drives locked and answers a write with `wPrErr`;
+- has a disc for an icon.
+
+The prefix has the same 96 blocks, in the layout of Apple's own discs: a DDM
+of 2048-byte blocks with the driver at block 16, and the map twice, its
+entries every 512 bytes and every 2048. The driver's entry counts 512-byte
+blocks in the one and 2048-byte blocks in the other; HFS entries count
+512-byte blocks in both. Block 4 is entry 4 of the first and entry 1 of the
+second; it holds an entry that reads the same in both.
+
+**Beside Apple's CD-ROM extension.** The ROM loads the driver whether or not
+the machine then starts from the disc. When Apple's extension loads later it
+takes the drive over, as it does from the driver on Apple's own discs: the
+disc is on the desktop once, the drive is locked while it is mounted, and
+ejecting it and inserting another work as always (seen with the extensions of
+System 7.1 and 7.6). Without the extension GSDisk keeps the disc as a fixed
+disk: it can be put away but not ejected from the Finder, a disc inserted
+later is not noticed until a restart, and nothing stops the host from pulling
+the disc.
+
 ## 4. Object-model / shell surface
 
 No node of its own. The wrapper runs inside every SCSI hard-disk attach —
 a bus's `attach_hd`, a hard-disk bay's `insert`, `machine.attach_hd`, the
 `hd=` argument, the web UI's `?hd0=` — which says on the console that it
-wrapped a bare volume or a driverless disk. The wrapped disk is the bay's
+wrapped a bare volume or a driverless disk; a wrapped CD says so in the
+image's `notice` too. The wrapped disk is the bay's
 `image` object ([image_kind.md](image_kind.md)).
 
 ## 5. Checkpointing
 
 The wrapper's parameters are facts the attach recorded:
 `image_wrap_volume` sniffs the disk once, at attach, into an
-`image_wrap_params_t` (the shape, where the volume starts, its length, and
-the volume's own map entry for its boot fields) and builds the prefix from
+`image_wrap_params_t` (the shape, the kind of drive, where the volume starts,
+its length, the volume's own map entry for its boot fields, and a whole
+disk's partitions) and builds the prefix from
 it (`image_wrap_apply`). The image keeps the parameters, a checkpoint
 records them with the medium (`image_medium_t.wrap`), and so does an ejected
 disk's entry; the saved geometry is the storage's (`wrap_storage_size`). A
@@ -336,6 +387,8 @@ integration tests cover the missing-file case.
   and left alone when whole, oversized or not a volume).
 - `tests/unit/suites/source` — `source_pad`: the parent's bytes, the zero
   tail with its patch, and refused shapes.
+- `tests/integration/boot-defects` — wrapped CDs, damaged Driver Descriptor
+  Maps and zeroed drivers, booted on 68K and PowerPC machines.
 - `tests/integration/scsi-bare-volume` — one machine of every family that
   boots Mac OS from SCSI, each to the Finder off a wrapped volume: the
   archive.org System 7.5.3 volume on the SE/30 (glue), IIci (MDU), Quadra 700
@@ -368,9 +421,11 @@ integration tests cover the missing-file case.
   as the Device Manager does). `image_wrap_volume` and `image_wrap_apply`
   refuse a larger one (`IMAGE_WRAP_MAX_VOLUME_BLOCKS`), and the attach fails
   with a message saying so.
-- Up to 4 `Apple_HFS` partitions per disk (the wrapper makes one). A
-  driverless disk with more than one `Apple_HFS` partition is not wrapped:
-  showing only one would hide the others.
+- Up to 4 `Apple_HFS` partitions per disk; a driverless disk with more is
+  not wrapped.
+- An ATAPI CD-ROM drive (the beige G3's, when one is configured) needs another
+  driver than SCSI's. A disc without one cannot start the machine there; the
+  attach says so.
 - The prefix is synthesised and rebuilt on every open, so it is
   write-protected: a SCSI WRITE that starts in it, or a FORMAT UNIT of a
   wrapped disk, ends in CHECK CONDITION, DATA PROTECT / WRITE PROTECTED

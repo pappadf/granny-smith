@@ -212,6 +212,59 @@ bool image_wrap_find_driverless_hfs(const uint8_t *head, size_t len, uint64_t *s
     return ok;
 }
 
+int image_wrap_list_hfs(const uint8_t *head, size_t len, uint64_t raw_blocks, image_wrap_part_t *parts, int max) {
+    if (!head || len < 2 * WRAP_BLK || !image_apm_probe_magic(head + WRAP_BLK))
+        return 0;
+    apm_table_t *t = image_apm_parse_buffer(head, len, NULL);
+    if (!t)
+        return 0;
+    int n = t->n_partitions == t->map_block_count ? 0 : -1;
+    for (uint32_t i = 0; n >= 0 && i < t->n_partitions; i++) {
+        const apm_partition_t *p = &t->partitions[i];
+        if (p->fs_kind == APM_FS_UFS)
+            n = -1;
+        if (p->fs_kind != APM_FS_HFS)
+            continue;
+        if (n < 0 || p->start_block < 2 || p->size_blocks < 3 || p->start_block + (uint64_t)3 > raw_blocks) {
+            n = -1;
+            break;
+        }
+        uint64_t left = raw_blocks - p->start_block;
+        if (n < max)
+            parts[n] = (image_wrap_part_t){(uint32_t)p->start_block,
+                                           (uint32_t)(p->size_blocks < left ? p->size_blocks : left)};
+        n++;
+    }
+    image_apm_free(t);
+    return n < 0 ? 0 : n;
+}
+
+bool image_wrap_has_driver(image_wrap_read_fn read, void *ctx, uint64_t raw_blocks, uint32_t unit) {
+    uint8_t ddm[WRAP_BLK], code[WRAP_BLK];
+    if (raw_blocks < 2 || !read(ctx, 0, ddm, sizeof ddm) || RD_BE16(ddm + DDM_OFF_SIG) != DDM_SIG_ER ||
+        RD_BE16(ddm + DDM_OFF_BLK_SIZE) != unit)
+        return false;
+    uint32_t n = RD_BE16(ddm + DDM_OFF_DRVR_COUNT);
+    // A descriptor is 8 bytes; the block holds 61 of them.
+    for (uint32_t i = 0; i < n && i < 61; i++) {
+        const uint8_t *d = ddm + DDM_OFF_DD_BLOCK + 8 * i;
+        uint64_t at = (uint64_t)RD_BE32(d) * unit, size = (uint64_t)RD_BE16(d + 4) * unit;
+        if (at == 0 || size == 0 || at + size > raw_blocks * WRAP_BLK || !read(ctx, at, code, sizeof code))
+            continue;
+        for (size_t b = 0; b < sizeof code; b++)
+            if (code[b])
+                return true;
+    }
+    return false;
+}
+
+bool image_wrap_can_start(image_wrap_read_fn read, void *ctx, uint64_t offset) {
+    uint8_t bb[WRAP_BLK], mdb[WRAP_BLK];
+    return read(ctx, offset, bb, sizeof bb) && read(ctx, offset + MAC_VOLUME_HEADER_OFF, mdb, sizeof mdb) &&
+           RD_BE16(bb + BB_OFF_ID) == BB_SIG_LK && RD_BE16(mdb + MDB_OFF_SIG) == HFS_SIG_BD &&
+           RD_BE32(mdb + MDB_OFF_FNDR_INFO) != 0;
+}
+
 uint64_t image_wrap_extended_blocks(image_wrap_read_fn read, void *ctx, uint64_t raw_blocks, uint64_t *volume_start) {
     if (volume_start)
         *volume_start = 0;

@@ -137,6 +137,7 @@
 .equ statusErr,       -18
 .equ closErr,         -24
 .equ ioErr,           -36
+.equ wPrErr,          -44
 .equ paramErr,        -50
 .equ nsDrvErr,        -56
 .equ diskEvt,         7
@@ -144,13 +145,24 @@
 | --- Private storage (one _NewPtrSysClear block per loaded copy) ----------------
 .equ MaxDrives,       4               | Apple_HFS partitions we mount
 .equ AnnounceDelay,   30              | ticks between accRun announcements
-.equ MaxXferBlocks,   64              | blocks per SCSI command (32 KB)
+
+| The device's blocks.  Assembled with CDROM defined, this file is the CD-ROM
+| variant: 2048-byte blocks, a locked disk, and partitions that may start
+| between two of its blocks.
+	.ifdef CDROM
+.equ BlkShift,        11              | log2 of the device's block size
+.equ MaxXferBlocks,   16              | blocks per SCSI command (32 KB)
+	.else
+.equ BlkShift,        9
+.equ MaxXferBlocks,   64
+	.endif
+.equ BlkSize,         1<<BlkShift
 
 | One drive: 4 flag bytes, the queue element, then its partition extent.
 .equ dvFlags,         0               | writeProt, diskInPlace, installed, sides
 .equ dvQEl,           4               | drive queue element (16 bytes)
-.equ dvStart,         20              | long: first physical block
-.equ dvBlocks,        24              | long: partition length in blocks
+.equ dvStart,         20              | long: first physical block (CD-ROM: first byte)
+.equ dvBlocks,        24              | long: partition length in 512-byte blocks
 .equ dvSize,          28
 
 .equ psId,            0               | word: our SCSI ID
@@ -166,8 +178,8 @@
 .equ psPb,            46              | long: our SCSIExecIOPB (_NewPtrSysClear)
 .equ psPbLen,         50              | word: its length
 .equ psDrives,        52              | MaxDrives x dvSize
-.equ psBounce,        psDrives+MaxDrives*dvSize  | one 512-byte block
-.equ psSize,          psBounce+512
+.equ psBounce,        psDrives+MaxDrives*dvSize  | one device block
+.equ psSize,          psBounce+BlkSize
 
 	.text
 
@@ -391,7 +403,14 @@ ScanCmp:
 	bcc.s	ScanDone
 	mulu	#dvSize,d0
 	lea	psDrives(a2,d0.w),a0
+	.ifdef CDROM
+	move.l	pmPyPartStart(a3),d0    | partitions count 512-byte blocks; the
+	moveq	#9,d1                   | map entry read here is the one a
+	lsl.l	d1,d0                   | 2048-byte reader finds
+	move.l	d0,dvStart(a0)
+	.else
 	move.l	pmPyPartStart(a3),dvStart(a0)
+	.endif
 	move.l	pmPartBlkCnt(a3),dvBlocks(a0)
 	addq.b	#1,psNDrives+1(a2)
 ScanNext:
@@ -417,7 +436,11 @@ AddLoop:
 	move.w	d7,d0
 	mulu	#dvSize,d0
 	lea	psDrives(a2,d0.w),a3    | A3 = drive record
+	.ifdef CDROM
+	move.b	#0x80,dvFlags+0(a3)     | write-protected
+	.else
 	clr.b	dvFlags+0(a3)           | not write-protected
+	.endif
 	move.b	#8,dvFlags+1(a3)        | disk in place, non-ejectable
 	move.b	#1,dvFlags+2(a3)        | installed
 	clr.b	dvFlags+3(a3)
@@ -491,32 +514,45 @@ DrvPrime:
 	moveq	#0,d6                   | D6 = 0 read / 1 write
 	cmp.b	#3,ioTrap+1(a4)         | aWrCmd
 	bne.s	PrimeLoop
+	.ifdef CDROM
+	moveq	#wPrErr,d0              | the disc is read-only
+	bra	PrimeExit
+	.else
 	moveq	#1,d6
+	.endif
 PrimeLoop:
 	tst.l	d5
 	beq	PrimeOk
 	move.l	d4,d0
-	and.l	#511,d0
+	.ifdef CDROM
+	add.l	dvStart(a3),d0
+	.endif
+	and.l	#BlkSize-1,d0
 	bne.s	PrimePartial            | not block-aligned
-	cmp.l	#512,d5
+	cmp.l	#BlkSize,d5
 	bcs.s	PrimePartial            | less than a block left
 	| Whole blocks straight to/from the caller's buffer.
 	move.l	d5,d1
-	moveq	#9,d0
+	moveq	#BlkShift,d0
 	lsr.l	d0,d1                   | blocks available
 	cmp.l	#MaxXferBlocks,d1
 	bls.s	PrimeWhole
 	moveq	#MaxXferBlocks,d1
 PrimeWhole:
 	move.l	d4,d0
-	moveq	#9,d2
+	.ifdef CDROM
+	add.l	dvStart(a3),d0
+	.endif
+	moveq	#BlkShift,d2
 	lsr.l	d2,d0
+	.ifndef CDROM
 	add.l	dvStart(a3),d0          | physical block
+	.endif
 	movea.l	a6,a0
 	move.l	d6,d2
 	bsr	ScsiXfer
 	bne	PrimeIoErr
-	moveq	#9,d0
+	moveq	#BlkShift,d0
 	lsl.l	d0,d1                   | bytes moved
 	add.l	d1,d4
 	sub.l	d1,d5
@@ -526,17 +562,25 @@ PrimeWhole:
 PrimePartial:
 	| Through the bounce block: D3 = offset in block, D7 = bytes this pass.
 	move.l	d4,d3
-	and.l	#511,d3
-	move.l	#512,d7
+	.ifdef CDROM
+	add.l	dvStart(a3),d3
+	.endif
+	and.l	#BlkSize-1,d3
+	move.l	#BlkSize,d7
 	sub.l	d3,d7
 	cmp.l	d5,d7
 	bls.s	PrimePartLen
 	move.l	d5,d7
 PrimePartLen:
 	move.l	d4,d0
-	moveq	#9,d2
-	lsr.l	d2,d0
+	.ifdef CDROM
 	add.l	dvStart(a3),d0
+	.endif
+	moveq	#BlkShift,d2
+	lsr.l	d2,d0
+	.ifndef CDROM
+	add.l	dvStart(a3),d0
+	.endif
 	move.l	d0,-(sp)                | physical block, kept for the write-back
 	bsr	ReadBounce
 	bne.s	PrimePartErr
@@ -784,7 +828,7 @@ XferCdbOp:
 	move.w	#scInc,(a0)+
 	move.l	a1,(a0)+
 	move.l	d4,d0
-	moveq	#9,d1
+	moveq	#BlkShift,d1
 	lsl.l	d1,d0
 	move.l	d0,(a0)+
 	move.w	#scStop,(a0)+
@@ -857,7 +901,7 @@ XferDir:
 	move.l	d0,pbFlags(a0)
 	move.l	a1,ioDataPtr(a0)
 	move.l	d4,d0
-	moveq	#9,d1
+	moveq	#BlkShift,d1
 	lsl.l	d1,d0
 	move.l	d0,ioDataLength(a0)
 	move.b	#10,ioCDBLength(a0)
@@ -893,6 +937,27 @@ XferOut:
 
 	.balign	2
 DriveIcon:
+	.ifdef CDROM
+| 32x32 disc icon + mask (ICN# layout), drawn for this driver.
+| icon
+	dc.l	0x00000000,0x0003C000,0x003FFC00,0x00E00700
+	dc.l	0x01800180,0x030000C0,0x06000060,0x0C800030
+	dc.l	0x19C00018,0x10E00008,0x3070000C,0x20380004
+	dc.l	0x20118004,0x20066004,0x60042006,0x60081006
+	dc.l	0x60081006,0x60042006,0x20066004,0x20018804
+	dc.l	0x20001C04,0x30000E0C,0x10000708,0x18000398
+	dc.l	0x0C000130,0x06000060,0x030000C0,0x01800180
+	dc.l	0x00E00700,0x003FFC00,0x0003C000,0x00000000
+| mask
+	dc.l	0x00000000,0x0003C000,0x003FFC00,0x00FFFF00
+	dc.l	0x01FFFF80,0x03FFFFC0,0x07FFFFE0,0x0FFFFFF0
+	dc.l	0x1FFFFFF8,0x1FFFFFF8,0x3FFFFFFC,0x3FFFFFFC
+	dc.l	0x3FFFFFFC,0x3FFE7FFC,0x7FFC3FFE,0x7FF81FFE
+	dc.l	0x7FF81FFE,0x7FFC3FFE,0x3FFE7FFC,0x3FFFFFFC
+	dc.l	0x3FFFFFFC,0x3FFFFFFC,0x1FFFFFF8,0x1FFFFFF8
+	dc.l	0x0FFFFFF0,0x07FFFFE0,0x03FFFFC0,0x01FFFF80
+	dc.l	0x00FFFF00,0x003FFC00,0x0003C000,0x00000000
+	.else
 | 32x32 drive icon + mask (ICN# layout), drawn for this driver.
 | icon
 	dc.l	0x00000000,0x00000000,0x00000000,0x00000000
@@ -914,3 +979,4 @@ DriveIcon:
 	dc.l	0x00000000,0x00000000,0x00000000,0x00000000
 
 DrvrEnd:
+	.endif
