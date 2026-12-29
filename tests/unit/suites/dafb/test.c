@@ -7,6 +7,7 @@
 // (captured from the Quadra 700 boot ROM), so the geometry
 // derivations are pinned to real programming, not invented numbers.
 
+#include "crt_response.h"
 #include "dafb.h"
 #include "test_assert.h"
 
@@ -322,9 +323,12 @@ TEST(mono_monitors_show_blue_as_gray) {
         w32(d, 0x220, 0x18); // 8 bpp
         load_clut(d, 7, 0, 0, 163);
         rgba8_t c = shown(d, 7);
-        ASSERT_EQ_INT(163, c.r);
-        ASSERT_EQ_INT(163, c.g);
-        ASSERT_EQ_INT(163, c.b);
+        // The gray is the blue byte behind the monitor's own response
+        int gray = crt_response_mac_gray[2][163];
+        ASSERT_TRUE(gray != 163);
+        ASSERT_EQ_INT(gray, c.r);
+        ASSERT_EQ_INT(gray, c.g);
+        ASSERT_EQ_INT(gray, c.b);
         w32(d, 0x200, 7);
         ASSERT_EQ_INT(0, (int)(r32(d, 0x210) & 0xFF));
         dafb_delete(d);
