@@ -203,7 +203,28 @@ response to Talk R0 — the transceiver sees a timeout. The emulator matches thi
 each registered device with explicit Talk R0 commands after detecting an SRQ.
 Idle devices must timeout so the scan advances to the device with actual data.
 
-### 3.7 Timing constraints
+### 3.7 The order of the user's input
+
+A real ADB mouse reports the button's level and the motion since its last
+report, the keyboard up to two transitions, and neither knows of the other.
+That tells the host the right story because it polls every ~11 ms, faster than
+a hand moves. Here host events can arrive many to a poll, when the guest's
+time runs slower than the user's, so the model keeps the order itself:
+
+- **A mouse report never says a button change ahead of the motion before it,
+  nor motion after it.** Whatever follows an unreported button change waits in
+  `mouse_queue`, and so does a button change that follows more motion than one
+  report carries (`adb_mouse_event`, `mouse_queue_advance`).
+- **A button change and the keys keep their order.** Each change remembers how
+  many queued key transitions were made before it (`keys_ahead`).
+  `adb_next_input` names the device with the older input, and `autopoll_pick`
+  (Egret, Cuda, the IIfx's IOP) polls that one first; two transitions with a
+  button change between them do not share a keyboard report. Motion alone is
+  not ordered against the keys.
+- On the machines with a VIA-side transceiver the ROM chooses which device to
+  poll, so there the order between the two devices is the ROM's.
+
+### 3.8 Timing constraints
 
 - Do NOT call `via_input_sr()` during shift-out mode (ACR bits 4-2 = 111).
   `via_input_sr` in mode 7 sets IFR_SR only (does not change SR contents).
@@ -219,7 +240,7 @@ Idle devices must timeout so the scan advances to the device with actual data.
   shift-complete fires IFR_SR before IDLE is reached in normal transactions,
   so cancelling on IDLE entry is safe and only catches the orphaned case.
 
-### 3.8 Register 3
+### 3.9 Register 3
 
 - **Listen R3's handler byte is a command** ([adb.md](../../../reference/hardware/adb.md),
   section 7): `$FE` and `$00` move the device and keep its handler ID, and

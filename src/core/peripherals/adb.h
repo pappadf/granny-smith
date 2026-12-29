@@ -154,12 +154,27 @@ bool adb_has_data(const adb_t *adb);
 // hardware a device with no new data does not answer Talk R0 at all.
 bool adb_device_has_data(const adb_t *adb, uint8_t addr);
 
+// The address of the device holding the older of the user's waiting inputs,
+// when a mouse button change and a key transition both wait for a report;
+// ADB_NO_INPUT_ORDER when there is nothing to order (motion alone is not
+// ordered against the keys).  A transceiver that picks the device to poll
+// uses it, so that Command down, then a click, reaches the guest that way
+// round.  The devices of a real bus know nothing of each other; what keeps
+// the order there is that the host polls faster than a hand moves.
+#define ADB_NO_INPUT_ORDER (-1)
+int adb_next_input(const adb_t *adb);
+
 // The bus's Service Request line, as the model stands it in: true if a
 // device at an address other than `except` (any address when `except` is
 // out of range, e.g. 0xFF) that `mask` allows (adb_device_mask's layout; 0:
 // every address) has data AND has Register 3 bit 13, the Service Request
 // enable, set.
 bool adb_srq(const adb_t *adb, uint16_t mask, uint8_t except);
+
+// Whether the device at `addr` alone would be pulling Service Request.
+static inline bool adb_srq_from(const adb_t *adb, uint8_t addr) {
+    return adb_srq(adb, (uint16_t)(1u << (addr & 0x0F)), 0xFF);
+}
 
 // How many bytes the Register 0 report of the device at `addr` has: the
 // extended mouse's is 4, everything else's 2.
