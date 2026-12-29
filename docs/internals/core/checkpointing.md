@@ -510,12 +510,11 @@ continues the newest such disk from its state, in any bay that takes the
 kind, and drops the entry. `machine.ejected` lists them and
 `machine.export_ejected` writes one out.
 
-A writable disk ejected with nothing in its delta leaves no entry, and its
-instance files (`<id>.delta`, `<id>.journal`) are deleted: they hold nothing
-of the disk.  A quick checkpoint saved while it was attached names that
-instance, so its probe finds the delta gone and refuses it before the
-running machine is touched -- as it refuses one whose delta no longer keeps
-the commit it names.
+A writable disk ejected with nothing in its delta leaves no entry, but its
+instance files (`<id>.delta`, `<id>.journal`) stay: a quick checkpoint saved
+while it was attached names that instance, and its restore needs both. They
+hold metadata only, and go with the machine directory
+(`clear_checkpoint_files`).
 
 A disk a consolidated restore rebuilt without its base (the base file is
 gone, or is no longer those bytes) has every block in its delta, and its
