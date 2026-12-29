@@ -91,7 +91,8 @@ image_t *image_open_readonly(const char *base_path);
 // such container).  Valid until the thread's next open.
 const char *image_open_error(void);
 
-// The same over forks already open (the VFS mounting a file it holds).
+// The same over forks already open (the VFS exporting a file it holds), the
+// disk as it is: a damaged one is not repaired (image_recover.h).
 // `name` is what image_get_filename reports.
 typedef struct peel_source source_t; // source.h's byte source, without peeler.h
 image_t *image_open_readonly_source(const char *name, source_t *data, source_t *rsrc);
@@ -295,6 +296,12 @@ size_t disk_write_data(image_t *disk, uint64_t offset, uint8_t *buf, size_t size
 // 0 for a NULL image -- no opened image is empty (the openers refuse a
 // zero-length one), so 0 always means "no image".
 uint64_t disk_size(image_t *disk);
+
+// What opening or attaching the image had to repair, or why the system it
+// holds cannot start, in plain words for the user; "" for a sound image.
+const char *image_get_notice(const image_t *image);
+// Add a sentence to it.
+void image_add_notice(image_t *image, const char *text);
 
 // Bytes per stored block: 512 plus the tags each sector carries (524 for a
 // GCR floppy, 532 for a ProFile).  disk_read_units moves whole ones.

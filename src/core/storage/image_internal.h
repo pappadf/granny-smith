@@ -96,6 +96,8 @@ struct image {
     // medium, so a restore wraps it again without sniffing the disk.
     image_wrap_params_t wrap_params;
 
+    char *notice; // what was repaired, for the user (image_get_notice), or NULL
+
     // A bit-level capture behind the sector view (image_moof.h): the
     // MOOF source the format registry peeled (a reference), and the store
     // parsed from it on first use.  NULL for every other image.
@@ -119,6 +121,9 @@ typedef struct image_geometry {
     // writable instance is asked for.  image_open_kind sets it for an insert
     // that did not say writable= explicitly.
     bool honour_media_lock;
+    // The same: a damaged disk is opened as it is, not repaired
+    // (image_recover.h) -- for a conversion, which must keep its bytes.
+    bool as_is;
 } image_geometry_t;
 
 // Tag bytes per sector a 400K/800K GCR floppy carries.

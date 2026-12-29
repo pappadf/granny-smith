@@ -774,6 +774,7 @@ static DEF_METHOD(files_method_identify) {
     val_map_put(b, "archive", val_str(arch ? arch : ""));
     val_map_put(b, "encoding", val_str(img && img->format ? img->format : ""));
     val_map_put(b, "file_size", val_uint(8, file_size));
+    val_map_put(b, "notice", val_str(image_get_notice(img)));
     uint64_t size = img ? disk_size(img) : 0;
     f.size = size;
     val_map_put(b, "size", val_uint(8, size));

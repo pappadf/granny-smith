@@ -210,6 +210,10 @@ bool system_storage_add_bay(struct config *cfg, const char *bay, unsigned type);
 // and print its path.  0 found, non-zero none (or an I/O error).
 int system_find_media(const char *dir_path, const char *dest);
 
+// Say on the console what opening the image at `path` repaired, or why it
+// cannot start (image_get_notice); nothing for a sound one.
+void media_announce(const char *path, const image_t *img);
+
 // True when `path` is the delta or journal of an image the machine's bays
 // hold open: clearing the checkpoint directory must not pull it away.
 bool media_file_in_use(const char *path);

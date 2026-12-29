@@ -790,6 +790,7 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
     // The drive by its object path, 0-based like the path: the page's own
     // messages number drives from 1, and a bare "drive 0" read as another one.
     out_printf("fd insert: inserted %s into machine.floppy.drive[%d].\n", path, target);
+    media_announce(path, disk);
     return 0;
 }
 
@@ -902,6 +903,12 @@ static void in_use_one(struct object *node, image_t *img, void *ud) {
         u->hit = true;
 }
 
+void media_announce(const char *path, const image_t *img) {
+    const char *notice = image_get_notice(img);
+    if (*notice)
+        out_printf("%s: %s\n", path, notice);
+}
+
 bool media_file_in_use(const char *path) {
     in_use_t u = {.path = path};
     if (system_config())
@@ -958,6 +965,7 @@ bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) 
         // ISO 9660 descriptor at sector 16, never finds the partition map, and the
         // Finder offers to initialize the disc.  Mapping the map's 512-byte units
         // onto 2048-byte sectors is the driver's job, and it does it in software.
+        media_announce(path, slot->img);
         slot->scsi_type = scsi_dev_cdrom;
         slot->block_size = drive->block_size;
         slot->read_only = true;
@@ -995,6 +1003,7 @@ bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) 
         out_printf("%s: partitioned disk without a driver — its HFS partition wrapped with a partition map and the "
                    "GSDisk driver\n",
                    path);
+    media_announce(path, slot->img);
     uint64_t sz = disk_size(slot->img);
     // Find the closest drive model from the catalog
     const struct drive_model *best = drive_catalog_find_closest(sz);

@@ -62,11 +62,31 @@
 #define MDB_OFF_NM_AL_BLKS 18 // uint16 drNmAlBlks
 #define MDB_OFF_AL_BLK_SIZ 20 // uint32 drAlBlkSiz
 #define MDB_OFF_AL_BL_ST   28 // uint16 drAlBlSt, in 512-byte blocks
+#define MDB_OFF_ATRB       10 // uint16 drAtrb
+#define MDB_OFF_VBM_ST     14 // uint16 drVBMSt, the volume bitmap's first 512-byte block
+#define MDB_OFF_VN         36 // Str27 drVN
+#define MDB_OFF_FNDR_INFO  92 // uint32[8] drFndrInfo; [0]: the System Folder's directory ID
+#define MDB_OFF_EMBED_SIG  124 // uint16 drEmbedSigWord: "H+" in an HFS Plus volume's wrapper
+#define MDB_OFF_EMBED_ST   126 // uint16 drEmbedExtent.xdrStABN
+#define MDB_OFF_CT_FL_SIZE 146 // uint32 drCTFlSize, the catalog file's bytes
+#define MDB_OFF_CT_EXT_REC 150 // drCTExtRec: three (start, count) pairs of uint16 allocation blocks
+
+#define MDB_ATRB_UNMOUNTED 0x0100 // drAtrb: the volume was unmounted cleanly
 
 // HFS Plus Volume Header fields (TN1150).
 #define VH_OFF_SIG        0x00 // uint16 "H+" / "HX"
 #define VH_OFF_BLOCK_SIZE 0x28 // uint32 allocation block size
 #define VH_OFF_TOTAL_BLKS 0x2C // uint32 total allocation blocks
+#define VH_OFF_FNDR_INFO  0x50 // uint32[8] finderInfo; [0]: the System Folder's directory ID
+
+// The boot block header (Inside Macintosh: Files, "Boot Blocks"), in the
+// volume's first 1024 bytes.
+#define BB_OFF_ID       0 // uint16 bbID "LK"
+#define BB_OFF_ENTRY    2 // uint32 bbEntry, a BRA to the boot code
+#define BB_OFF_VERSION  6 // uint16 bbVersion
+#define BB_OFF_SYS_NAME 10 // Str15 bbSysName
+#define BB_SIG_LK       0x4C4B // "LK"
+#define BOOT_BLOCKS_LEN 1024u
 
 // The signature words the volume header starts with.
 #define HFS_SIG_BD 0x4244 // "BD" — classic HFS Master Directory Block
