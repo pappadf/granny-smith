@@ -10,13 +10,12 @@
 
 #include "predecode.h"
 
+#include "debug.h"
 #include "memory.h"
 #include "object.h"
 #include "object_order.h"
-#include "value.h"
-#ifdef PD_PROFILE
 #include "scheduler.h"
-#endif
+#include "value.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -224,8 +223,8 @@ static pd_block_t *block_take(void) {
 }
 
 pd_block_t *predecode_lookup(uint8_t *host_page, uint32_t guest_lo, pd_arch_t arch) {
-    if (!s_pd_enabled)
-        return NULL;
+    if (!s_pd_enabled || !memory_predecode_ok())
+        return NULL; // (a probed sprint gets here with either: all of it runs on the generic tier)
     if (__builtin_expect(g_mem_code_written_hook == NULL, 0))
         g_mem_code_written_hook = predecode_invalidate_host; // first use without the object node (unit tests)
     if (__builtin_expect(g_pd_generation != g_mem_map_generation, 0))
@@ -297,6 +296,98 @@ pd_block_t *predecode_lookup(uint8_t *host_page, uint32_t guest_lo, pd_arch_t ar
     g_pd_blocks_live++;
     g_pd_tcache[predecode_tcache_slot(host_page)] = blk;
     return blk;
+}
+
+// === Probed sprints =========================================================
+
+pd_probe_t g_pd_probe;
+
+void predecode_probe_start(uint32_t pc) {
+    g_pd_probe = (pd_probe_t){.on = true, .first_pc = pc, .end = SCHED_PROBE_DUE};
+}
+
+void predecode_probe_enter(uint32_t pc, uint32_t slots, uint64_t folds) {
+    g_pd_probe.at_first = pc == g_pd_probe.first_pc;
+    g_pd_probe.first_slots = slots;
+    g_pd_probe.first_folds = folds;
+    if (!g_pd_probe.at_first)
+        debug_note_pc(false); // an interrupt or a reset: the instruction there has not run
+}
+
+// Whether the sprint has not run an instruction yet: each takes a slot, or a
+// fold
+static bool probe_nothing_ran(uint32_t slots, uint64_t folds) {
+    return g_pd_probe.at_first && slots == g_pd_probe.first_slots && folds == g_pd_probe.first_folds;
+}
+
+bool predecode_probe(uint32_t pc, uint32_t *instructions, uint64_t folds) {
+    if (!g_pd_probe.on || (pc == g_pd_probe.first_pc && probe_nothing_ran(*instructions, folds)))
+        return false;
+    // Conditions and templates may read a device: that is an inspection, so
+    // it charges the guest no bus time.
+    uint32_t cpi_x256 = g_sprint_io.cpi_x256;
+    g_sprint_io.cpi_x256 = 0; // (memory_io_penalty: disabled)
+    bool stop = debug_break_and_trace();
+    g_sprint_io.cpi_x256 = cpi_x256;
+    if (!stop && *instructions > 0)
+        return false;
+    // Stopped by the breakpoint, or the sprint ended by what the probe ran
+    memory_end_sprint(instructions);
+    g_pd_probe.end = stop ? SCHED_PROBE_STOP : SCHED_PROBE_DONE;
+    g_pd_probe.end_pc = pc;
+    return true;
+}
+
+bool predecode_probe_unmarked(uint32_t pc, uint32_t *instructions, uint64_t folds) {
+    return debug_probe_site(pc, NULL) && predecode_probe(pc, instructions, folds);
+}
+
+void predecode_probe_redirected(uint32_t slots, uint64_t folds) {
+    if (g_pd_probe.on && probe_nothing_ran(slots, folds)) {
+        g_pd_probe.at_first = false;
+        debug_note_pc(false);
+    }
+}
+
+uint32_t predecode_probe_finish(uint32_t pc) {
+    g_pd_probe.on = false;
+    // Probed there, but the sprint's exit moved the PC since
+    if (g_pd_probe.end == SCHED_PROBE_DONE && pc != g_pd_probe.end_pc)
+        return SCHED_PROBE_DUE;
+    return g_pd_probe.end;
+}
+
+void predecode_remark(void) {
+    for (uint32_t i = 0; i < s_pd_pool_count; i++) {
+        pd_block_t *blk = s_pd_pool[i];
+        // (All but the sentinel.  The loop may be running from the block: it
+        // works on a copy of the entry it dispatched.)
+        if (blk->host)
+            memset(blk->e, 0, (blk->arch == PD_ARCH_PPC ? PD_ENTRIES_PPC : PD_ENTRIES_68K) * sizeof(blk->e[0]));
+    }
+}
+
+void predecode_sites_changed(void) {
+    predecode_remark();
+    if (g_pd_tier_reset_hook)
+        g_pd_tier_reset_hook();
+}
+
+void predecode_site_added(uint32_t pc) {
+    uint32_t guest_lo = pc & ~(uint32_t)MEM_PAGE_MASK;
+    for (uint32_t i = 0; i < s_pd_pool_count; i++) {
+        pd_block_t *blk = s_pd_pool[i];
+        if (!blk->host || blk->guest_lo != guest_lo)
+            continue;
+        // The entry, and those before it whose elision counted on it
+        bool ppc = blk->arch == PD_ARCH_PPC;
+        uint32_t idx = (pc & MEM_PAGE_MASK) >> (ppc ? 2 : 1);
+        uint32_t back = ppc ? PD_INVALIDATE_BACK_PPC : PD_INVALIDATE_BACK_68K;
+        for (uint32_t k = idx >= back ? idx - back : 0; k <= idx; k++)
+            blk->e[k].id = PD_UNDECODED;
+    }
+    if (g_pd_tier_reset_hook)
+        g_pd_tier_reset_hook();
 }
 
 #ifdef PD_PROFILE

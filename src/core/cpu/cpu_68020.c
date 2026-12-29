@@ -592,9 +592,11 @@ static void cpu_rtm(cpu_t *cpu, uint16_t opcode) {
 #include "cpu_pd_run.h"
 
 // The core's entry point: the predecoded executor when enabled, else the
-// switch core (kept for A/B from the shell: machine.cpu.predecode = 0).
+// switch core (kept for A/B from the shell: machine.cpu.predecode = 0).  A
+// probed sprint always runs in the predecoded loop, which then finds no blocks
+// and runs the switch core's steps one by one.
 void cpu_run_68020(cpu_t *restrict cpu, uint32_t *instructions) {
-    if (predecode_enabled())
+    if (predecode_enabled() || g_pd_probe.on)
         cpu_pd_run_68020(cpu, instructions);
     else
         cpu_run_68020_switch(cpu, instructions);

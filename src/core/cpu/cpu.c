@@ -619,6 +619,19 @@ static void cpu_if_run_sprint(void *ctx, uint32_t *instructions) {
     cpu_run_sprint((cpu_t *)ctx, instructions);
 }
 
+// The address the next instruction is fetched at (see cpu_dbgif_get_pc)
+static uint32_t cpu_fetch_pc(const cpu_t *cpu) {
+    return cpu->cpu_model == CPU_MODEL_68000 ? cpu->pc & 0x00FFFFFFu : cpu->pc;
+}
+
+// The same sprint with the debugger's probes in it (predecode.h).
+static sched_probe_t cpu_if_run_sprint_probed(void *ctx, uint32_t *instructions) {
+    cpu_t *cpu = ctx;
+    predecode_probe_start(cpu_fetch_pc(cpu)); // the scheduler probed the instruction here
+    cpu_run_sprint(cpu, instructions);
+    return (sched_probe_t)predecode_probe_finish(cpu_fetch_pc(cpu));
+}
+
 static bool cpu_if_is_stopped(void *ctx) {
     return cpu_is_stopped((cpu_t *)ctx);
 }
@@ -628,7 +641,7 @@ static void cpu_if_poll_interrupt(void *ctx) {
 }
 
 sched_cpu_if_t cpu_sched_if(cpu_t *cpu) {
-    sched_cpu_if_t cif = {cpu, cpu_if_run_sprint, cpu_if_is_stopped, cpu_if_poll_interrupt};
+    sched_cpu_if_t cif = {cpu, cpu_if_run_sprint, cpu_if_is_stopped, cpu_if_poll_interrupt, cpu_if_run_sprint_probed};
     return cif;
 }
 
@@ -636,13 +649,16 @@ sched_cpu_if_t cpu_sched_if(cpu_t *cpu) {
 // Debugger paths (breakpoints, disasm, shell prompt) reach the main CPU
 // through this vtable so debug.c stays architecture-neutral.
 
+// The PC as the next fetch uses it.  The 68000's register keeps all 32 bits
+// of a control transfer's target until the next instruction masks it to the
+// 24 the chip drives; a breakpoint is on the address fetched.
 static uint32_t cpu_dbgif_get_pc(void *ctx) {
-    return cpu_get_pc((cpu_t *)ctx);
+    return cpu_fetch_pc((cpu_t *)ctx);
 }
 
 static void cpu_dbgif_set_pc(void *ctx, uint32_t pc) {
     cpu_set_pc((cpu_t *)ctx, pc);
-    debug_pc_written(cpu_get_pc((cpu_t *)ctx)); // a redirect, not guest code: drop a stale resume skip
+    debug_pc_written(cpu_fetch_pc((cpu_t *)ctx)); // a redirect, not guest code: drop a stale resume skip
 }
 
 // Disassemble one 68K instruction at pc, reading the instruction stream
@@ -829,7 +845,7 @@ static DEF_SETTER(set_cpu_reg) {
 static DEF_SETTER(set_cpu_pc) {
     cpu_t *cpu = cpu_settled(self);
     cpu_set_pc(cpu, (uint32_t)in.u);
-    debug_pc_written(cpu_get_pc(cpu)); // an operator write: drop a stale resume skip
+    debug_pc_written(cpu_fetch_pc(cpu)); // an operator write: drop a stale resume skip
     return val_none();
 }
 

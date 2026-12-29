@@ -181,6 +181,7 @@ uint32_t g_mem_map_generation = 0;
 uint64_t g_mem_code_write_count = 0;
 void (*g_mem_code_written_hook)(const uint8_t *host, uint32_t len) = NULL;
 void (*g_mem_fb_written_hook)(const uint8_t *host, uint32_t len) = NULL;
+void (*g_mem_decode_changed_hook)(void) = NULL;
 
 // Host bytes of a marked page are about to change: a code page's store is
 // counted and the code caches drop the covered entries; a watched frame
@@ -957,6 +958,8 @@ void memory_decode_changed(memory_map_t *m, uint32_t base, uint32_t size) {
     mark_unresolved(m, first, end);
     if (s_installed_map != m)
         return; // a map that is not selected has no fast-path state in use
+    if (g_mem_decode_changed_hook)
+        g_mem_decode_changed_hook();
     uint32_t n = end > first ? end - first : 0;
     // The device-page descriptors resolved from the range
     if (n <= 256) {

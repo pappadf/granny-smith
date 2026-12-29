@@ -33,11 +33,13 @@
 #include "object_order.h"
 #include "platform_hooks.h"
 #include "ppc.h"
+#include "predecode.h"
 #include "scheduler.h"
 #include "shell.h"
 #include "system.h"
 #include "system_internal.h"
 #include "value.h"
+#include "vbuf.h"
 #include "event/event.h"
 
 // Forward declarations — class descriptors are at the bottom of the file but
@@ -64,6 +66,14 @@ static const class_desc_t debug_mac_globals_class;
 
 // Entries the exception trace ring keeps (struct debug)
 #define EXC_TRACE_RING_SIZE 256
+
+// Return addresses a debugger remembers as probe sites (struct debug)
+#define LP_RET_SITES_MAX 1024
+
+// Host memory a physical instrument covers, both ends included
+struct host_span {
+    const uint8_t *lo, *hi;
+};
 
 // Debugger state (opaque outside this file; see debug.h)
 struct debug {
@@ -93,6 +103,21 @@ struct debug {
     logpoint_t *pc_logpoints;
     int lp_calls_pending; // call-span returns awaited, across every pc logpoint
     logpoint_t *mem_logpoints;
+    // Probe sites (debug.h).  sites_stale: the instruments changed and the
+    // cores' marks have not followed yet.  spans: the host memory under the
+    // physical instruments, from the page table; spans_stale: build it before
+    // the next use.  ret_sites: the return addresses of the call spans seen
+    // since the instruments last changed, so a function called again costs
+    // no new marks; ret_bits filters them; past LP_RET_SITES_MAX every
+    // instruction is a site.
+    bool sites_stale;
+    bool spans_stale;
+    bool any_physical;
+    struct host_span *spans;
+    int n_spans, cap_spans;
+    uint32_t *ret_sites;
+    int n_ret_sites;
+    uint64_t ret_bits[64];
     // A watchpoint (a stopping memory logpoint, in the list above) fired
     // inside the instruction in flight; debug_break_and_trace stops the
     // machine after that instruction and clears it.
@@ -336,6 +361,149 @@ static uint64_t bp_filter_bit(uint32_t addr) {
     return 1ull << ((addr >> 1) & 63); // instructions are word-aligned
 }
 
+// ============================================================================
+// Probe sites (debug.h)
+// ============================================================================
+
+bool g_debug_sites = false;
+static debug_t *s_sites; // the debugger g_debug_sites and the cores' marks are for
+
+// An instrument was added, removed, enabled or disabled
+static void sites_changed(debug_t *debug) {
+    debug->sites_stale = true;
+    // Inside a sprint (a condition or a template edited the lists) the marks
+    // must be right for its next instruction; otherwise the next run or
+    // sprint brings them up to date, once for any number of changes
+    if (g_sprint_io.burndown)
+        debug_sites_sync(debug);
+}
+
+// Physical addresses may read other host memory now (g_mem_decode_changed_hook)
+static void sites_decode_changed(void) {
+    debug_t *debug = s_sites; // (not system_debug(): a machine being built or torn down gets here too)
+    if (debug && debug->any_physical) {
+        debug->spans_stale = true;
+        predecode_remark();
+    }
+}
+
+// The ret_bits bit of a return address
+static bool ret_bit(const debug_t *debug, uint32_t pc) {
+    return (debug->ret_bits[(pc >> 7) & 63] >> ((pc >> 1) & 63)) & 1;
+}
+
+// Whether a call returns to `pc`
+static bool ret_site_has(const debug_t *debug, uint32_t pc) {
+    if (debug->n_ret_sites >= LP_RET_SITES_MAX)
+        return true;
+    if (!ret_bit(debug, pc))
+        return false;
+    for (int i = 0; i < debug->n_ret_sites; i++)
+        if (debug->ret_sites[i] == pc)
+            return true;
+    return false;
+}
+
+// Remember a call's return address; true when it was not known
+static bool ret_site_add(debug_t *debug, uint32_t pc) {
+    if (ret_site_has(debug, pc))
+        return false;
+    if (!debug->ret_sites) {
+        debug->ret_sites = malloc(LP_RET_SITES_MAX * sizeof *debug->ret_sites);
+        if (!debug->ret_sites) {
+            debug->n_ret_sites = LP_RET_SITES_MAX; // no room: every instruction is one
+            return true;
+        }
+    }
+    debug->ret_sites[debug->n_ret_sites++] = pc;
+    debug->ret_bits[(pc >> 7) & 63] |= 1ull << ((pc >> 1) & 63);
+    return true;
+}
+
+void debug_sites_sync(debug_t *debug) {
+    if (!debug || !debug->sites_stale)
+        return;
+    s_sites = debug;
+    debug->sites_stale = false;
+    debug->spans_stale = true;
+    // Only the calls in flight still need their return addresses
+    debug->n_ret_sites = 0;
+    memset(debug->ret_bits, 0, sizeof debug->ret_bits);
+    bool had_sites = g_debug_sites;
+    g_debug_sites = debug->pc_logpoints != NULL;
+    debug->any_physical = false;
+    for (logpoint_t *lp = debug->pc_logpoints; lp; lp = lp->kind_next) {
+        debug->any_physical |= lp->has_phys;
+        for (int i = 0; i < lp->n_calls; i++)
+            ret_site_add(debug, lp->calls[i].ret);
+    }
+    for (breakpoint_t *bp = debug->breakpoints; bp; bp = bp->next)
+        if (!bp->disabled) {
+            g_debug_sites = true;
+            debug->any_physical |= bp->space == ADDR_SPACE_PHYSICAL;
+        }
+    g_mem_decode_changed_hook = sites_decode_changed;
+    if (g_debug_sites || had_sites)
+        predecode_sites_changed();
+}
+
+// Add the host memory of the physical range [lo, hi] to the spans, page by
+// page, joining neighbours
+static void spans_add(debug_t *debug, uint32_t lo, uint32_t hi) {
+    for (uint64_t a = lo; a <= hi; a = (a | MEM_PAGE_MASK) + 1) {
+        uint32_t end = (uint32_t)a | MEM_PAGE_MASK;
+        const uint8_t *h = memory_phys_host((uint32_t)a, NULL);
+        if (!h)
+            continue; // no host memory: code there runs without a block, and is asked about with host NULL
+        const uint8_t *h_end = h + ((end < hi ? end : hi) - (uint32_t)a);
+        struct host_span *last = debug->n_spans ? &debug->spans[debug->n_spans - 1] : NULL;
+        if (last && h == last->hi + 1) {
+            last->hi = h_end;
+            continue;
+        }
+        struct host_span *n = gs_grow(debug->spans, &debug->cap_spans, (size_t)debug->n_spans + 1, sizeof *n, 16);
+        GS_ASSERTF(n != NULL, "out of memory for the instruments' physical ranges");
+        debug->spans = n;
+        debug->spans[debug->n_spans++] = (struct host_span){h, h_end};
+    }
+}
+
+static void spans_build(debug_t *debug) {
+    debug->spans_stale = false;
+    debug->n_spans = 0;
+    for (breakpoint_t *bp = debug->breakpoints; bp; bp = bp->next)
+        if (!bp->disabled && bp->space == ADDR_SPACE_PHYSICAL)
+            spans_add(debug, bp->addr, bp->addr);
+    for (logpoint_t *lp = debug->pc_logpoints; lp; lp = lp->kind_next)
+        if (lp->has_phys)
+            spans_add(debug, lp->start_phys, lp->end_phys);
+}
+
+bool debug_probe_site(uint32_t pc, const uint8_t *host) {
+    debug_t *debug = s_sites;
+    if (!debug || !g_debug_sites)
+        return false;
+    if (debug->bp_pc_filter & bp_filter_bit(pc))
+        for (breakpoint_t *bp = debug->breakpoints; bp; bp = bp->next)
+            if (!bp->disabled && bp->space == ADDR_SPACE_LOGICAL && bp->addr == pc)
+                return true;
+    for (logpoint_t *lp = debug->pc_logpoints; lp; lp = lp->kind_next)
+        if (pc >= lp->addr && pc <= lp->end_addr)
+            return true;
+    if (debug->n_ret_sites && ret_site_has(debug, pc))
+        return true;
+    if (!debug->any_physical)
+        return false;
+    if (!host)
+        return true; // (the probe translates)
+    if (debug->spans_stale)
+        spans_build(debug);
+    for (int i = 0; i < debug->n_spans; i++)
+        if (host >= debug->spans[i].lo && host <= debug->spans[i].hi)
+            return true;
+    return false;
+}
+
 // Rebuild the breakpoint fast-path filter after the list changed.
 // Disabled entries are kept in the filter; it only has to be conservative.
 static void index_breakpoints(debug_t *debug) {
@@ -347,10 +515,12 @@ static void index_breakpoints(debug_t *debug) {
         else
             debug->bp_pc_filter |= bp_filter_bit(bp->addr);
     }
+    sites_changed(debug);
 }
 
 // Rebuild the per-kind logpoint chains after the list changed
 static void index_logpoints(debug_t *debug) {
+    bool sites = debug->pc_logpoints != NULL;
     logpoint_t **pc_tail = &debug->pc_logpoints;
     logpoint_t **mem_tail = &debug->mem_logpoints;
     for (logpoint_t *lp = debug->logpoints; lp; lp = lp->next) {
@@ -360,6 +530,8 @@ static void index_logpoints(debug_t *debug) {
     }
     *pc_tail = NULL;
     *mem_tail = NULL;
+    if (sites || debug->pc_logpoints) // (a memory logpoint is no probe site)
+        sites_changed(debug);
 }
 
 // Per-entry object factories for debug.breakpoints[id] / debug.logpoints[id]
@@ -1477,6 +1649,12 @@ int debug_break_and_trace(void) {
                 lp->calls[lp->n_calls].span = span;
                 lp->n_calls++;
                 debug->lp_calls_pending++;
+                if (ret_site_add(debug, lp->calls[lp->n_calls - 1].ret)) {
+                    if (debug->n_ret_sites < LP_RET_SITES_MAX)
+                        predecode_site_added(lp->calls[lp->n_calls - 1].ret);
+                    else
+                        predecode_sites_changed();
+                }
             }
         }
     }
@@ -1519,16 +1697,17 @@ static int delete_all_breakpoints(debug_t *debug) {
     return count;
 }
 
-// True when something must be checked at every instruction, so the CPU runs
-// probed: an enabled breakpoint, or a PC logpoint (or a call span awaiting
-// its return).  Disabled entries are kept in their lists but never fire, so
-// they cost the machine nothing; memory logpoints and watchpoints fire from
-// the memory hook (debug_memory_logpoint_hook), which needs no probe.
+// True when the CPU must run probed: an enabled breakpoint, or a PC logpoint
+// (or a call span awaiting its return).  Disabled entries are kept in their
+// lists but never fire, so they cost the machine nothing; memory logpoints
+// and watchpoints fire from the memory hook (debug_memory_logpoint_hook),
+// which needs no probe.
 // Computed afresh on each call (once per scheduler run, not per
 // instruction), so an enable/disable needs no index.
 bool debug_active(debug_t *debug) {
     if (!debug)
         return false;
+    debug_sites_sync(debug);
     bool probe = debug->pc_logpoints != NULL || debug->lp_calls_pending > 0;
     for (breakpoint_t *bp = debug->breakpoints; bp && !probe; bp = bp->next)
         probe = !bp->disabled;
@@ -1658,6 +1837,7 @@ debug_t *debug_init(void) {
     if (!debug) {
         return NULL;
     }
+    debug->sites_stale = true; // (g_debug_sites may still be the last machine's)
 
     // Object-tree binding — instance_data on the debug node and its
     // collection / mac children is the debug_t* itself: machine.debug, the
@@ -1720,6 +1900,15 @@ void debug_cleanup(debug_t *debug) {
     object_destroy(&debug->wp_collection_object);
     object_destroy(&debug->bp_collection_object);
     object_destroy(&debug->object);
+
+    // No instruction is a probe site; marks left in the pool are harmless,
+    // and go with this machine's memory map
+    if (s_sites == debug) {
+        g_debug_sites = false;
+        s_sites = NULL;
+    }
+    free(debug->spans);
+    free(debug->ret_sites);
 
     // Free all breakpoints — via free_breakpoint() so the entry object
     // and condition string go with them (the same discipline every other
@@ -1830,6 +2019,8 @@ static DEF_SETTER(bp_attr_enabled_set) {
     breakpoint_t *bp = bp_from(self);
     bp->disabled = !val_as_bool(&in);
     value_free(&in);
+    if (system_debug())
+        sites_changed(system_debug());
     return val_none();
 }
 

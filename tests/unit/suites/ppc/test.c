@@ -383,9 +383,13 @@ static sched_probe_t run_probed(uint32_t slots, uint32_t stop_pc) {
     s_probe_stop_pc = stop_pc;
     memset(s_probe_steps, 0, sizeof(s_probe_steps));
     stub_debug_probe = log_probe;
+    g_debug_sites = true;
+    predecode_sites_changed();
     g_sprint_io.unrun_slots = 0;
     sched_probe_t probe = ppc_run_probed(P, &slots, P->pc);
     stub_debug_probe = NULL;
+    g_debug_sites = false;
+    predecode_sites_changed();
     CHECK_EQ(slots, 0u);
     return probe;
 }

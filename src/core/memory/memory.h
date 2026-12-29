@@ -572,6 +572,11 @@ typedef struct page_entry {
 // the one way outside the memory core reads the page table.
 page_entry_t *memory_phys_page(uint32_t page);
 
+// Called after memory_decode_changed marked pages of the selected map, when
+// what physical addresses read may be other host memory (the debugger's
+// physical instruments, debug_probe_site).  NULL = nobody asks.
+extern void (*g_mem_decode_changed_hook)(void);
+
 // The host byte physical address `phys` reads, from the page table: NULL
 // where no host memory decodes it (a device page, or nothing).  With
 // `writable` non-NULL, also whether a store may go to that same byte (false

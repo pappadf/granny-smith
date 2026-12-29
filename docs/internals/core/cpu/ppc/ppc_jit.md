@@ -678,7 +678,9 @@ access.  Otherwise the function leaves **at** the access
 (`PPC_JIT_EXIT_DEOPT`): it gives back the block's unspent slots and fold,
 stores the registers, and the predecoded loop runs that one instruction
 on the generic step — the slow path, a device, a DSI, an alignment
-exception — and looks the next pc up again.  Calling the slow path in
+exception — and looks the next pc up again.  (An instruction a debugger
+instrument may fire at is not translated; [predecode.md](../predecode.md)
+§3.17.)  Calling the slow path in
 place instead, spilling every register at every access, matched deopt on
 io-mixed but was 2-2.6× slower on dispatch-stress, from the extra code; a
 later version would spill only the registers the block has written.

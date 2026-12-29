@@ -32,6 +32,7 @@ enum {
     PD_CROSS = 1, // instruction straddles the page: generic path, fetched through memory
     PD_GENERIC = 2, // classifier declined: generic path (the one-instruction executor)
     PD_PAGE_END = 3, // the sentinel past the last entry: execution fell off the page, look the next one up
+    PD_PROBE = 4, // a debugger instrument may fire here: probe, then run the instruction on the generic tier
     PD_CONTROL_END = 16, // first architecture-specific id
 };
 
@@ -130,6 +131,57 @@ void predecode_set_pool_cap(uint32_t blocks);
 extern void (*g_pd_pool_freed_hook)(void *ctx);
 extern void *g_pd_pool_freed_ctx;
 void predecode_set_thrash(uint32_t limit, uint32_t window_lookups, uint32_t demote_hold_allocs);
+
+// === Probed sprints ===
+//
+// While a breakpoint or a PC logpoint is enabled, the scheduler runs the CPU
+// through sched_cpu_if_t.run_sprint_probed: the predecoded loop, with the
+// debugger's probe before every instruction an instrument may fire at.
+// Those are found at decode (debug_probe_site) and hold PD_PROBE in the
+// block; code with no block asks before each generic step.  Every other
+// instruction runs as in a sprint without instruments, slot for slot.
+
+typedef struct pd_probe {
+    bool on; // a probed sprint is running
+    bool at_first; // nothing redirected the PC before the sprint's first instruction, probed already
+    uint32_t first_pc; // that instruction
+    uint32_t first_slots; // the budget and the fold allowance while it has not run
+    uint64_t first_folds;
+    uint32_t end; // sched_probe_t: how the sprint ended
+    uint32_t end_pc; // the instruction the sprint ended at, when it ended on its probe
+} pd_probe_t;
+extern pd_probe_t g_pd_probe;
+
+// Start a probed sprint at `pc`, whose instruction has been probed.
+void predecode_probe_start(uint32_t pc);
+
+// The executor's side, after the sprint's entry took a pending interrupt or
+// reset: `pc` is the first instruction to run.
+void predecode_probe_enter(uint32_t pc, uint32_t slots, uint64_t folds);
+
+// Probe the instruction at `pc` (the CPU's PC register holds it).  True:
+// leave the sprint now, before the instruction (the budget is spent).
+bool predecode_probe(uint32_t pc, uint32_t *instructions, uint64_t folds);
+
+// The same for an instruction run without a block, where nothing was marked.
+bool predecode_probe_unmarked(uint32_t pc, uint32_t *instructions, uint64_t folds);
+
+// An exception moved the PC before the instruction it was at ran.
+void predecode_probe_redirected(uint32_t slots, uint64_t folds);
+
+// End the sprint: what the scheduler still has to do about the instruction
+// at `pc` (a sched_probe_t).
+uint32_t predecode_probe_finish(uint32_t pc);
+
+// The instruction addresses that need a probe changed: decode every block
+// again, and drop what the tier above translated.
+void predecode_sites_changed(void);
+
+// The same when only the physical memory map under the instruments changed.
+void predecode_remark(void);
+
+// `pc` needs a probe from now on.
+void predecode_site_added(uint32_t pc);
 
 // === Pool ===
 

@@ -44,6 +44,7 @@ generated T1 headers under `build/gen/`), and the code-page half of
    - 3.14 Host-page aliasing
    - 3.15 The refused-write record (68K MMU)
    - 3.16 The debug-build audit
+   - 3.17 Probed sprints: breakpoints and PC logpoints
 4. Object-model / shell surface
 5. Checkpointing
 6. Testing
@@ -237,7 +238,8 @@ Each architecture has its own 16-bit id space, laid out the same way:
 | 1 `PD_CROSS` | control | the instruction straddles the page end (68K only): one generic step, fetched through memory |
 | 2 `PD_GENERIC` | control | a shape the predecoded path never handles (the 68K FPU leaf, a tree epilogue): one generic step |
 | 3 `PD_PAGE_END` | control | the sentinel past the last entry: no instruction ran; look up the next page |
-| 4..15 | control | reserved |
+| 4 `PD_PROBE` | control | a debugger instrument may fire here (§3.17): probe, then one generic step |
+| 5..15 | control | reserved |
 | 16 .. `T1_END-1` | **T1** | one id per distinct `OP_` leaf of the decode tree (generated, §3.4).  The entry carries the raw word(s); the handler is the core's own `OP_` body |
 | `T1_END` .. | **T0** | specialized shapes: the entry carries pre-extracted operands and the handler is a few loads, an ALU op and a store |
 | — | **T2** | not an id: the "generic step", which runs one instruction through the unmodified decode tree with the switch core's fetch.  Control ids `PD_CROSS` / `PD_GENERIC`, unknown ids, and pages with no block run here |
@@ -1318,6 +1320,52 @@ missing its `memory_host_written` call.
 Release builds compile the audit to nothing.  The design's correctness
 argument is §3.11; the audit is how a missing writer gets found.
 
+### 3.17 Probed sprints: breakpoints and PC logpoints
+
+While a breakpoint or a PC logpoint is enabled, the scheduler runs *probed*
+sprints (`scheduler.md` §3.4.5): `g_pd_probe.on`, set by
+`predecode_probe_start` and cleared by `predecode_probe_finish`.  They run in
+this loop, on both architectures.
+
+**Marking.**  The decoder asks `debug_probe_site(pc, host)` about every entry
+it decodes and stores `PD_PROBE` for a site.  The loop's `PD_PROBE` case puts
+the instruction's address in the PC register, calls `predecode_probe`, and
+runs the instruction as one generic step.  No other entry differs, so an
+instrument costs nothing where it is not, and the loop's fast paths carry no
+test for it.
+- On the 68K, an instruction in front of a site keeps its condition codes
+  (§3.8): the machine may stop between the two, and a condition or a template
+  may read them.
+- The answer depends on the arguments, the instruments and the physical memory
+  map alone, never on the MMU's state, so it holds for as long as the entry
+  does.  A logical instrument compares the guest address, which is part of the
+  block's identity (`guest_lo`).  A physical one compares the *host* memory
+  under it, found once through the page table, so any mapping of that memory
+  is marked, whatever translation was in force at decode.  The probe itself
+  then translates the PC and decides.
+- Stores into the page invalidate and re-decode as ever (§3.12), and marking
+  is part of decoding.
+- `predecode_sites_changed` clears every block's entries, and the translation
+  tier, when the instruments change; `predecode_remark` clears the entries when
+  the machine decodes physical addresses differently (a ROM overlay switched
+  off) under a physical instrument; `predecode_site_added` clears one address,
+  for a call span's return.
+
+**Code without a block** (a demoted or logpointed page, a device window, the
+Lisa, `predecode.enabled = 0`) has nowhere to keep a mark: before each
+generic step of a probed sprint, `predecode_probe_unmarked` asks
+`debug_probe_site` itself.
+
+**The first instruction** of a sprint was probed by the scheduler and runs
+without another probe: `predecode_probe` recognises it by the budget and the
+fold allowance, neither of which has moved while nothing ran.  If an
+interrupt taken at the sprint's entry moved the PC, the handler's first
+instruction is probed like any other.
+
+**The translation tier** classifies a site as untranslatable, so translated
+code leaves in front of it and the loop runs it.  A deopt exit of a probed
+sprint goes through the relookup rather than straight to the generic step.
+
 ## 4. Object-model / shell surface
 
 The `predecode` node is a root sibling of `machine` (order 22, next to
@@ -1373,11 +1421,12 @@ the memory map:
 
 | Test | What it checks |
 |---|---|
-| `tests/unit/suites/cpu_predecode` | the 68K executor in isolation: a basic loop, a differential run against the switch core, self-modifying code, the invalidation look-back, `memory_host_written`, page-crossing instructions, entry into the middle of an instruction, a logpointed page, eviction, demotion, the page-end sentinel, the generation reset; `PD_BENCH=1` adds a loop microbenchmark |
+| `tests/unit/suites/cpu_predecode` | the 68K executor in isolation: a basic loop, a differential run against the switch core, self-modifying code, the invalidation look-back, `memory_host_written`, page-crossing instructions, entry into the middle of an instruction, a logpointed page, eviction, demotion, the page-end sentinel, the generation reset, and probed sprints (§3.17: the state a probe sees at every instruction, stop and resume, self-modifying code, a site added on the way); `PD_BENCH=1` adds a loop microbenchmark |
 | `tests/unit/suites/memory_codepage` | the memory half: marks and every refill site, the reverse alias scan, the refused-write record |
 | every CPU unit suite with `CPU_TEST_PREDECODE=1` (`CPU_TEST_ELIDE=<level>`) | the 68000 single-step vectors (236,266), the 030/040 suites, the `m68k_vectors` and `ppc_vectors` conformance replays (m68k-test / powerpc-test vectors with unlisted state randomized), the PowerPC, PowerPC FPU and PowerPC MMU suites.  `m68k_vectors` runs every vector through **both** executors and fails on any difference.  These suites set `thrash_ratio = 0`: every vector rewrites its own page and retires about one instruction, which the thrash rule would otherwise demote to the generic tier, leaving the T0/T1 handlers untested |
 | CI | runs the unit suites twice: with `CPU_TEST_PREDECODE` unset (the switch cores; the harness and the PowerPC suites enable predecode only for `=1`) and with it 1 (the predecoded cores).  `m68k_vectors` compares the two 68K executors in both runs |
 | `tests/integration/predecode-diff` (matrix tier) | the differential definition of "same guest timeline": boot each machine with predecode off and on (at each elision level), checkpoint at fixed instruction counts chosen to land mid-boot, and compare guest state block by block (`scripts/cmp-checkpoints.py`, which masks host pointers and storage bookkeeping).  Rows: Plus (68000), IIcx (68030 + PMMU), 840AV (68040, the ROM-overlay alias), 6100 (601), 7500 (601), and `dr`: the 8500 (604) booting System 7.6 from disk, the DR 68K emulator writing, patching and running PowerPC code in its translation cache.  With the JIT available (the Node wasm build) each PowerPC row runs a third time with the translation tier on (`ppc/ppc_jit.md` §6) |
+| `tests/integration/debug-inert` (matrix tier) | probed sprints against ordinary ones, on every main CPU and with the 68030's PMMU translating: from one checkpoint, the same run with no instrument and with each kind ends in the same guest state, and a logpoint on every instruction of a trace counts what the trace counted |
 | `tests/integration/perf-pdm`, the floors on `suite-pdm` / `tnt-hd-boot` / `ans-aix-boot` | throughput floors |
 | `tests/e2e/web2-specs/perf-predecode.spec.ts` | the in-browser A/B (`PERFBENCH` lines, sanity asserts only).  The SE/30 row boots System 7.5.3 to the Finder and measures it idle (`settleFinder`: `ApplZone != SysZone`, then 150 M instructions); the IIcx row runs Marathon on an 8•24 GC.  A media-free SE/30 row was dropped: it measured the ROM's SCSI scan busy-waiting on the 5380, half slow path, where both executors tie |
 | `tests/e2e/web2-specs/perf-headbase.spec.ts` | the browser A/B of a branch against a base build: PowerPC rows pm6100, pm6100desk and pm8500 (no G3: the 750 naps during the boot).  Its predecode probes are wrapped so a base without them still runs.  The ROM-only pm6100 row measures the ROM's wait for a boot disk; pm6100desk is the like-for-like row for pm8500 |

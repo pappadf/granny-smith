@@ -79,7 +79,7 @@ drift out of sync and each cross-checks the other.
 | `ppc_decode.h` | **the shared decode tree** — an include-guard-free template configured via `PPC_DECODER_*` macros with one `OP_`-prefixed leaf per instruction; carries the validity rules (BO forms, the reserved fields of the rows that check them, `sc` and its 601-only POWER forms) so both includers agree by construction |
 | `ppc_ops.h` | the emulator's overloads: factored bodies (carry/overflow, compares, branch conditions, alignment) + the one-liner `OP_` table |
 | `ppc_ops_fp.h` | the FP register-to-register `OP_` leaves (moves, FPSCR moves, compares, arithmetic), included by `ppc_ops.h` and again by `ppc_run.c` for `ppc_execute_fp` |
-| `ppc_run.c` | multi-statement instruction bodies (branches, divides, strings), the `ppc_execute` instantiation, the sprint loop, its probed twin for the debugger (`ppc_run_probed`) and the mechanics the loops share (retire, generic step, machine-check epilogue), the predecoded loop's and classifier's instantiations, and `ppc_execute_fp` (the tree with only the FP leaves live, for the translation tier's FP helper) |
+| `ppc_run.c` | multi-statement instruction bodies (branches, divides, strings), the `ppc_execute` instantiation, the sprint loop, the probed sprint for the debugger (`ppc_run_probed`) and the mechanics the loops share (retire, generic step, machine-check epilogue), the predecoded loop's and classifier's instantiations, and `ppc_execute_fp` (the tree with only the FP leaves live, for the translation tier's FP helper) |
 | `ppc_pd_run.h` | the predecoded sprint loop (one function, included once by `ppc_run.c`) |
 | `ppc_pd_classify.h` | the decode tree's classifier instantiation: a word to its predecoded entry (T0 id, or the T1 leaf) |
 | `ppc_pd_ids.h` | the predecoded tier's T0 ids |
@@ -335,13 +335,14 @@ bit for the PDM profiles.
   a one-slot step runs one instruction.
 - **The debugger's probes**: while a breakpoint or a PC logpoint is
   enabled the scheduler runs `ppc_run_probed` in place of `ppc_run`: the
-  switch loop over the same sprint, with `debug_break_and_trace` before every
-  instruction, folded branches and their targets included, and before an
-  exception handler's first.  The sprint is not cut to one instruction,
-  where no branch would fold: the guest folds the same branches and takes the
-  same interrupts at the same instructions with and without the instrument
-  (`scheduler.md` §3.4.5; `tests/integration/debug-inert`).  The predecoded
-  loop and the JIT are not entered meanwhile.  Memory logpoints and
+  predecoded loop over the same sprint, with `debug_break_and_trace` before
+  every instruction an instrument may fire at, folded branches and their
+  targets and an exception handler's first instruction included.  The sprint is
+  not cut to one instruction, where no branch would fold: the guest folds the
+  same branches and takes the same interrupts at the same instructions with and
+  without the instrument (`scheduler.md` §3.4.5;
+  `tests/integration/debug-inert`).  The rest of the code runs predecoded and
+  translated as ever ([predecode.md](predecode.md) §3.17).  Memory logpoints and
   watchpoints need no probe and leave every tier running.
 
 ### 3.6 The 604 model
