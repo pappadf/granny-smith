@@ -169,6 +169,15 @@ if (typeof window !== 'undefined') {
 // The "no microphone" notice last shown (its toast id), 0 for none.
 let noMicNotice = 0;
 
+// Say that the guest records without a microphone. Once at a time, whichever
+// way it came about: a guest that opens sound input can switch the codec's
+// input on and off several times in a row (Video Monitor does), and while
+// one notice is on screen or queued a second says nothing new.
+function notifyNoMicrophone(msg: string): void {
+  if (!machine.audioIn || toastShown(noMicNotice)) return;
+  noMicNotice = showNotification(msg, 'warning');
+}
+
 export function onAudioInState(active: boolean): void {
   const started = active && !microphone.guestActive;
   microphone.guestActive = active;
@@ -179,14 +188,9 @@ export function onAudioInState(active: boolean): void {
   // never connected. Say so. The connection stays a deliberate user act
   // (attaching a microphone because the guest asked would be exactly the
   // wrong default), but silence about it is not a defensible one.
-  // Once at a time: a guest that opens sound input can switch the codec's
-  // input on and off several times in a row (Video Monitor did, and the
-  // notice stacked two or three times), and while one is on screen or
-  // queued a second says nothing new.
-  if (started && !microphone.enabled && machine.audioIn && !toastShown(noMicNotice)) {
-    noMicNotice = showNotification(
+  if (started && !microphone.enabled) {
+    notifyNoMicrophone(
       'The Mac is recording, but no microphone is connected — click the microphone button in the toolbar',
-      'warning',
     );
   }
   void syncStream();
@@ -476,7 +480,7 @@ async function syncStreamInner(): Promise<void> {
     if (!s) {
       if (microphone.enabled) {
         showNotification('Microphone unavailable — permission denied or no device', 'warning');
-        await setMicrophoneEnabled(false);
+        await disconnectMicrophone();
       }
       return;
     }
@@ -492,6 +496,14 @@ async function syncStreamInner(): Promise<void> {
     stream = s;
     const t0 = s.getAudioTracks()[0];
     if (t0) {
+      // The host took the device away: unplugged, permission revoked, or
+      // claimed by another program. Our own stop() does not fire this. A
+      // `mute` is deliberately not treated as a loss: the track is still
+      // ours, and the browser unmutes it by itself when the source delivers
+      // again, often within a moment.
+      t0.addEventListener('ended', () => {
+        if (stream === s) void loseMicrophone();
+      });
       const st = t0.getSettings() as Record<string, unknown>;
       publishLabel(`${t0.label}${t0.muted ? ' [MUTED]' : ''}`);
       console.log(
@@ -502,10 +514,16 @@ async function syncStreamInner(): Promise<void> {
     // Permission is granted now, so the device labels are finally readable;
     // populate the picker from here rather than at startup.
     await refreshAudioInputs();
-    if (!(await buildGraph(s))) {
-      showNotification('Microphone unavailable — no audio capture path', 'warning');
+    const built = await buildGraph(s);
+    // The microphone went away during the awaits above (the toggle, or the
+    // host track ended): release what buildGraph made after that.
+    if (stream !== s) {
       stopStream();
-      await setMicrophoneEnabled(false);
+      return;
+    }
+    if (!built) {
+      showNotification('Microphone unavailable — no audio capture path', 'warning');
+      await disconnectMicrophone();
       return;
     }
     microphone.live = true;
@@ -521,8 +539,8 @@ async function syncStreamInner(): Promise<void> {
 // then reports a microphone present); the device itself attaches once the
 // guest starts recording (syncStream).
 export async function setMicrophoneEnabled(on: boolean): Promise<void> {
-  microphone.enabled = on;
   if (on) {
+    microphone.enabled = true;
     // `connected` goes true on the toggle, not on the first sample: the
     // guest reads it as the mic-present sense to decide whether to START
     // recording, and samples only flow once recording runs — gating it on
@@ -535,10 +553,29 @@ export async function setMicrophoneEnabled(on: boolean): Promise<void> {
     // recording, and otherwise asks for permission and releases it again.
     await syncStream();
   } else {
-    setConnected(false);
-    stopStream();
-    await gsEval(`${await audioInPath()}.source`, ['none']);
+    await loseMicrophone();
   }
+}
+
+// Disconnect the microphone from the guest's sound input, saying nothing:
+// the caller has said why, or there is no guest left to care.
+async function disconnectMicrophone(): Promise<void> {
+  microphone.enabled = false;
+  setConnected(false);
+  stopStream();
+  await gsEval(`${await audioInPath()}.source`, ['none']);
+}
+
+// A connected microphone goes away, by the toolbar button or because its host
+// track ended. A guest that is recording carries on with the codec's noise
+// floor (see onAudioInState), so say so.
+async function loseMicrophone(): Promise<void> {
+  if (microphone.enabled && microphone.guestActive) {
+    notifyNoMicrophone(
+      'The microphone was disconnected while the Mac is recording — click the microphone button to reconnect',
+    );
+  }
+  await disconnectMicrophone();
 }
 
 // the audioin node.inject monitor: the worker names the injected OPFS file
@@ -569,7 +606,7 @@ export async function onAudioInInjected(path: string): Promise<void> {
 export async function reapplyMicrophoneSource(restored = false): Promise<void> {
   if (!machine.audioIn) {
     // The new machine has no audio input: drop the stream and the intent.
-    if (microphone.enabled) await setMicrophoneEnabled(false);
+    if (microphone.enabled) await disconnectMicrophone();
     microphone.guestActive = false;
     return;
   }

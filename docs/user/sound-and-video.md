@@ -31,8 +31,11 @@ time.
 
 The browser's echo cancellation, noise suppression and automatic gain are
 turned off, so the Mac hears the microphone as it is. If the Mac starts
-recording while nothing is connected, a notice says so. If the chosen
-device disappears, the system default is used.
+recording while nothing is connected, a notice says so. The same goes for
+a microphone that goes away while the Mac is recording, because you
+disconnect it, unplug it or take back the permission: the button shows it
+as disconnected, and a click connects again. If the device you chose is
+gone by then, the system default is used.
 
 ### 2.2 Camera
 
