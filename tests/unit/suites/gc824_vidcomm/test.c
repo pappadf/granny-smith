@@ -173,7 +173,7 @@ static void vidcomm(display_card_824gc_priv_t *p, uint32_t rowbytes, uint32_t bp
     dram_set_be32(p, vc + GC824_VC_BPP, bpp);
     dram_set_be32(p, vc + GC824_VC_SCANLINES, 545);
     dram_set_be32(p, vc + GC824_VC_GO, 0x80000000u);
-    gc_vidcomm(p, true);
+    gc_vidcomm(p);
 }
 
 // Whatever the request, the advertised raster lies inside the buffer behind it.
@@ -243,8 +243,7 @@ static void pcbr(display_card_824gc_priv_t *p, uint8_t reg, uint8_t v) {
 TEST(the_ramdac_depth_is_scanned) {
     display_card_824gc_priv_t *p = make_card();
     p->regs = calloc(GC824_REG_PAGES, sizeof *p->regs);
-    p->config = &gc_configs[6]; // the 13" RGB
-    p->fb_offset = p->config->fb_offset;
+    gc_set_config(p, gc824_config(6)); // the 13" RGB
     // The first word of each depth's parameter block, and its row bytes
     static const struct {
         uint8_t pcbr0;
@@ -272,6 +271,65 @@ TEST(the_ramdac_depth_is_scanned) {
     ASSERT_TRUE(p->display.format == PIXEL_1BPP_MSB);
     pcbr(p, 0, 0x06); // PrimaryInit's ACDC probe: no depth
     ASSERT_TRUE(p->display.format == PIXEL_1BPP_MSB);
+    regs_free(p);
+    free(p->regs);
+    free_card(p);
+}
+
+// Load a CRTC register the way the video driver does: 12 bits through the
+// serial latch, high bit first, then the register's strobe.
+static void crtc(display_card_824gc_priv_t *p, unsigned reg, uint16_t v) {
+    for (int bit = 11; bit >= 0; bit--)
+        gc_write(p, GC824_REG_SYNC_HB, (uint32_t)(v >> bit) << 31, 4);
+    gc_write(p, GC824_REG_CRTC + 4 * reg, 0, 4);
+}
+
+// The raster an encoder shows is the one the CRTC is loaded with, taken with
+// the command that ends the set; another monitor's timing is not shown.
+TEST(the_crtc_chooses_an_encoders_raster) {
+    display_card_824gc_priv_t *p = make_card();
+    p->regs = calloc(GC824_REG_PAGES, sizeof *p->regs);
+    gc_set_config(p, gc824_config(4)); // the NTSC encoder's 512x384
+    pcbr(p, 0, 0x98);
+    crtc(p, GC824_CRTC_HACTIVE, 0x27E);
+    crtc(p, GC824_CRTC_VACTIVE, 0x1E1);
+    ASSERT_EQ_INT((int)p->display.width, 512); // not before the command
+    crtc(p, GC824_CRTC_VBL_CTL, 1);
+    ASSERT_EQ_INT((int)p->display.width, 640);
+    ASSERT_EQ_INT((int)p->display.height, 480);
+    ASSERT_EQ_INT((int)p->display.stride, 1024);
+    ASSERT_TRUE(p->display.bits == p->dram + GC824_FB_OFFSET);
+    ASSERT_TRUE(p->display.format == PIXEL_8BPP);
+    assert_backed(p);
+    crtc(p, GC824_CRTC_HACTIVE, 0x11E); // a 21" monitor's
+    crtc(p, GC824_CRTC_VACTIVE, 0x6CC);
+    crtc(p, GC824_CRTC_VBL_CTL, 1);
+    ASSERT_EQ_INT((int)p->display.width, 640);
+    crtc(p, GC824_CRTC_HACTIVE, 0x1FE); // and back
+    crtc(p, GC824_CRTC_VACTIVE, 0x1B1);
+    crtc(p, GC824_CRTC_VBL_CTL, 1);
+    ASSERT_EQ_INT((int)p->display.width, 512);
+    ASSERT_EQ_INT((int)p->display.height, 384);
+    assert_backed(p);
+    regs_free(p);
+    free(p->regs);
+    free_card(p);
+}
+
+// A monochrome monitor shows the blue output, which is all its driver loads.
+TEST(a_monochrome_monitor_shows_the_blue_output) {
+    display_card_824gc_priv_t *p = make_card();
+    p->regs = calloc(GC824_REG_PAGES, sizeof *p->regs);
+    for (int mono = 0; mono < 2; mono++) {
+        p->mono = mono;
+        gc_write(p, GC824_REG_ACDC_ADDR, 7, 1);
+        gc_write(p, GC824_REG_ACDC_DATA, 0x00, 1);
+        gc_write(p, GC824_REG_ACDC_DATA, 0x10, 1);
+        gc_write(p, GC824_REG_ACDC_DATA, 0x9A, 1);
+        ASSERT_EQ_INT(p->clut[7].r, mono ? 0x9A : 0x00);
+        ASSERT_EQ_INT(p->clut[7].g, mono ? 0x9A : 0x10);
+        ASSERT_EQ_INT(p->clut[7].b, 0x9A);
+    }
     regs_free(p);
     free(p->regs);
     free_card(p);
@@ -310,6 +368,8 @@ int main(void) {
     RUN(a_raster_past_the_dram_is_refused);
     RUN(an_undecodable_depth_is_refused);
     RUN(the_ramdac_depth_is_scanned);
+    RUN(the_crtc_chooses_an_encoders_raster);
+    RUN(a_monochrome_monitor_shows_the_blue_output);
     RUN(a_blit_sources_black_is_its_ink);
     return 0;
 }

@@ -12,6 +12,7 @@
 
 #include "card.h"
 #include "declrom.h"
+#include "display_card_824gc_config.h"
 #include "gsvrom.h"
 #include "gsvrom_fragments.h"
 #include "gsvrom_tables.h"
@@ -68,7 +69,8 @@ const uint8_t *gsvrom_frag(gsvrom_personality_t p, gsvrom_frag_kind_t k, size_t 
 typedef struct {
     long spid_tab; // dc.w spID list, 0-terminated
     long sense_map; // dc.b spID per raw 3-bit sense code, 8 entries
-    long ext_map; // dc.b (extended code, spID) pairs, (0, 0)-terminated
+    long ext_map; // dc.b (extended code, spID) pairs, ended by spID 0
+    long raster_tab; // dc.w (CRTC width, height, clock bits) per 8*24 GC configuration
 } gsvrom_tables_t;
 
 static const gsvrom_tables_t s_tables[GSVROM_PERSONALITIES] = {
@@ -86,7 +88,20 @@ static bool monitors_have_spid(const nubus_monitor_t *monitors, unsigned spid) {
 
 // Whether the personality's drivers program direct (16/32 bpp) depths.
 static bool personality_has_direct(gsvrom_personality_t p) {
-    return p == GSVROM_BOOGIE;
+    return p == GSVROM_BOOGIE || p == GSVROM_MDCGC;
+}
+
+// The spID the sense lines select for row `m`: its own, or, for a monitor's
+// alternate raster -- a later row with the same codes, whose spID differs in
+// the personality's alternate bit (the fragments' GS_ALT_BIT) -- the first
+// such row's, which slot PRAM then turns into this one.
+static uint8_t sensed_spid(gsvrom_personality_t p, const nubus_monitor_t *monitors, const nubus_monitor_t *m) {
+    const uint8_t alt = p == GSVROM_MDCGC ? 8u : 0u;
+    for (const nubus_monitor_t *f = monitors; alt && f != m; f++)
+        if (f->sense_code == m->sense_code && f->ext_sense == m->ext_sense &&
+            (f->srsrc_sister ^ m->srsrc_sister) == alt && (f->srsrc_sister & 3) == 0)
+            return f->srsrc_sister;
+    return m->srsrc_sister;
 }
 
 bool gsvrom_tables_check(gsvrom_personality_t p, const nubus_monitor_t *monitors, char *why, size_t why_len) {
@@ -129,13 +144,16 @@ bool gsvrom_tables_check(gsvrom_personality_t p, const nubus_monitor_t *monitors
             }
         }
     }
+    // A row the extended probe tells from the others: every one where there is
+    // no raw-code map, else those that read code 7
+#define VIA_EXT(m) (t->ext_map >= 0 && (t->sense_map < 0 || ((m)->sense_code & 7) == 7))
     // SenseMap: each row's raw code selects its spID; every entry is a row's
     if (t->sense_map >= 0 && (size_t)t->sense_map + 8 <= n) {
         const uint8_t *map = f + t->sense_map;
         for (const nubus_monitor_t *m = monitors; m->id; m++)
-            if (map[m->sense_code & 7] != m->srsrc_sister) {
+            if (!VIA_EXT(m) && map[m->sense_code & 7] != sensed_spid(p, monitors, m)) {
                 snprintf(why, why_len, "SenseMap gives $%02X for row %s's sense code %u, not its spID $%02X",
-                         map[m->sense_code & 7], m->id, m->sense_code & 7, m->srsrc_sister);
+                         map[m->sense_code & 7], m->id, m->sense_code & 7, sensed_spid(p, monitors, m));
                 return false;
             }
         for (int code = 0; code < 8; code++)
@@ -147,23 +165,36 @@ bool gsvrom_tables_check(gsvrom_personality_t p, const nubus_monitor_t *monitors
     // ExtMap: each row's extended code selects its spID; every pair is a row's
     if (t->ext_map >= 0) {
         for (const nubus_monitor_t *m = monitors; m->id; m++) {
-            bool found = false;
-            for (size_t at = (size_t)t->ext_map; at + 1 < n && f[at]; at += 2)
+            bool found = !VIA_EXT(m);
+            for (size_t at = (size_t)t->ext_map; !found && at + 1 < n && f[at + 1]; at += 2)
                 if (f[at] == m->ext_sense) {
-                    found = f[at + 1] == m->srsrc_sister;
+                    found = f[at + 1] == sensed_spid(p, monitors, m);
                     break;
                 }
             if (!found) {
                 snprintf(why, why_len, "ExtMap does not take row %s's extended code $%02X to its spID $%02X", m->id,
-                         m->ext_sense, m->srsrc_sister);
+                         m->ext_sense, sensed_spid(p, monitors, m));
                 return false;
             }
         }
-        for (size_t at = (size_t)t->ext_map; at + 1 < n && f[at]; at += 2)
+        for (size_t at = (size_t)t->ext_map; at + 1 < n && f[at + 1]; at += 2)
             if (!monitors_have_spid(monitors, f[at + 1])) {
                 snprintf(why, why_len, "ExtMap gives $%02X for code $%02X, which no monitor row has", f[at + 1], f[at]);
                 return false;
             }
+    }
+#undef VIA_EXT
+    // RasterTab: each row's configuration loads the CRTC words the card model
+    // knows its raster by
+    for (const nubus_monitor_t *m = monitors; t->raster_tab >= 0 && m->id; m++) {
+        const gc824_config_t *c = gc824_config(m->srsrc_sister);
+        size_t at = (size_t)t->raster_tab + 6u * (m->srsrc_sister & 0xFu);
+        if (!c || c->width != m->width || c->height != m->height || at + 4 > n ||
+            (f[at] << 8 | f[at + 1]) != c->crtc_h || (f[at + 2] << 8 | f[at + 3]) != c->crtc_v) {
+            snprintf(why, why_len, "row %s and RasterTab do not agree with configuration $%X", m->id,
+                     m->srsrc_sister & 0xFu);
+            return false;
+        }
     }
     return true;
 }
@@ -208,29 +239,28 @@ static const char gc_rev_level[] = "MDC 8\xA5"
 #define TOBY_LINE_PIXELS 1024u
 
 static const gsvrom_traits_t s_traits[GSVROM_PERSONALITIES] = {
-    [GSVROM_JMFB] = {"GS Generic Display (8*24)",    0x0027, "1.0",        "Display_Video_Apple_MDC",    0x0019, 0,     0xA00,          1},
-    [GSVROM_BOOGIE] = {"GS Generic Display (24AC)",    0x05FA, "1.0",        "Display_Video_Apple_Boogie", 0x002B, 0,     0,              1},
-    [GSVROM_MDCGC] = {"GS Generic Display (8*24 GC)", 0x002C, gc_rev_level, "Display_Video_Apple_MDCGC",  0x001D, 0xA00,
-                     0,                                                                                                                 1},
-    [GSVROM_SE30] = {"GS Generic Display (SE/30)",   0x000C, "1.0",        "Display_Video_Apple_SE30",   0x0009, 0,     SE30_FB_OFFSET,
-                     2                                                                                                                   },
-    [GSVROM_TOBY] = {"GS Generic Display (Mac II)",  0x0005, "1.0",        "Display_Video_Apple_TFB",    0x0001, 0,     TOBY_FB_OFFSET,
-                     1                                                                                                                   },
+    [GSVROM_JMFB] = {"GS Generic Display (8*24)",    0x0027, "1.0",        "Display_Video_Apple_MDC",    0x0019, 0, 0xA00,          1},
+    [GSVROM_BOOGIE] = {"GS Generic Display (24AC)",    0x05FA, "1.0",        "Display_Video_Apple_Boogie", 0x002B, 0, 0,              1},
+    [GSVROM_MDCGC] = {"GS Generic Display (8*24 GC)", 0x002C, gc_rev_level, "Display_Video_Apple_MDCGC",  0x001D, 0, 0,
+                     1                                                                                                               },
+    [GSVROM_SE30] = {"GS Generic Display (SE/30)",   0x000C, "1.0",        "Display_Video_Apple_SE30",   0x0009, 0, SE30_FB_OFFSET,
+                     2                                                                                                               },
+    [GSVROM_TOBY] = {"GS Generic Display (Mac II)",  0x0005, "1.0",        "Display_Video_Apple_TFB",    0x0001, 0, TOBY_FB_OFFSET,
+                     1                                                                                                               },
 };
 
-// GC address-space constants (ops_mdcgc.s equivalents).
-#define GC_FB_OFFSET  0x11400u // framebuffer offset within card DRAM
-#define GC_DRAM_SIZE  0x200000u // 2 MB card DRAM
-#define GC_ROW_BYTES  1024u // fixed row pitch at every indexed depth
-#define GC_DEFER_SPID 0xA0u // the 32-bit (super-slot) sResource family
+// The GC's frame buffer windows: the card's DRAM in super-slot space, and the
+// 1 MB of standard slot space a 24-bit system reaches it through
+#define GC_DRAM_BASE 0xC000000u
+#define GC_DRAM_SIZE 0x200000u
+#define GC_STD_SIZE  0x100000u
 
 // Fill one declrom_vidmode_t for `bpp` under this personality's rules.
 static declrom_vidmode_t make_mode(gsvrom_personality_t p, const nubus_monitor_t *m, int bpp) {
     declrom_vidmode_t v = {
         .base_offset = s_traits[p].fb_offset,
-        .row_bytes = (p == GSVROM_MDCGC)  ? GC_ROW_BYTES
-                     : (p == GSVROM_TOBY) ? (uint16_t)(TOBY_LINE_PIXELS * (uint32_t)bpp / 8)
-                                          : (uint16_t)(m->width * (uint32_t)bpp / 8),
+        .row_bytes = (p == GSVROM_TOBY) ? (uint16_t)(TOBY_LINE_PIXELS * (uint32_t)bpp / 8)
+                                        : (uint16_t)(m->width * (uint32_t)bpp / 8),
         .width = (uint16_t)m->width,
         .height = (uint16_t)m->height,
         .pixel_type = 0, // chunky indexed
@@ -240,8 +270,14 @@ static declrom_vidmode_t make_mode(gsvrom_personality_t p, const nubus_monitor_t
         .dev_type = 0, // settable CLUT
         .page_count = s_traits[p].page_count,
     };
-    if (p == GSVROM_BOOGIE && bpp >= 16) {
-        // The 24AC's direct-RGB depths: 16 bpp = 3×5, 32 bpp = 3×8.
+    if (p == GSVROM_MDCGC) {
+        // The configuration's page and row bytes, not the raster's own
+        const gc824_config_t *c = gc824_config(m->srsrc_sister);
+        v.base_offset = c ? c->fb_offset : 0;
+        v.row_bytes = c ? (uint16_t)gc824_config_row_bytes(c, bpp) : 0;
+    }
+    if (bpp >= 16) {
+        // The direct-RGB depths: 16 bpp = 3×5, 32 bpp = 3×8.
         v.pixel_type = 0x10; // chunky direct
         v.cmp_count = 3;
         v.cmp_size = (bpp == 16) ? 5 : 8;
@@ -259,7 +295,7 @@ static uint32_t window_length(gsvrom_personality_t p, const nubus_monitor_t *m) 
     case GSVROM_BOOGIE:
         return m->width * m->height * 4; // 32 bpp max
     case GSVROM_MDCGC:
-        return GC_ROW_BYTES * m->height; // fixed-pitch boot window
+        return GC_DRAM_SIZE;
     case GSVROM_SE30:
         return SE30_FB_OFFSET + (m->width / 8) * m->height; // through FB end
     case GSVROM_TOBY:
@@ -268,6 +304,27 @@ static uint32_t window_length(gsvrom_personality_t p, const nubus_monitor_t *m) 
         break;
     }
     return 0;
+}
+
+// The modes row `m`'s sResource declares: its depths[], or, for the GC, whose
+// rows list the startup depths, every depth its configuration has -- in the
+// 24-bit sister, those whose frame fits standard slot space at 8 bpp or less,
+// as the genuine ROM's do.
+static size_t row_modes(gsvrom_personality_t p, const nubus_monitor_t *m, bool sister24, declrom_vidmode_t *modes,
+                        size_t max) {
+    size_t n = 0;
+    if (p == GSVROM_MDCGC) {
+        const gc824_config_t *c = gc824_config(m->srsrc_sister);
+        for (int bpp = 1; c && bpp <= 32 && n < max; bpp *= 2) {
+            uint32_t rb = gc824_config_row_bytes(c, bpp);
+            if (rb && !(sister24 && (bpp > 8 || c->fb_offset + rb * c->height > GC_STD_SIZE)))
+                modes[n++] = make_mode(p, m, bpp);
+        }
+        return n;
+    }
+    for (const int *d = m->depths; d && *d && n < max; d++)
+        modes[n++] = make_mode(p, m, *d);
+    return n;
 }
 
 // The spID bit that names a monitor's 24-bit sister (0: none): the
@@ -311,9 +368,7 @@ declrom_builder_t *gsvrom_generate(gsvrom_personality_t p, const nubus_monitor_t
     // the monitors[] row: spID from srsrc_sister, modes from depths[].
     for (const nubus_monitor_t *m = monitors; ok && m->id; m++) {
         declrom_vidmode_t modes[8];
-        size_t nmodes = 0;
-        for (const int *d = m->depths; d && *d && nmodes < 8; d++)
-            modes[nmodes++] = make_mode(p, m, *d);
+        size_t nmodes = row_modes(p, m, false, modes, 8);
         declrom_vidsrsrc_t v = {
             .name = t->vid_name,
             .drhw = t->drhw,
@@ -326,8 +381,8 @@ declrom_builder_t *gsvrom_generate(gsvrom_personality_t p, const nubus_monitor_t
             // its desktop.  The Macintosh II Video Card's ROM
             // (1987) declares no flags, so the default, fOpenAtStart.
             .flags = (uint16_t)(p == GSVROM_SE30 || p == GSVROM_TOBY ? 2 : 2 | 4),
-            .use_major = false,
-            .base = t->fb_minor,
+            .use_major = p == GSVROM_MDCGC, // its 32-bit family is in super-slot space
+            .base = p == GSVROM_MDCGC ? GC_DRAM_BASE : t->fb_minor,
             .length = window_length(p, m),
             .modes = modes,
             .mode_count = nmodes,
@@ -341,16 +396,13 @@ declrom_builder_t *gsvrom_generate(gsvrom_personality_t p, const nubus_monitor_t
             // PrimaryInit keeps the one the boot's addressing mode wants.
             declrom_vidsrsrc_t s24 = v;
             s24.flags = 2; // fOpenAtStart
+            if (p == GSVROM_MDCGC) {
+                s24.use_major = false;
+                s24.base = t->fb_minor;
+                s24.length = GC_STD_SIZE;
+                s24.mode_count = row_modes(p, m, true, modes, 8);
+            }
             ok = declrom_add_video_srsrc(b, (uint8_t)(m->srsrc_sister ^ gsvrom_sister24(p)), &s24);
-        }
-        if (ok && p == GSVROM_MDCGC) {
-            // The GC's 32-bit sister family: same modes, framebuffer in
-            // super-slot DRAM.
-            v.flags = 2 | 4; // fOpenAtStart + f32BitMode
-            v.use_major = true;
-            v.base = 0xC000000 + GC_FB_OFFSET;
-            v.length = GC_DRAM_SIZE - GC_FB_OFFSET;
-            ok = declrom_add_video_srsrc(b, GC_DEFER_SPID, &v);
         }
     }
 

@@ -28,7 +28,9 @@
                                         | SetPage / BaseAddr ops below do.
 .equ GS_FIRSTDIRECT,   8               | no direct modes
 .equ GS_SISTER24,     0               | no f32BitMode family, so no 24-bit sister
-.equ GS_DEFER_SPID,    0               | no deferred family
+.equ GS_ALT_BIT,       0               | no monitor with an alternate raster
+.equ GS_MONO_CONFIGS,  0               | no monitor the driver grays by itself
+.equ GS_FBOFS_REC,     0               | the FbBase op gives the page itself
 
 .equ SE30_FB_OFFSET,   0xE08040        | primary framebuffer, 0xFE000000 base
 .equ SE30_FB_ALT_DELTA, -0x8000        | alternate raster sits 0x8000 BELOW the

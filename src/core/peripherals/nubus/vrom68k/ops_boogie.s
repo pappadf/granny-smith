@@ -17,7 +17,9 @@
                                         | SetPage op -- see gsvrom_drvr.s
 .equ GS_FIRSTDIRECT,   3               | codes 3 (16 bpp) and 4 (32 bpp) are direct
 .equ GS_SISTER24,     0x10            | the 24-bit sister of each monitor: $6x -> $7x
-.equ GS_DEFER_SPID,    0               | no deferred 32-bit sResource family
+.equ GS_ALT_BIT,       0               | no monitor with an alternate raster
+.equ GS_MONO_CONFIGS,  0               | no monitor the driver grays by itself
+.equ GS_FBOFS_REC,     0               | the FbBase op gives the page itself
 
 	.macro	GSDrvrName
 	dc.b	27

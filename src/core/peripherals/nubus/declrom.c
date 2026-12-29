@@ -56,7 +56,7 @@ enum {
 
 #define DECLROM_TESTPATTERN 0x5A932BC7u
 #define DECLROM_FB_SIZE     20 // trailing Format Block bytes
-#define DECLROM_MAX_VIDS    8 // functional video sResources per image
+#define DECLROM_MAX_VIDS    24 // functional video sResources per image
 #define DECLROM_MAX_MODES   8 // depth entries per video sResource
 
 // One staged functional video sResource (deep copy of the caller's
@@ -356,7 +356,10 @@ static size_t put_video_srsrc(declrom_builder_t *b, const staged_vid_t *v, size_
         put16(b, 0); // vpBounds left
         put16(b, m->height); // vpBounds bottom
         put16(b, m->width); // vpBounds right
-        put16(b, 1); // vpVersion
+        // vpVersion becomes the screen PixMap's pmVersion.  0, as Apple's card
+        // ROMs declare: 1 is 32-Bit QuickDraw's mark for a locked GWorld, and the
+        // 8*24 GC's extension takes a baseAddr so marked for a heap block.
+        put16(b, 0);
         put16(b, 0); // vpPackType
         put32(b, 0); // vpPackSize
         put32(b, 0x00480000); // vpHRes: 72 dpi Fixed
@@ -384,6 +387,11 @@ static size_t put_video_srsrc(declrom_builder_t *b, const staged_vid_t *v, size_
     if (v->flags)
         put_datlst(b, ID_SRSRC_FLAGS, v->flags);
     put_datlst(b, ID_SRSRC_HWDEVID, 1);
+    // A super-slot frame buffer declares MinorLength as well, as the 8*24 GC's
+    // own ROM does: without it the IIci's ROM opens the driver but makes no
+    // GDevice for the screen.
+    if (v->use_major)
+        put_oslst(b, ID_MINOR_LENGTH, len_at);
     put_oslst(b, v->use_major ? ID_MAJOR_BASE : ID_MINOR_BASE, base_at);
     put_oslst(b, v->use_major ? ID_MAJOR_LENGTH : ID_MINOR_LENGTH, len_at);
     for (size_t i = 0; i < v->mode_count; i++)

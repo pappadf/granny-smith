@@ -8,8 +8,7 @@
 --   gsvrom-24ac         iicx-gsvrom-24ac: the 24AC-kind generated vROM at
 --                       640x480x8 and 832x624x8
 --   gsvrom-824gc        iicx-gsvrom-824gc: the 8*24 GC bring-up ladder on
---                       a generated vROM (no pixel match — blocked on the
---                       QD32 upgrade pass)
+--                       a generated vROM, and the Finder it draws
 --   gsvrom-custom-mode  iicx-gsvrom-custom-mode: an 800x600x8 custom
 --                       geometry the generated vROM can declare
 --

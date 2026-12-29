@@ -18,7 +18,9 @@ EXTRA_SRCS    := ../../../../src/core/peripherals/nubus/cards/display_card_824gc
                  ../../../../src/core/object/value.c
 # The display head checkpoint block the card saves
 EXTRA_SRCS += ../../../../src/core/peripherals/display.c
-# The monitor's response
+# The monitor's response, and which monitors are monochrome
 EXTRA_SRCS += ../../../../src/core/peripherals/monitor_catalog.c \
               ../../../../src/core/peripherals/crt_response.c
+# The configurations' table
+EXTRA_SRCS += ../../../../src/core/peripherals/nubus/cards/display_card_824gc_config.c
 include ../../common.mk

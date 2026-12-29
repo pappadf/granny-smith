@@ -101,7 +101,7 @@ assert(not gs.truthy(function() return machine.boot{model = "iicx", rom = vars.R
 -- only for a card that has one, and only the monitors that ROM carries.
 assert(not gs.truthy(function() return machine.boot{model = "iicx", rom = vars.ROM, slots = "9=824gc,rom=substitute,rom=../../data/roms/824gc-v1.0-reva-9e9857e8.vrom"} end), "a ROM file and the substitute together must be rejected")
 assert(not gs.truthy(function() return machine.boot{model = "iici", rom = "../../data/roms/iici-368cadfe.rom", slots = "11=builtin_rbv_video,rom=substitute"} end), "a card without a substitute ROM must refuse one")
-assert(not gs.truthy(function() return machine.boot{model = "iicx", rom = vars.ROM, slots = "9=824gc,rom=substitute,mode=gc_832x624_8bpp"} end), "a mode the substitute ROM does not carry must be rejected")
+assert(not gs.truthy(function() return machine.boot{model = "iicx", rom = vars.ROM, slots = "9=mdc_8_24,rom=substitute,mode=13in_rgb_32bpp"} end), "a mode the substitute ROM does not carry must be rejected")
 -- video_sense= overrides the connected device: a card's connector reads 0..7.
 assert(not gs.truthy(function() return machine.boot{model = "iicx", rom = vars.ROM, video_sense = 10} end), "an extended code on a card's connector must be rejected")
 assert(machine.id == "iicx", "machine survives every rejected boot")

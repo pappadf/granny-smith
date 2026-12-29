@@ -524,7 +524,7 @@ Manager copies these values into the gDevice's pmHandle at startup.
 | 4      | long  | `vpBaseOffset` | Offset from the frame-buffer base to page 0. Usually 0. |
 | 8      | word  | `vpRowBytes`   | Row stride in bytes. High bit must be clear. |
 | 10     | 4×word| `vpBounds`     | top/left/bottom/right rectangle for the device. |
-| 18     | word  | `vpVersion`    | Always 1. |
+| 18     | word  | `vpVersion`    | Becomes the screen PixMap's `pmVersion`. The ROMs of the 8•24, the 8•24 GC and the 24AC all declare 0. |
 | 20     | word  | `vpPackType`   | Reserved (0). |
 | 22     | long  | `vpPackSize`   | Reserved (0). |
 | 26     | long  | `vpHRes`       | Horizontal resolution in Fixed pixels/inch. |

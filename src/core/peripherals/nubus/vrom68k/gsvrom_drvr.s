@@ -70,6 +70,17 @@ DrvOpen:
 	bsr	DrvReadVP
 	bne	DrvOpenFailFree         | no records — refuse the open
 
+	.if	GS_MONO_CONFIGS
+	| a monochrome monitor is a gray device from the start
+	moveq	#7,d0
+	and.w	pvSpID(a5),d0
+	move.w	#GS_MONO_CONFIGS,d1
+	btst	d0,d1
+	beq.s	DrvOpenColor
+	bset	#0,pvFlags+1(a5)
+DrvOpenColor:
+	.endif
+
 	| identity gamma LUT + GetGamma table + grayscale-ramp CLUT copy
 	bsr	GammaIdentity
 	lea	pvGTbl(a5),a0
@@ -249,6 +260,9 @@ CtlSetMode:
 	blo.s	CtlModeBad
 	cmp.w	#0x80+GS_NMODES-1,d2
 	bhi.s	CtlModeBad
+	move.w	d2,d0                   | this sResource must have the mode: its
+	bsr	DrvReadVP               | depths need not be the whole range
+	bne.s	CtlModeBad
 	.if	GS_NPAGES > 1
 	move.w	csPage(a2),d3
 	bmi.s	CtlModeBad
@@ -420,6 +434,13 @@ CtlSetGray:
 	bset	#0,pvFlags+1(a5)
 	bra.s	CtlSetGrayDone
 CtlSetGrayOff:
+	.if	GS_MONO_CONFIGS
+	moveq	#7,d0
+	and.w	pvSpID(a5),d0
+	move.w	#GS_MONO_CONFIGS,d1
+	btst	d0,d1
+	bne.s	CtlSetGrayDone          | a monochrome monitor stays gray
+	.endif
 	bclr	#0,pvFlags+1(a5)
 CtlSetGrayDone:
 	moveq	#0,d0
@@ -681,6 +702,7 @@ DrvReadVP:
 	moveq	#sReadStruct,d0
 	dc.w	_SlotManager
 	bne.s	DrvRVPOut
+	move.l	4(a1),pvFbOffs(a5)      | vpBaseOffset
 	move.w	8(a1),pvRowBytes(a5)    | vpRowBytes
 	move.w	14(a1),pvHeight(a5)     | vpBounds bottom
 	move.w	16(a1),pvWidth(a5)      | vpBounds right
@@ -692,6 +714,7 @@ DrvRVPOut:
 
 | Program the hardware for the current pvMode (depth + stride + base).
 ApplyMode:
+	move.l	d2,-(sp)
 	move.w	pvMode(a5),d0
 	bsr	DrvReadVP               | refresh the cached stride from the
 	                                | record (best-effort: the cache
@@ -701,8 +724,10 @@ ApplyMode:
 	move.w	pvMode(a5),d0
 	sub.w	#0x80,d0                | depth code
 	move.w	pvRowBytes(a5),d1       | target-mode vpRowBytes — the op
-	bsr	DRSetDepth              | derives its stride encoding from it
+	move.w	pvSpID(a5),d2           | derives its stride encoding from it —
+	bsr	DRSetDepth              | and the sResource's spID
 	bsr	SwapBack
+	move.l	(sp)+,d2
 	rts
 
 | 50%-gray dither fill of the whole screen at the current depth.
@@ -726,6 +751,9 @@ GrayNoDither:
 	bsr	Swap32
 	movea.l	pvSlotBase(a5),a4
 	bsr	DRFbBase                | A1 = framebuffer base (op-provided)
+	.if	GS_FBOFS_REC
+	adda.l	pvFbOffs(a5),a1         | the op gives the window, the record the page
+	.endif
 	subq.w	#1,d3
 GrayRow:
 	move.w	d2,d4

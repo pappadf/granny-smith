@@ -22,7 +22,9 @@
                                         | SetPage op -- see gsvrom_drvr.s
 .equ GS_FIRSTDIRECT,   8               | no direct-RGB depth codes on this card
 .equ GS_SISTER24,     0x10            | the 24-bit sister of each monitor: $Ax -> $Bx
-.equ GS_DEFER_SPID,    0               | no deferred 32-bit sResource family
+.equ GS_ALT_BIT,       0               | no monitor with an alternate raster
+.equ GS_MONO_CONFIGS,  0               | no monitor the driver grays by itself
+.equ GS_FBOFS_REC,     0               | the FbBase op gives the page itself
 
 | DRVR name — "." + the functional sResource name the builder generates
 | ("Display_Video_Apple_MDC"; Mac-side software matches on the exact

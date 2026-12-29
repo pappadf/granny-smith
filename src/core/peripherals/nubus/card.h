@@ -35,7 +35,7 @@ typedef struct nubus_card nubus_card_t;
 // second address of a host region (a mirror), and register windows answered
 // through an interface.  The slot holder's claim resolves slot space through
 // them (nubus_decode_claim); a card makes no mapping itself.
-#define NUBUS_REGIONS_MAX 16
+#define NUBUS_REGIONS_MAX 20
 typedef enum { NUBUS_REGION_HOST, NUBUS_REGION_ALIAS, NUBUS_REGION_DEVICE } nubus_region_kind_t;
 typedef struct nubus_region {
     nubus_region_kind_t kind;
@@ -213,8 +213,8 @@ typedef struct nubus_card_kind {
     // only the ROM differs.
     bool substitute;
     const nubus_monitor_t *monitors; // sentinel-terminated; NULL for non-display cards
-    // The monitors the substitute ROM drives, when fewer than the card's
-    // (the 8•24 GC's carries only its 640 × 480 configuration); NULL: all.
+    // The monitors the substitute ROM drives, where they are not the card's
+    // own rows (the 8•24's offers only the indexed depths); NULL: they are.
     const nubus_monitor_t *substitute_monitors;
     // The substitute's monitors when the slot changes them (JMFB's custom
     // geometry): fills `scratch` (NUBUS_SUBST_MONITORS_MAX entries, sentinel
