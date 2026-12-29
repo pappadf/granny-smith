@@ -26,10 +26,13 @@
 //      source — no OS boot needed — and the guest's input double buffer is
 //      then checked for actual audio.
 //
+//   4. Losing the microphone while the guest records, by the toolbar or at
+//      the host's end, disconnects it and says so.
+//
 // (3) is the one that matters. Steps 1-2 passed the whole time the feature
 // was completely dead.
 
-import { test, expect } from "../helpers/test";
+import { test, expect, type Page } from "../helpers/test";
 import { gsCallInPage } from "../helpers/web2-eval";
 import { gotoWeb2, stageOpfsFile } from "../helpers/web2-fs";
 import {
@@ -51,6 +54,15 @@ test.use({
   gsSpeed: "paced",
   launchOptions: { args: FAKE_MEDIA_ARGS },
 });
+
+// The button, and the guest's side of it, show no microphone.
+async function expectDisconnected(page: Page): Promise<void> {
+  await expect(page.locator(MIC_BUTTON)).toHaveAttribute("aria-pressed", "false");
+  await expect
+    .poll(async () => probeValue(page, "machine.board.psc.sound.audioin.source"))
+    .toBe("none");
+  expect(await probeValue(page, "machine.board.psc.sound.audioin.connected")).toBe("false");
+}
 
 test("AV microphone control delivers browser audio into guest RAM", async ({
   page,
@@ -193,11 +205,25 @@ test("AV microphone control delivers browser audio into guest RAM", async ({
   const deviceItems = menu.locator("[role^='menuitem']");
   expect(await deviceItems.count()).toBeGreaterThan(2); // disconnect + default + ≥1
 
-  // --- 7. Disconnect from that menu: the guest goes back to no microphone.
+  // --- 7. Disconnect from that menu: the guest goes back to no microphone,
+  // and since it is still recording, a notice says so.
+  const lost = page
+    .locator(".toast")
+    .filter({ hasText: "The microphone was disconnected while the Mac is recording" });
+  await expect(lost).toHaveCount(0);
   await menu.getByText("Disconnect microphone").click();
-  await expect(micBtn).toHaveAttribute("aria-pressed", "false");
-  await expect
-    .poll(async () => probeValue(page, "machine.board.psc.sound.audioin.source"))
-    .toBe("none");
-  expect(await probeValue(page, "machine.board.psc.sound.audioin.connected")).toBe("false");
+  await expectDisconnected(page);
+  await expect(lost).toHaveCount(1);
+  await lost.getByRole("button", { name: "Dismiss" }).click();
+  await expect(lost).toHaveCount(0);
+
+  // --- 8. Lose it at the host's end: taking the permission back ends the
+  // browser's own MediaStreamTrack, as unplugging the device does.
+  await page.context().grantPermissions(["microphone"]);
+  await micBtn.click();
+  await expect(micBtn).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(async () => (await micGraph(page)).live, { timeout: 30_000 }).toBe(true);
+  await page.context().clearPermissions();
+  await expectDisconnected(page);
+  await expect(lost).toHaveCount(1);
 });
