@@ -12,6 +12,8 @@
 #ifndef GS_PERIPHERALS_MONITOR_CATALOG_H
 #define GS_PERIPHERALS_MONITOR_CATALOG_H
 
+#include "display.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -23,6 +25,10 @@ typedef struct monitor_catalog_entry {
     uint32_t width; // native geometry (a multiple-scan display or a TV: its default mode); 0 only for `none`
     uint32_t height;
     bool grays; // a monochrome display: depths read "grays", not "colors"
+    // The monitor's response curve (crt_response.h, display_t::crt_response):
+    // its own, whatever drives it.  NULL is the identity: the 13" RGB and
+    // every monitor Apple's drivers give the same table.
+    const uint8_t (*response)[256];
 } monitor_catalog_entry_t;
 
 // The id every display port reports when nothing is plugged in.  It is never
@@ -35,6 +41,12 @@ const monitor_catalog_entry_t *monitor_catalog_find(const char *id);
 
 // Every entry, in catalogue order.
 const monitor_catalog_entry_t *monitor_catalog_all(void);
+
+// Plug monitor `id` into the device that owns `d`: the display shows that
+// monitor's response from now on.  NULL, "none" or an id the catalogue does not
+// have is the identity.  Every display device calls it once, with the monitor
+// on its connector; no device has a response of its own.
+void display_set_monitor(display_t *d, const char *id);
 
 // Write a video mode's label -- "832 × 624, Thousands of colors" (Apple's
 // depth words; grays on a monochrome monitor) -- into `buf`.

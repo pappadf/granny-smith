@@ -17,6 +17,7 @@ family-specific hardware lives under
 | [keyboard.md](keyboard.md) | the Macintosh Plus keyboard (non-ADB, VIA shift register) | content |
 | [mouse.md](mouse.md) | the Macintosh Plus mouse (non-ADB, quadrature) | content |
 | [video-overview.md](video-overview.md) | 68k-era Mac video hardware | content |
+| [monitor-gamma.md](monitor-gamma.md) | the gamma tables Apple's display drivers load, by monitor and ROM | content |
 | [sonic.md](sonic.md) | National DP83932 SONIC Ethernet | content |
 | [dsp3210.md](dsp3210.md) | AT&T DSP3210 DSP | content |
 | [laserwriter-iint.md](laserwriter-iint.md) | LaserWriter II NT board | content |

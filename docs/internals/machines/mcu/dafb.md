@@ -94,24 +94,21 @@ read PCBR0 back: `$06` ⇒ AC842a, 0 ⇒ AC842) [R]. On the AC842a
 
 ### 3.4 The monitor's response
 
-The driver pre-corrects each CLUT write with the gamma table the ROM names for
-the sensed monitor. The Quadra 700/900 ROM names **`Page-White Gamma`** for the
-16-inch and the 21-inch RGB: its channels end at 255, 247 and 214, so the DAC's
-white is (255, 247, 214). The Quadra 950's ROM and the MEMC machines' name
-`Mac Std Gamma`, which has one channel and is neutral, for the same two
-monitors. On the boards that set `page_white` (`dafb_set_page_white`: the
-Quadra 700 and 900) the display of those two monitors carries the inverse,
-`crt_response_page_white`
-([crt_response.h](../../../../src/core/peripherals/nubus/crt_response.h)), and the renderer
-and the recorder show neutral grays. The curve is fixed, so another gamma
-chosen in the Monitors control panel changes the picture. `machine.screen.save`
-captures the DAC's bytes, cream included (`display.h`); `recorder.snapshot`
-captures the picture on the monitor.
+The board names the monitor on the port (`dafb_set_monitor`, a catalogue id),
+and the display takes that monitor's response from the catalogue
+([display.md](../../core/peripherals/display.md) §3.4); the DAFB has none of
+its own. The driver pre-corrects each CLUT write with the gamma table its ROM
+names for the sensed monitor, and the ROMs differ on the 16-inch and 21-inch
+RGB ([monitor-gamma.md](../../../reference/hardware/monitor-gamma.md) §3): the
+Quadra 700/900's loads `Page-White Gamma`, so the DAC's white is
+(255, 247, 214) and the picture on the monitor is neutral; the Quadra 950's and
+the MEMC machines' load `Mac Std Gamma`, and the same two monitors show it
+bluish. `machine.screen.save` captures the DAC's bytes (`display.h`);
+`recorder.snapshot` captures the picture on the monitor.
 
 A monochrome monitor (the catalog's `grays`: the 15" Portrait, the 21"
 two-page) has one video input, wired to blue, and the ROM's driver loads
-its grays into the blue component only. The board marks such a strap
-(`dafb_set_mono`), and the scanout then reads a view of the CLUT with blue
+its grays into the blue component only. For such a monitor the scanout then reads a view of the CLUT with blue
 as luminance (`mono_view`, rebuilt from the CLUT, not checkpointed); the
 palette port still reads back the triple. Measured: a Quadra 700 on the
 Portrait at 2 grays drew its desktop in blue before (E2-10's mechanism);

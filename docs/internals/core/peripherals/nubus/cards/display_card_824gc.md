@@ -147,11 +147,10 @@ the model seeds (`startup_record`) names that id in both; it then still matches
 at the next restart.
 
 The ROM names `Page-White Gamma` as the default for the 16-inch and 21-inch RGB,
-so the driver sends (255, 247, 214) for white there.  Those two monitors carry
-`crt_response_page_white` (`crt_response.h`) at the indexed depths, and the
-picture on the monitor is neutral; `machine.screen.save` captures the DAC's
-bytes, cream included.  The substitute ROM's driver corrects for no monitor,
-so its pictures carry no response.
+so the driver sends (255, 247, 214) for white there. The response that makes
+that neutral is the monitors' own, not the card's
+([display.md](../../display.md) §3.4), and applies at the indexed depths;
+`machine.screen.save` captures the DAC's bytes, cream included.
 
 ### 3.3 Bring-up and transport
 

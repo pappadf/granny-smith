@@ -568,7 +568,8 @@ video driver itself (via the `SetGamma` control call described in §11),
 to compensate for the non-linear luminance response of the connected
 display. Each card design typically ships one default gamma per
 monitor it can identify, plus an "Uncorrected" linear ramp that the
-driver synthesises on demand.
+driver synthesises on demand. The tables Apple's ROMs carry, and the default
+each names for each monitor, are in [monitor-gamma.md](../monitor-gamma.md).
 
 ## 7. Drivers in the ROM
 

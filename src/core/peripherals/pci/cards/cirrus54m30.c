@@ -55,6 +55,7 @@
 #include "display.h"
 #include "display_ramdac.h"
 #include "log.h"
+#include "monitor_catalog.h"
 #include "pci.h"
 #include "scheduler.h"
 #include "system.h"
@@ -1494,6 +1495,7 @@ static int c54m30_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom,
     c->vram = vram;
     c->display.cpu_mem = vram; // CPU stores into it are tracked (display.h)
     c->display.cpu_mem_size = C54M30_VRAM;
+    display_set_monitor(&c->display, "vga"); // the one monitor its port takes
 
     c54m30_reset(dev, cfg);
 

@@ -240,6 +240,10 @@ bool adb_device_has_data(const adb_t *adb, uint8_t addr) {
     (void)adb, (void)addr;
     return false;
 }
+int adb_next_input(const adb_t *adb) {
+    (void)adb;
+    return ADB_NO_INPUT_ORDER;
+}
 bool adb_srq(const adb_t *adb, uint16_t mask, uint8_t except) {
     (void)adb, (void)mask, (void)except;
     return false;

@@ -22,8 +22,8 @@
 
 #include "jmfb.h"
 
-#include "crt_response.h"
 #include "jmfb_family.h"
+#include "monitor_catalog.h"
 
 #include "card.h"
 #include "card_registry.h" // card_monitor_frame_ns, card_monitor_vtotal
@@ -272,9 +272,8 @@ static void reset_registers(jmfb_priv_t *p);
 
 // The power-on picture: registers at PrimaryInit's starting point (1 bpp,
 // the sensed monitor's raster), the /RESET blank buffer, a black cold-boot
-// scanout, the CRT response and a grayscale starting CLUT.
-static void init_power_on_state(jmfb_priv_t *p, const nubus_monitor_t *monitor, uint32_t mon_w, uint32_t mon_h,
-                                bool substitute) {
+// scanout and a grayscale starting CLUT.
+static void init_power_on_state(jmfb_priv_t *p, uint32_t mon_w, uint32_t mon_h) {
     // Default register state from PrimaryInit's expected starting point.
     // The Apple Display Card 8•24 powers up at 1 bpp; PrimaryInit fills
     // VRAM with the canonical $AAAAAAAA / $55555555 gray pattern in that
@@ -307,19 +306,6 @@ static void init_power_on_state(jmfb_priv_t *p, const nubus_monitor_t *monitor, 
     p->display.shape_dirty = true;
     p->display.clut_dirty = true;
     display_mark_dirty(&p->display);
-    // CRT response for the attached monitor — see display_t::crt_response.
-    // NULL means "identity gamma", which is the right model for 12"/13"
-    // RGB and Portrait B&W (their gamma tables are near-identity in our
-    // CLUT trace, so a software display without monitor compensation
-    // renders neutral grays correctly).  For Kong the card's ROM defaults to
-    // "Page-White Gamma", whose channels differ; crt_response_page_white
-    // inverts that pre-correction at display time.
-    // The substitute ROM always uses identity response: the GS vROM ships
-    // identity gamma for every monitor, so there is no Apple gamma
-    // pre-correction to invert.  This is the ONLY place that distinction is
-    // made -- both ROMs drive the same monitors (the substitute's table is
-    // the same rows at the indexed depths), so the decision is the ROM's.
-    p->display.crt_response = (!substitute && monitor) ? monitor->crt_response : NULL;
     p->display.response_dirty = true;
 
     // Initial CLUT — a simple grayscale ramp so the canvas isn't blank
@@ -333,7 +319,6 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     // The monitor on the card's connector: its seat's sense (from the
     // document on a boot, from the bus's block on a restore).
     uint8_t sense = opts->sense;
-    bool substitute = opts->substitute;
     jmfb_priv_t *p = calloc(1, sizeof(*p));
     if (!p)
         return -ENOMEM;
@@ -383,6 +368,8 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
 
     const nubus_monitor_t *monitor = monitor_for_sense(p->regs.sense_code);
     p->bind.vtotal = card_monitor_vtotal(monitor);
+    // Sense 3 has the 21" RGB's row for its raster, but is the monochrome display
+    display_set_monitor(&p->display, p->regs.sense_code == 3 ? "21in_mono" : monitor ? monitor->monitor : NULL);
     uint32_t mon_w = monitor ? monitor->width : 640;
     uint32_t mon_h = monitor ? monitor->height : 480;
     // The custom resolution rides the sensed default monitor's slot, so
@@ -392,7 +379,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
         mon_h = custom_h;
     }
 
-    init_power_on_state(p, monitor, mon_w, mon_h, substitute);
+    init_power_on_state(p, mon_w, mon_h);
 
     // A cold start is a power cycle (card_slots.c, card_slots_power_cycle): the
     // chip out of /RESET, sync off and the blank scanned, VRAM zero.  The
@@ -589,7 +576,7 @@ static const int mdc_8_24_direct_depths[] = {1, 2, 4, 8, 32, 0};
     {.id = "15in_bw", .monitor = "15in_portrait", .width = 640, .height = 870, .depths = mdc_8_24_4depths,       \
      .sense_code = 0x1, .srsrc_sister = 0xA1},                                                                   \
     {.id = "21in_rgb", .monitor = "21in_rgb", .width = 1152, .height = 870, .depths = mdc_8_24_4depths,          \
-     .sense_code = 0x0, .srsrc_sister = 0xA7, .crt_response = crt_response_page_white},                                \
+     .sense_code = 0x0, .srsrc_sister = 0xA7},                                                                   \
     {0},                                                                                                         \
 }
 // clang-format on

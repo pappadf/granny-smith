@@ -269,19 +269,14 @@ static void load_clut(dafb_t *d, uint8_t i, uint8_t r, uint8_t g, uint8_t b) {
 static rgba8_t shown(dafb_t *d, uint8_t i) {
     const display_t *disp = dafb_display(d);
     rgba8_t c = disp->clut[i];
-    if (disp->crt_response) {
-        c.r = disp->crt_response[0][c.r];
-        c.g = disp->crt_response[1][c.g];
-        c.b = disp->crt_response[2][c.b];
-    }
-    return c;
+    const uint8_t(*r)[256] = display_response(disp);
+    return r ? (rgba8_t){r[0][c.r], r[1][c.g], r[2][c.b], c.a} : c;
 }
 
-// The Quadra 700/900 ROM's driver loads "Page-White Gamma" for the 16" and 21"
-// RGB; the bytes below are what it writes for white and two grays.  The monitor
-// shows them neutral, at the levels "Mac Std Gamma" gives the other monitors.
-TEST(page_white_monitors_show_neutral) {
-    static const uint8_t monitors[] = {0, DAFB_SENSE_INDEXED_GF};
+// The 21" RGB has one response whatever the ROM loads.  Page-White's bytes
+// (the Quadra 700/900's driver) show as neutral grays at the levels "Mac Std
+// Gamma" gives the 13" RGB; Mac Std's own (the Quadra 950's) show bluish.
+TEST(the_21_inch_shows_page_white_neutral) {
     static const struct {
         uint8_t bus[3], std;
     } rows[] = {
@@ -290,47 +285,29 @@ TEST(page_white_monitors_show_neutral) {
         {{97, 98, 84},    98 },
         {{0, 0, 0},       0  },
     };
-    for (size_t m = 0; m < sizeof monitors; m++) {
-        dafb_t *d = make_dafb_monitor(monitors[m]);
-        dafb_set_page_white(d, true);
-        program_640x480(d);
-        w32(d, 0x220, 0x18); // 8 bpp
-        for (uint8_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
-            load_clut(d, i, rows[i].bus[0], rows[i].bus[1], rows[i].bus[2]);
-            ASSERT_EQ_INT(rows[i].bus[2], dafb_display(d)->clut[i].b); // captures keep the bus's bytes
-            rgba8_t c = shown(d, i);
-            ASSERT_TRUE(abs(c.r - rows[i].std) <= 2);
-            ASSERT_TRUE(abs(c.g - rows[i].std) <= 2);
-            ASSERT_TRUE(abs(c.b - rows[i].std) <= 2);
-        }
-        ASSERT_EQ_INT(255, shown(d, 0).b); // white is exact
-        // A gamma without the correction shows: the response is the monitor's, not the CLUT's inverse
-        load_clut(d, 9, 200, 200, 200);
-        ASSERT_TRUE(shown(d, 9).b > shown(d, 9).r + 10);
-        // 32 bpp goes past the CLUT, so there is no correction to invert; back at 8 bpp there is
-        dafb_display(d)->response_dirty = false;
-        w32(d, 0x220, 0x1C);
-        ASSERT_TRUE(dafb_display(d)->crt_response == NULL);
-        ASSERT_TRUE(dafb_display(d)->response_dirty);
-        w32(d, 0x220, 0x18);
-        ASSERT_TRUE(dafb_display(d)->crt_response == crt_response_page_white);
-        dafb_delete(d);
-    }
-}
-
-// Every other monitor, and a board whose ROM loads "Mac Std Gamma" for these
-// two (the Quadra 950, the MEMC boards), has the identity response.
-TEST(other_monitors_have_no_response) {
-    static const uint8_t others[] = {1, 2, 3, 5, 6, DAFB_SENSE_INDEXED_19};
-    for (size_t m = 0; m < sizeof others; m++) {
-        dafb_t *d = make_dafb_monitor(others[m]);
-        dafb_set_page_white(d, true);
-        ASSERT_TRUE(dafb_display(d)->crt_response == NULL);
-        dafb_delete(d);
-    }
     dafb_t *d = make_dafb_monitor(0);
-    dafb_set_page_white(d, false);
-    ASSERT_TRUE(dafb_display(d)->crt_response == NULL);
+    dafb_set_monitor(d, "21in_rgb");
+    program_640x480(d);
+    w32(d, 0x220, 0x18); // 8 bpp
+    for (uint8_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        load_clut(d, i, rows[i].bus[0], rows[i].bus[1], rows[i].bus[2]);
+        ASSERT_EQ_INT(rows[i].bus[2], dafb_display(d)->clut[i].b); // captures keep the bus's bytes
+        rgba8_t c = shown(d, i);
+        ASSERT_TRUE(abs(c.r - rows[i].std) <= 2);
+        ASSERT_TRUE(abs(c.g - rows[i].std) <= 2);
+        ASSERT_TRUE(abs(c.b - rows[i].std) <= 2);
+    }
+    ASSERT_EQ_INT(255, shown(d, 0).b); // white is exact
+    load_clut(d, 9, 151, 151, 151);
+    ASSERT_TRUE(shown(d, 9).b > shown(d, 9).r + 10);
+    // 32 bpp goes past the CLUT, so the response does not apply; back at 8 bpp it does
+    w32(d, 0x220, 0x1C);
+    ASSERT_TRUE(display_response(dafb_display(d)) == NULL);
+    w32(d, 0x220, 0x18);
+    ASSERT_TRUE(display_response(dafb_display(d)) != NULL);
+    // Another monitor on the same chip brings its own: the 13" RGB's identity
+    dafb_set_monitor(d, "13in_rgb");
+    ASSERT_TRUE(display_response(dafb_display(d)) == NULL);
     dafb_delete(d);
 }
 
@@ -338,16 +315,20 @@ TEST(other_monitors_have_no_response) {
 // gray; the driver leaves red and green at 0.  Readback is the DAC's own bytes.
 TEST(mono_monitors_show_blue_as_gray) {
     static const uint8_t monos[] = {1, 3};
+    static const char *const ids[] = {"15in_portrait", "21in_mono"};
     for (size_t m = 0; m < sizeof monos; m++) {
         dafb_t *d = make_dafb_monitor(monos[m]);
-        dafb_set_mono(d, true); // the board's strap for a monochrome monitor
+        dafb_set_monitor(d, ids[m]);
         program_640x480(d);
         w32(d, 0x220, 0x18); // 8 bpp
         load_clut(d, 7, 0, 0, 163);
         rgba8_t c = shown(d, 7);
-        ASSERT_EQ_INT(163, c.r);
-        ASSERT_EQ_INT(163, c.g);
-        ASSERT_EQ_INT(163, c.b);
+        // The gray is the blue byte behind the monitor's own response
+        int gray = crt_response_mac_gray[2][163];
+        ASSERT_TRUE(gray != 163);
+        ASSERT_EQ_INT(gray, c.r);
+        ASSERT_EQ_INT(gray, c.g);
+        ASSERT_EQ_INT(gray, c.b);
         w32(d, 0x200, 7);
         ASSERT_EQ_INT(0, (int)(r32(d, 0x210) & 0xFF));
         dafb_delete(d);
@@ -380,8 +361,7 @@ int main(void) {
     RUN(clut_run_read_advances);
     RUN(sense_protocol_13in);
     RUN(sense_protocol_extended_16in);
-    RUN(page_white_monitors_show_neutral);
-    RUN(other_monitors_have_no_response);
+    RUN(the_21_inch_shows_page_white_neutral);
     RUN(mono_monitors_show_blue_as_gray);
     RUN(swatch_interrupt_status_is_read_only);
     printf("[dafb] all tests passed\n");

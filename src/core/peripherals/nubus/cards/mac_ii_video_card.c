@@ -33,6 +33,7 @@
 #include "display_ramdac.h"
 #include "log.h"
 #include "memory.h"
+#include "monitor_catalog.h"
 #include "nubus.h"
 #include "system.h"
 #include "system_internal.h"
@@ -347,8 +348,8 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     t->display.clut = t->clut;
     t->display.clut_len = 256;
     apply_scanout(t);
+    display_set_monitor(&t->display, card->kind->monitors->monitor);
     t->display.shape_dirty = true;
-    t->display.response_dirty = true;
 
     card->priv = t;
     return 0;

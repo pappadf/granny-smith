@@ -916,6 +916,9 @@ local function row_av_sr_macro()
     -- utterance has finished playing: the answer lands after the
     -- endpointer's 400 ms close, the host's language-model search and the
     -- macro's AppleScript action.
+    -- The microphone's gain is 55 percent: of this asset the recognizer takes
+    -- levels from about -6 to -3 dB, and answers "Pardon me?" to others.
+    machine.board.psc.sound.audioin.gain = 55
     sr_say(av_sr_date) -- warm-up take
     machine.board.psc.sound.audioin.load(av_sr_date)
     machine.board.psc.sound.audioin.rewind()

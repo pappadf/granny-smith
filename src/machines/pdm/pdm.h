@@ -287,6 +287,7 @@ typedef struct pdm_video {
     rgba8_t clut_view[256]; // depth-windowed palette the renderer indexes
     uint8_t *blank; // black raster presented while the blank bit is set
     uint8_t sense; // monitor strap (PDM_SENSE_NONE = nothing connected)
+    bool mono; // that monitor is monochrome (the catalogue's `grays`)
     // The descriptor is derived from the AMIC's, Ariel's and the HMC's
     // registers; their loads mark it stale and the next reader derives it
     // (pdm_video_display)

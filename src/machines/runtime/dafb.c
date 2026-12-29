@@ -26,7 +26,6 @@
 
 #include "checkpoint.h"
 #include "chip_classes.h"
-#include "crt_response.h"
 #include "display_class.h"
 #include "display_ramdac.h"
 #include "log.h"
@@ -136,7 +135,6 @@ struct dafb {
     uint8_t sense_ext; // raw 6-bit extended-sense code (valid when sense_ext_on)
     bool sense_ext_on; // monitor answers the tie-matrix probe
     uint8_t monitor; // the strap these three came from: an indexed sense code (dafb.h)
-    const uint8_t (*response)[256]; // the monitor's response in the CLUT modes; NULL = identity
 
     // TurboSCSI DRQ observation (per channel; bit 9): pulled lines
     const line_t *drq_in[2];
@@ -278,17 +276,6 @@ static const rgba8_t *clut_view(dafb_t *dafb) {
     return dafb->mono_view;
 }
 
-// Put the monitor's response on the display for the format it now scans.  In
-// the direct modes this model sends the frame buffer's bytes past the CLUT, so
-// they do not carry the driver's correction and there is nothing to invert.
-static void dafb_apply_response(dafb_t *dafb) {
-    const uint8_t(*r)[256] = dafb->display.clut ? dafb->response : NULL;
-    if (dafb->display.crt_response == r)
-        return;
-    dafb->display.crt_response = r;
-    dafb->display.response_dirty = true;
-}
-
 // Recompute the scanout shape + frame period from the programmed state.
 // Runs on Swatch mode/PCBR0/DP8531-commit/base/stride writes, and when the
 // fetch start crosses SWATCH_FETCH_EARLY; incomplete programming (zeros
@@ -369,7 +356,6 @@ static void reconfigure(dafb_t *dafb) {
     }
     dafb->display.clut = (fmt == PIXEL_32BPP_XRGB || fmt == PIXEL_16BPP_555) ? NULL : clut_view(dafb);
     dafb->display.clut_len = (fmt == PIXEL_32BPP_XRGB || fmt == PIXEL_16BPP_555) ? 0 : 256;
-    dafb_apply_response(dafb);
     dafb->display.shape_dirty = true;
     display_mark_dirty(&dafb->display);
 
@@ -780,7 +766,6 @@ static void dafb_poweron_display(dafb_t *dafb, bool cold) {
     }
     dafb->display.clut = clut_view(dafb);
     dafb->display.clut_len = 256;
-    dafb_apply_response(dafb);
     display_mark_all_dirty(&dafb->display);
 }
 
@@ -920,8 +905,10 @@ static const uint8_t k_indexed_ext[] = {
     [DAFB_SENSE_INDEXED_MSB3] = 0x23u, // extendedMSB3
 };
 
-void dafb_set_mono(dafb_t *dafb, bool mono) {
-    dafb->mono = mono;
+void dafb_set_monitor(dafb_t *dafb, const char *id) {
+    const monitor_catalog_entry_t *m = monitor_catalog_find(id);
+    dafb->mono = m && m->grays;
+    display_set_monitor(&dafb->display, id);
     if (dafb->display.clut) { // a CLUT format: scan the new view
         dafb->display.clut = clut_view(dafb);
         dafb->display.clut_dirty = true;
@@ -959,14 +946,6 @@ void dafb_set_ac842a(dafb_t *dafb, bool ac842a) {
 void dafb_set_antelope(dafb_t *dafb, bool antelope) {
     if (dafb)
         dafb->pcbr1_rev = antelope ? DAFB_ANTELOPE_REV : 0;
-}
-
-void dafb_set_page_white(dafb_t *dafb, bool page_white) {
-    if (!dafb)
-        return;
-    bool corrected = dafb->monitor == DAFB_SENSE_INDEXED_GF || dafb->monitor == 0u; // 16" and 21" RGB
-    dafb->response = page_white && corrected ? crt_response_page_white : NULL;
-    dafb_apply_response(dafb);
 }
 
 const line_t **dafb_scsi_drq(dafb_t *dafb, int chan) {
@@ -1048,18 +1027,6 @@ static const dafb_monitor_t k_dafb_monitors[] = {
     {NULL,                  0                    },
 };
 
-// Whether the monitor strapped as `sense` is monochrome (the catalog's
-// `grays`)
-static bool dafb_monitor_grays(uint8_t sense) {
-    for (const dafb_monitor_t *m = k_dafb_monitors; m->monitor; m++) {
-        if (m->sense == sense) {
-            const monitor_catalog_entry_t *c = monitor_catalog_find(m->monitor);
-            return c && c->grays;
-        }
-    }
-    return false;
-}
-
 // The table's rows a ROM can show: all of them, or the passive codes only.
 static bool dafb_monitor_at(bool passive_only, size_t i, const char **id, const char **monitor) {
     size_t n = 0;
@@ -1118,13 +1085,12 @@ static void *dafb_build_construct(struct object *self, const void *params, confi
         LOG(0, "Error: out of memory constructing the built-in video");
         return NULL;
     }
-    dafb_set_mono(dafb, dafb_monitor_grays(p->sense)); // blue gun only on a mono monitor
+    dafb_set_monitor(dafb, builtin_video_monitor(cfg->machine->builtin_video, p->sense));
     dafb_attach_scheduler(dafb, cfg->scheduler);
     dafb_attach_objects(dafb); // machine.video{,.framebuffer}
     dafb_set_version(dafb, p->video.version); // 3 on the Q950 (DAFB 3)
     dafb_set_ac842a(dafb, p->video.ac842a); // AC842a x555 (Q950; the MEMC's Antelope answers it too)
     dafb_set_antelope(dafb, p->video.antelope); // the Antelope's non-zero mfg/rev
-    dafb_set_page_white(dafb, p->video.page_white); // the 16" and 21" RGB's response
     return dafb;
 }
 OBJECT_DESTROY_WITH(dafb_build_destroy, dafb_t, dafb_delete)
@@ -1134,7 +1100,6 @@ static const param_field_t dafb_fields[] = {
     PARAM_FIELD(dafb_params_t, video.version, PARAM_UINT, "version"),
     PARAM_FIELD(dafb_params_t, video.ac842a, PARAM_BOOL, "ac842a"),
     PARAM_FIELD(dafb_params_t, video.antelope, PARAM_BOOL, "antelope"),
-    PARAM_FIELD(dafb_params_t, video.page_white, PARAM_BOOL, "page_white"),
     PARAM_FIELD(dafb_params_t, sense, PARAM_UINT, "sense"),
 };
 static const object_build_ops_t dafb_build = {PARAM_FIELDS(dafb_fields), .construct = dafb_build_construct,

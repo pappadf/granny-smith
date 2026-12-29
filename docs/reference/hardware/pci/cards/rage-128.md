@@ -846,7 +846,8 @@ register behaviour has been observed under emulation [17]:
 
 - **The ndrv** keeps the System's arrow in the card's hardware cursor, fed from the Cursor Device
   Manager, and loads a gamma ramp of power about 0.70 into the palette at the direct depths
-  (identical on System 7.6 and Mac OS 9.2.1).
+  (identical on System 7.6 and Mac OS 9.2.1): Apple's `Mac Std Gamma` to within one step
+  ([monitor-gamma.md](../../monitor-gamma.md) §2).
 - **ATI Graphics Accelerator** (Mac OS 9.2.1) uploads ATI's own CCE microcode (CRC `$39A9C0F9`),
   runs PM4 mode 7 — packets by PIO, with bus-mastered indirect buffers through the PCI GART, at
   `$00070000`-style offsets in the AGP window — and accelerates QuickDraw with `PAINT`,

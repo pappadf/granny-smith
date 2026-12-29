@@ -116,8 +116,7 @@ typedef struct rgba8 {
 //   * The renderer answers "does this look like the monitor".  Applying the
 //     response in the fragment shader is the correct place for it.
 //
-// Two Apple drivers pre-distort for a monitor with unequal channels: the
-// JMFB's for the 21" RGB and the Quadra 700/900 ROM's for the 16" and 21" RGB
+// Some Apple drivers pre-distort for the 16" and 21" RGB with unequal channels
 // (crt_response.h).  Captures of those carry the pre-distortion, so their
 // white reads (255, 247, 214) rather than (255, 255, 255).
 // tests/integration/iicx-video-modes/test.lua records the reasoning with the
@@ -136,17 +135,20 @@ typedef struct rgba8 {
 // byte, letting the DAC expand it.  That table is what the card puts on the
 // bus, the same way the CLUT is at 8 bpp, so capture applies it too.
 //
-// `crt_response` models the physical response curve of the monitor on the
-// far end of the cable.  Mac System 7's video drivers gamma-pre-correct
-// every CLUT write per a per-monitor gamma table (see the JMFB driver's
-// SetGamma / ProgramCLUT); on real hardware
-// the CRT's phosphor/electron-gun gamma applies the inverse and the user
-// sees a perceptually-neutral image.  Software displays have no CRT to
-// cancel the pre-correction, so without modelling the monitor's response
-// the gamma table shows through as a chromatic tint (Kong's blue
-// attenuation surfaces as yellow on screen).  `crt_response` is the
-// inverse LUT applied per channel at display time; identity means
-// "no monitor response model — show what the card put on the bus."
+// `crt_response` models the response curve of the monitor on the far end of
+// the cable: the monitor catalogue's, set by display_set_monitor
+// (monitor_catalog.h) from the monitor alone.  A producer never chooses or
+// changes it; NULL is the identity.  Mac OS's video drivers gamma-correct
+// every CLUT write with a table for the monitor (the JMFB driver's SetGamma /
+// ProgramCLUT); on real hardware the CRT undoes that, and here the response
+// does.  Without it the table shows as a tint (the 21" RGB's blue attenuation
+// surfaces as yellow on screen).
+//
+// Consumers take it through display_response().  The driver's correction sits
+// in the DAC's table, so only a picture that went through one carries it: a
+// device whose model sends a direct-colour frame buffer past the table (no
+// `dac_lut`; `clut` may still point at an idle palette) shows its bytes as they
+// are.
 //
 // Layout: 3 × 256 bytes.  crt_response[c][v] = the perceptual output
 // value when channel c receives byte v on the bus.  Channel order is
@@ -195,7 +197,7 @@ typedef struct display {
     const uint8_t *bits; // primary framebuffer; stride * height bytes
     const rgba8_t *clut; // 0/4/16/256-entry palette; NULL for direct formats
     uint32_t clut_len; // entries in clut (0 for direct formats)
-    const uint8_t (*crt_response)[256]; // 3 × 256 bytes (R/G/B inverse gamma); NULL = identity
+    const uint8_t (*crt_response)[256]; // the monitor's curve, 3 × 256 bytes; read it with display_response()
     const uint8_t (*dac_lut)[256]; // the card's DAC table in a direct-colour mode (see above); NULL = none
 
     bool fb_dirty; // `bits` contents may have changed (incl. pointer swap): rows [dirty_y0, dirty_y1)
@@ -222,6 +224,13 @@ typedef struct display {
     uint8_t *cpu_mem;
     uint32_t cpu_mem_size;
 } display_t;
+
+// The monitor's response to apply to the picture `d` scans out now, or NULL for
+// none: an identity monitor, or a format past the DAC's table (see above).
+static inline const uint8_t (*display_response(const display_t *d))[256] {
+    bool direct = d->format == PIXEL_16BPP_555 || d->format == PIXEL_32BPP_XRGB;
+    return d->dac_lut || (d->clut && !direct) ? d->crt_response : NULL;
+}
 
 // ============================================================================
 // Format authority

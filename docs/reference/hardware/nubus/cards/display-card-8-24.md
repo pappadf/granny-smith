@@ -429,12 +429,14 @@ selects per monitor (*observed*: boots with different strapped monitors show mea
 different pre-distorted CLUT output for the same nominal colours). The default for the
 21-inch RGB is `Page-White Gamma`, the one table with three different channels (block
 $4BB4, data from $4BD2): they end at 255, 247 and 214, so the DAC is sent (255, 247, 214)
-for white, which the monitor's own response turns back to a neutral white. The other
-monitors' defaults have a single channel. The table is not peculiar to this card: the
+for white: a cream that is taken to look neutral on that monitor (*inferred*,
+[monitor-gamma.md](../../monitor-gamma.md) §5). The other monitors' defaults have a single
+channel, except the 16-inch RGB's, which is `Page-White Gamma` too. The table is not peculiar to this card: the
 24AC's declaration ROM and the 68040 Macintoshes' system ROMs carry it byte for byte, but
 which monitors it is the *default* for differs by ROM (the 24AC, the Quadra 950 and the
 Centris/Quadra 610–800 use `Mac Std Gamma` on the 16- and 21-inch RGB; the Quadra 700/900
-ROM uses `Page-White Gamma` on both) (*observed*). A `SetGamma` call validates the supplied table header
+ROM uses `Page-White Gamma` on both) (*observed*; every monitor and ROM is in
+[monitor-gamma.md](../../monitor-gamma.md) §3). A `SetGamma` call validates the supplied table header
 (a $19-byte header and a version field are checked, mismatched lengths or flags force a
 re-allocation of the private copy), and a null table resets the private gamma so that
 subsequent palette writes go out uncorrected [4] (*observed* byte behaviour; the header

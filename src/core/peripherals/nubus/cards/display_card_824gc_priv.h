@@ -255,7 +255,6 @@ struct display_card_824gc_priv {
     uint8_t *blank;
     uint32_t mon_w; // the raster's visible width (the height is jmfb.raster_h)
     const struct nubus_monitor *monitor; // the connected monitor's row (NULL: none)
-    bool substitute; // the seat runs the substitute declaration ROM
     bool mono; // the monitor is monochrome: it shows the blue output alone
     // The configuration the display scans: where its frame buffer sits in
     // DRAM and its row bytes at each depth.  The connected monitor's, until

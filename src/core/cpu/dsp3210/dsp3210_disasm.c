@@ -247,6 +247,10 @@ static void dis_da(uint32_t w, dsp3210_insn *ins, sb *s) {
     int ok = 1;
 
     ins->klass = DSP3210_CLASS_DA;
+    /* Y with p=1111 beside a memory X goes through X's pointer (exec_da).
+     * Format 5 has no X field (all zeros), so it is not affected. */
+    if (((y >> 3) & 15) == 15 && ((x >> 3) & 15) != 0 && ((x >> 3) & 15) != 15)
+        y = (((x >> 3) & 15) << 3) | (y & 7);
     /* A register-direct Z (p = 0000) documents only i = 111 ("no write");
      * any other i is reserved [IM Table 10-3]. */
     if (((z >> 3) & 15) == 0 && (z & 7) != 7)

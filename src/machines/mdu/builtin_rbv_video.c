@@ -186,6 +186,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
         if (m->sense_code == sense && !p->halted) {
             const monitor_catalog_entry_t *c = monitor_catalog_find(m->monitor);
             p->mono = c && c->grays;
+            display_set_monitor(&p->display, m->monitor);
         }
     }
     if (p->halted)
@@ -222,7 +223,6 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     display_blank_raster(&p->display);
     p->display.clut = p->clut; // narrowed to the active window below
     p->display.clut_len = 256;
-    p->display.crt_response = NULL; // 13" RGB gamma is near-identity
     display_mark_all_dirty(&p->display);
 
     // Seed a grayscale ramp so the canvas isn't blank before the OS programs

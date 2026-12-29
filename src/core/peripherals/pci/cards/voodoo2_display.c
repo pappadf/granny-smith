@@ -285,7 +285,6 @@ void v2_display_update(voodoo2_t *v) {
     v->display.bits = v->scanout;
     v->display.clut = NULL;
     v->display.clut_len = 0;
-    v->display.crt_response = NULL;
     v->display.sync_pixels = v2_display_sync_pixels;
     v->display.sync_ctx = v;
     if (v->clut_dirty)
