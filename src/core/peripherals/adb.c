@@ -78,8 +78,9 @@ static const uint8_t k_mouse_reg1[8] = {'g', 's', 'm', 's', 0x00, 72, 0x01, 0x01
 #define CMD_TYPE_TALK      0x03
 
 // Keyboard event queue size (ring buffer capacity)
-// Mouse events waiting behind an unreported button change (adb_mouse_event)
-#define MOUSE_QUEUE_SIZE 16
+// Mouse events waiting for their turn (adb_mouse_event): 16 button changes
+// with motion between them
+#define MOUSE_QUEUE_SIZE 32
 
 // Keyboard idle response: no key event
 #define KBD_NO_KEY 0xFF
@@ -106,10 +107,14 @@ typedef struct {
     bool srq_enabled;
 } adb_device_t;
 
-// One mouse event queued behind an unreported button change: the button
-// level and the motion that came with it
+// One mouse event waiting for its turn: a button change, or motion made at
+// the level the event before it left, and the motion that came with it.
+// `keys_ahead` is how many of the oldest queued key transitions the host made
+// before a button change (see adb_next_input).
 struct adb_mouse_ev {
     bool button;
+    bool change;
+    uint8_t keys_ahead;
     int dx, dy;
 };
 
@@ -149,12 +154,16 @@ struct adb {
     bool mouse_data_pending; // set by adb_mouse_event, cleared after auto-poll delivery
     // The button's level changed and no Talk R0 has carried it yet
     bool mouse_button_unreported;
-    // Host events that arrived while a button change was still unreported:
-    // each waits its turn, so a press and release quicker than the host's
-    // poll are two reports, not none.  Each entry is the button level and
-    // the motion that came with it (more motion at the same level merges
-    // into the tail).  Empty whenever the host polls faster than the input
-    // changes, which keeps the single-state behaviour exactly.
+    // The key transitions queued ahead of that change (adb_mouse_ev)
+    uint8_t mouse_button_keys_ahead;
+    // Host events that must not share a report with what is already there:
+    // anything that follows an unreported button change, and a button change
+    // that follows more motion than one report carries.  Each waits its
+    // turn, so a press and release quicker than the host's poll are two
+    // reports, not none, and each happens where the pointer was.  More motion
+    // merges into a motion entry at the tail.  Empty whenever the host polls
+    // faster than the input changes, which keeps the single-state behaviour
+    // exactly.
     RING(struct adb_mouse_ev, MOUSE_QUEUE_SIZE) mouse_queue;
     // The host has read Register 1 while the mouse is in handler $04: its
     // driver knows the extended format, so reports may use the wide deltas.
@@ -198,6 +207,17 @@ static void device_data_arrived(adb_t *adb) {
     pulse_fire(&adb->data, 0);
 }
 
+// `n` of the oldest queued key transitions are gone: that many fewer stand
+// ahead of each button change waiting.
+static void keys_ahead_drop(adb_t *adb, unsigned n) {
+    uint8_t *k = &adb->mouse_button_keys_ahead;
+    *k = (uint8_t)(*k > n ? *k - n : 0);
+    for (unsigned i = 0; i < ring_count(&adb->mouse_queue); i++) {
+        k = &ring_at(&adb->mouse_queue, i).keys_ahead;
+        *k = (uint8_t)(*k > n ? *k - n : 0);
+    }
+}
+
 // Queue one key transition under key_queue.h's full-queue policy; the bytes
 // a prepared reply already carries are never displaced.
 static void kbd_enqueue(adb_t *adb, uint8_t byte) {
@@ -206,8 +226,10 @@ static void kbd_enqueue(adb_t *adb, uint8_t byte) {
         break;
     case KEY_PUSHED_DROPPED_PRESS:
         LOG_OBJ(adb->bus_object, 1, "kbd_queue full, dropped the oldest key-down to make room for release $%02X", byte);
+        keys_ahead_drop(adb, 1);
         break;
     case KEY_PUSHED_DROPPED_DUP:
+        keys_ahead_drop(adb, 1);
         LOG_OBJ(adb->bus_object, 1, "kbd_queue full of releases, dropped a duplicate $%02X", byte);
         break;
     case KEY_REFUSED_PRESS:
@@ -233,29 +255,21 @@ static void kbd_commit(adb_t *adb) {
     if (n > ring_count(&adb->kbd_queue))
         n = ring_count(&adb->kbd_queue);
     ring_remove_at(&adb->kbd_queue, 0, n);
+    keys_ahead_drop(adb, n);
     adb->kbd_peeked = 0;
 }
 
 // Clears the keyboard queue (does not reset pressed[] — call adb_reset for that)
 static void kbd_queue_reset(adb_t *adb) {
+    keys_ahead_drop(adb, ring_count(&adb->kbd_queue));
     ring_clear(&adb->kbd_queue);
     adb->kbd_peeked = 0;
-}
-
-// Clamps a mouse axis delta to ADB's 7-bit signed range (-64..+63), carrying
-// the remainder.  The shared helper is in host_input.h; the range is ADB's own.
-static int clamp_delta(int delta, int *remaining) {
-    return input_clamp_delta(delta, -64, 63, remaining);
 }
 
 // Encodes a clamped delta into ADB's 7-bit signed format (2's complement)
 static uint8_t encode_delta(int clamped) {
     return (uint8_t)(clamped & 0x7F);
 }
-
-// Drives the vADBInt line on VIA1 port B bit 3: high = idle/continue, low = SRQ/done.
-// On IOP-based machines (Macintosh IIfx) the ADB module is initialised with a
-// NULL VIA pointer because the SWIM IOP drives the bus directly; this is a no-op
 
 // Returns true if there is mouse or keyboard data worth reporting via auto-poll.
 static bool has_pending_data(const adb_t *adb) {
@@ -386,6 +400,27 @@ bool adb_device_has_data(const adb_t *adb, uint8_t addr) {
     return adb && device_has_pending_data(adb, addr);
 }
 
+int adb_next_input(const adb_t *adb) {
+    // Only a button change is ordered against the keys: motion on its own is
+    // not, and with only one of the two waiting there is nothing to order
+    if (!adb || kbd_queue_empty(adb))
+        return ADB_NO_INPUT_ORDER;
+    unsigned ahead;
+    if (adb->mouse_button_unreported) {
+        ahead = adb->mouse_button_keys_ahead;
+    } else {
+        // The first change still queued; motion before it only has to be
+        // reported first
+        unsigned i = 0, n = ring_count(&adb->mouse_queue);
+        while (i < n && !ring_at(&adb->mouse_queue, i).change)
+            i++;
+        if (i == n)
+            return ADB_NO_INPUT_ORDER;
+        ahead = ring_at(&adb->mouse_queue, i).keys_ahead;
+    }
+    return ahead > adb->kbd_peeked ? adb->kbd.address : adb->mouse.address;
+}
+
 // The model's stand-in for the ADB bus's Service Request line, which nothing
 // here drives: a device with data AND Register 3 bit 13 set is a device that
 // would be pulling SRQ low (see adb.h).
@@ -435,6 +470,7 @@ static void adb_reset(adb_t *adb) {
     adb->mouse_button = false;
     adb->mouse_data_pending = false;
     adb->mouse_button_unreported = false;
+    adb->mouse_button_keys_ahead = 0;
     ring_clear(&adb->mouse_queue);
     adb->mouse_ext_identified = false;
 
@@ -480,12 +516,27 @@ static void flush_device(adb_t *adb, uint8_t addr) {
     }
 }
 
+// True when the host changed the mouse button between the oldest queued key
+// transition and the one after it, and that change is still unreported.
+static bool button_change_splits_keys(const adb_t *adb) {
+    if (adb->mouse_button_unreported && adb->mouse_button_keys_ahead == 1)
+        return true;
+    for (unsigned i = 0; i < ring_count(&adb->mouse_queue); i++)
+        if (ring_at(&adb->mouse_queue, i).change && ring_at(&adb->mouse_queue, i).keys_ahead == 1)
+            return true;
+    return false;
+}
+
 // Populates reply_buf with up to 2 pending keyboard key bytes, or 0xFF 0xFF
-// if none.  The bytes are peeked, not taken: they leave the queue when the
+// if none.  Two transitions with a button change between them do not share a
+// report: Command down, click, Command up is a Command-click only if the
+// Command key's release is not told before the click.  The bytes are peeked, not taken: they leave the queue when the
 // reply is delivered (kbd_commit), so a Talk the host aborts (the ROM probes
 // during its SRQ scan but never fetches the reply) re-presents them.
 static void prepare_kbd_reply(adb_t *adb) {
     unsigned avail = ring_count(&adb->kbd_queue);
+    if (avail > 1 && button_change_splits_keys(adb))
+        avail = 1;
     adb->kbd_peeked = (uint8_t)(avail < 2 ? avail : 2);
     adb->reply_buf[0] = avail > 0 ? ring_at(&adb->kbd_queue, 0) : KBD_NO_KEY;
     // Pad with 0xFF if only one key is queued; otherwise deliver the second
@@ -493,33 +544,58 @@ static void prepare_kbd_reply(adb_t *adb) {
     adb->reply_len = 2;
 }
 
+// The deltas one report can carry on an axis: 7-bit signed, or 13-bit once
+// an extended-mouse driver has identified the device
+static void mouse_delta_range(const adb_t *adb, int *lo, int *hi) {
+    bool wide = adb->mouse.handler == MOUSE_HANDLER_ID_EXTENDED && adb->mouse_ext_identified;
+    *lo = wide ? -MOUSE_EXT_DELTA_MAX - 1 : -64;
+    *hi = wide ? MOUSE_EXT_DELTA_MAX : 63;
+}
+
+// True when a button change that comes with motion (dx, dy) can go in the
+// next report: everything before it, the motion still accumulated, must fit
+// there too.  With no motion left before it, it always can.
+static bool mouse_change_fits(const adb_t *adb, int dx, int dy) {
+    if (adb->mouse_dx == 0 && adb->mouse_dy == 0)
+        return true;
+    int lo, hi;
+    mouse_delta_range(adb, &lo, &hi);
+    int x = adb->mouse_dx + dx, y = adb->mouse_dy + dy;
+    return x >= lo && x <= hi && y >= lo && y <= hi;
+}
+
+// Take from the queue what the next report can carry: motion up to the next
+// button change, and that change once the motion before it fits beside it.
+static void mouse_queue_advance(adb_t *adb) {
+    while (!adb->mouse_button_unreported && !ring_empty(&adb->mouse_queue)) {
+        struct adb_mouse_ev ev = ring_at(&adb->mouse_queue, 0);
+        if (ev.change) {
+            if (!mouse_change_fits(adb, ev.dx, ev.dy))
+                return;
+            adb->mouse_button = ev.button;
+            adb->mouse_button_unreported = true;
+            adb->mouse_button_keys_ahead = ev.keys_ahead;
+        }
+        adb->mouse_dx += ev.dx;
+        adb->mouse_dy += ev.dy;
+        ring_drop(&adb->mouse_queue);
+    }
+}
+
 // Populates reply_buf with Mouse Register 0 data.
 // Only the portion of the delta the report can carry is consumed -- 7-bit
 // signed, or 13-bit once an extended-mouse driver has identified the device
 // -- and the remainder stays in the accumulator for subsequent polls.
 static void prepare_mouse_reply(adb_t *adb) {
-    // The last report carried the button's level: the next queued event, if
-    // any, is what this report says
-    if (!adb->mouse_button_unreported && !ring_empty(&adb->mouse_queue)) {
-        struct adb_mouse_ev ev = ring_at(&adb->mouse_queue, 0);
-        adb->mouse_button_unreported = ev.button != adb->mouse_button;
-        adb->mouse_button = ev.button;
-        adb->mouse_dx += ev.dx;
-        adb->mouse_dy += ev.dy;
-        ring_drop(&adb->mouse_queue);
-    }
+    mouse_queue_advance(adb);
     adb->mouse_reply_unreported = adb->mouse_button_unreported;
     adb->mouse_button_unreported = false;
 
     bool ext = adb->mouse.handler == MOUSE_HANDLER_ID_EXTENDED;
-    int remain_dy, remain_dx, dy, dx;
-    if (ext && adb->mouse_ext_identified) {
-        dy = input_clamp_delta(adb->mouse_dy, -MOUSE_EXT_DELTA_MAX - 1, MOUSE_EXT_DELTA_MAX, &remain_dy);
-        dx = input_clamp_delta(adb->mouse_dx, -MOUSE_EXT_DELTA_MAX - 1, MOUSE_EXT_DELTA_MAX, &remain_dx);
-    } else {
-        dy = clamp_delta(adb->mouse_dy, &remain_dy);
-        dx = clamp_delta(adb->mouse_dx, &remain_dx);
-    }
+    int lo, hi, remain_dy, remain_dx;
+    mouse_delta_range(adb, &lo, &hi);
+    int dy = input_clamp_delta(adb->mouse_dy, lo, hi, &remain_dy);
+    int dx = input_clamp_delta(adb->mouse_dx, lo, hi, &remain_dx);
 
     // Byte 1: bit 7 = button (1=up, 0=down); bits 6-0 = signed Y delta
     uint8_t btn_bit = adb->mouse_button ? 0x00 : 0x80; // active-low button
@@ -950,28 +1026,45 @@ static bool mouse_latest_button(const adb_t *adb) {
 // Records a host mouse event: updates accumulated deltas and current button
 // state.  Deltas are reset to zero after each Talk R0 reply is delivered.
 //
-// A button change the host has not yet polled holds the line: what comes
-// after it waits in mouse_queue and is reported one event per Talk R0, so a
-// click shorter than the poll interval reaches the guest as a press report
-// and then a release report, as a real mouse's would -- its microcontroller
-// reports every transition.  With the single state alone, a release before
-// the next poll overwrote the press and the click never happened.
+// A report says one button level and one motion, so what the host did in
+// order stays in order only if a change and the motion around it are kept
+// apart.  A button change the guest has not yet polled holds the line: what
+// comes after it waits in mouse_queue, so a click shorter than the poll
+// interval reaches the guest as a press report and then a release report,
+// and the pointer does not leave before the button does.  A change also waits
+// for the motion before it when that takes more than one report: reported at
+// once, the press would land where the pointer was on the way.
+//
+// A real mouse needs none of this, because a hand is slow next to the host's
+// ~11 ms poll.  Here the guest's time can run much slower than the hand's
+// (a loaded host, a logpoint armed), and one guest poll then spans many host
+// events.
 void adb_mouse_event(adb_t *adb, bool button, int dx, int dy) {
     LOG_OBJ(adb->bus_object, 4, "adb_mouse_event: button=%d dx=%d dy=%d", button, dx, dy);
 
     bool button_changed = (button != mouse_latest_button(adb));
-    if (!ring_empty(&adb->mouse_queue) || (button_changed && adb->mouse_button_unreported)) {
-        if (!ring_empty(&adb->mouse_queue) && (!button_changed || ring_full(&adb->mouse_queue))) {
-            // Same level (or no room): more motion for the newest event
-            struct adb_mouse_ev *tail = &ring_back(&adb->mouse_queue);
-            tail->button = button;
+    if (!button_changed && dx == 0 && dy == 0)
+        return; // nothing new
+    uint8_t keys = (uint8_t)ring_count(&adb->kbd_queue);
+    if (!ring_empty(&adb->mouse_queue) || adb->mouse_button_unreported ||
+        (button_changed && !mouse_change_fits(adb, dx, dy))) {
+        struct adb_mouse_ev *tail = ring_empty(&adb->mouse_queue) ? NULL : &ring_back(&adb->mouse_queue);
+        if (tail && (ring_full(&adb->mouse_queue) || (!button_changed && !tail->change))) {
+            // More motion for the newest event -- or no room, and the newest
+            // event ends at this level
+            if (button_changed) {
+                tail->button = button;
+                tail->change = true;
+                tail->keys_ahead = keys;
+            }
             tail->dx += dx;
             tail->dy += dy;
         } else {
-            (void)ring_push(&adb->mouse_queue, ((struct adb_mouse_ev){.button = button, .dx = dx, .dy = dy}));
+            (void)ring_push(&adb->mouse_queue,
+                            ((struct adb_mouse_ev){
+                                .button = button, .change = button_changed, .keys_ahead = keys, .dx = dx, .dy = dy}));
         }
-        LOG_OBJ(adb->bus_object, 4, "adb_mouse_event: queued behind an unreported button change (%u waiting)",
-                ring_count(&adb->mouse_queue));
+        LOG_OBJ(adb->bus_object, 4, "adb_mouse_event: queued (%u waiting)", ring_count(&adb->mouse_queue));
         adb->mouse_data_pending = true;
         device_data_arrived(adb);
         return;
@@ -980,14 +1073,14 @@ void adb_mouse_event(adb_t *adb, bool button, int dx, int dy) {
     adb->mouse_button = button;
     adb->mouse_dx += dx;
     adb->mouse_dy += dy;
-    if (button_changed)
+    if (button_changed) {
         adb->mouse_button_unreported = true;
+        adb->mouse_button_keys_ahead = keys;
+    }
 
     // Motion or a button change is new data: the transceiver hears it
-    if (dx != 0 || dy != 0 || button_changed) {
-        adb->mouse_data_pending = true;
-        device_data_arrived(adb);
-    }
+    adb->mouse_data_pending = true;
+    device_data_arrived(adb);
 }
 
 bool adb_has_data(const adb_t *adb) {

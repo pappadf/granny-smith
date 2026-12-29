@@ -484,6 +484,15 @@ static int autopoll_pick(const adb_t *adb, uint16_t enable_mask, uint8_t mru_in)
     // Honouring the SRQ clause matters, and is not pedantry: without it the
     // rule is "re-poll the MRU device", and a mouse in continuous motion
     // always has data, so typing while dragging would never be delivered.
+    // A key and a button change waiting together, both free to be heard: the
+    // one the user made first (adb_next_input).  On a real bus they hardly
+    // ever wait together, and the clauses below would then tell them in an
+    // order that has nothing to do with the user's.
+    int next = adb_next_input(adb);
+    if (next >= 0 && autopoll_addr_enabled(enable_mask, (uint8_t)next) &&
+        (next == mru || !adb_device_has_data(adb, mru) || adb_srq_from(adb, (uint8_t)next)))
+        return next;
+
     if (autopoll_addr_enabled(enable_mask, mru) && adb_device_has_data(adb, mru) && !adb_srq(adb, enable_mask, mru))
         return mru; // Clause 1: the MRU device, and nobody else is asking.
 

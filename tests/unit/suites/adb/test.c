@@ -587,15 +587,15 @@ TEST(test_a_click_between_polls_is_two_reports) {
     teardown(adb);
 }
 
-// Motion that follows a queued release travels with the release, and a
-// double click between polls is four reports in order.
+// Motion that follows a queued release is told after it, and a double click
+// between polls is four button reports in order.
 TEST(test_queued_events_keep_their_order_and_motion) {
     adb_t *adb = setup();
     uint8_t r0[8];
 
     adb_mouse_event(adb, true, 0, 0);
     adb_mouse_event(adb, false, 0, 0);
-    adb_mouse_event(adb, false, 2, 0); // same level: merges into the release
+    adb_mouse_event(adb, false, 2, 0);
     adb_mouse_event(adb, true, 0, 0);
     adb_mouse_event(adb, false, 0, 0);
     ASSERT_TRUE(talk_r0(adb, 3, r0));
@@ -603,14 +603,96 @@ TEST(test_queued_events_keep_their_order_and_motion) {
     ASSERT_EQ_INT(0x80, r0[1]);
     ASSERT_TRUE(talk_r0(adb, 3, r0));
     ASSERT_EQ_INT(0x80, r0[0]);
-    ASSERT_EQ_INT(0x82, r0[1]); // the release carries dx +2
+    ASSERT_EQ_INT(0x80, r0[1]); // the button went up before the pointer moved
     ASSERT_TRUE(talk_r0(adb, 3, r0));
     ASSERT_EQ_INT(0x00, r0[0]);
+    ASSERT_EQ_INT(0x82, r0[1]); // dx +2, then the second press: both fit one report
     ASSERT_TRUE(talk_r0(adb, 3, r0));
     ASSERT_EQ_INT(0x80, r0[0]);
     ASSERT_TRUE(!talk_r0(adb, 3, r0));
 
     teardown(adb);
+}
+
+// The pointer moved further than one report carries, then clicked, all before
+// a Talk: the press waits until the pointer has arrived, and the release says
+// nothing of the motion that follows it.
+TEST(test_a_click_lands_where_the_pointer_went) {
+    adb_t *adb = setup();
+    uint8_t r0[8];
+
+    adb_mouse_event(adb, false, 100, 0);
+    adb_mouse_event(adb, false, 50, -5);
+    adb_mouse_event(adb, true, 0, 0);
+    adb_mouse_event(adb, false, 0, 0);
+    adb_mouse_event(adb, false, 40, 0); // and away again
+    int x = 0, press_x = -1, release_x = -1;
+    bool down = false;
+    while (talk_r0(adb, 3, r0)) {
+        x += (r0[1] & 0x40) ? (r0[1] & 0x7F) - 0x80 : (r0[1] & 0x7F);
+        bool now = !(r0[0] & 0x80);
+        if (now && !down)
+            press_x = x;
+        if (!now && down)
+            release_x = x;
+        down = now;
+    }
+    ASSERT_EQ_INT(150, press_x);
+    ASSERT_EQ_INT(150, release_x);
+    ASSERT_EQ_INT(190, x);
+
+    teardown(adb);
+}
+
+// Run auto-polls until the bus is quiet, writing each key code and button
+// change to `out` in the order the host reads them ('v' button down, '^' up).
+static void poll_all(adb_t *adb, char *out, size_t cap) {
+    uint8_t cmd, r[8];
+    int n = 0;
+    bool down = false;
+    size_t len = 0;
+    out[0] = 0;
+    while (adb_autopoll_next(adb, 0, &s_mru, &cmd, r, &n)) {
+        if (cmd == TALK_R0(2)) {
+            for (int i = 0; i < 2; i++)
+                if (r[i] != 0xFF)
+                    len += (size_t)snprintf(out + len, cap - len, "%02X ", r[i]);
+        } else if (down != !(r[0] & 0x80)) {
+            down = !down;
+            len += (size_t)snprintf(out + len, cap - len, down ? "v " : "^ ");
+        }
+    }
+}
+
+// Command down, click, Command up, all before a poll: the guest must read
+// them in that order whichever device it polled last.
+TEST(test_keys_and_clicks_keep_the_users_order) {
+    char got[128];
+    for (int last = 2; last <= 3; last++) {
+        adb_t *adb = setup();
+        s_mru = (uint8_t)last;
+        adb_keyboard_event(adb, key_down, 0x37);
+        adb_mouse_event(adb, true, 0, 0);
+        adb_mouse_event(adb, false, 0, 0);
+        adb_keyboard_event(adb, key_up, 0x37);
+        poll_all(adb, got, sizeof got);
+        ASSERT_TRUE(strcmp(got, "37 v ^ B7 ") == 0);
+
+        // The click first, then two chords, then a click a long way off
+        s_mru = (uint8_t)last;
+        adb_mouse_event(adb, true, 0, 0);
+        adb_mouse_event(adb, false, 0, 0);
+        adb_keyboard_event(adb, key_down, 0x37);
+        adb_keyboard_event(adb, key_down, 0x02);
+        adb_keyboard_event(adb, key_up, 0x02);
+        adb_keyboard_event(adb, key_up, 0x37);
+        adb_mouse_event(adb, false, 300, 0);
+        adb_mouse_event(adb, true, 0, 0);
+        adb_mouse_event(adb, false, 0, 0);
+        poll_all(adb, got, sizeof got);
+        ASSERT_TRUE(strcmp(got, "v ^ 37 02 82 B7 v ^ ") == 0);
+        teardown(adb);
+    }
 }
 
 // A Flush drops the queued input but the switch ends where the last queued
@@ -837,6 +919,8 @@ int main(void) {
     RUN(test_a_held_button_is_reported_once);
     RUN(test_a_click_between_polls_is_two_reports);
     RUN(test_queued_events_keep_their_order_and_motion);
+    RUN(test_a_click_lands_where_the_pointer_went);
+    RUN(test_keys_and_clicks_keep_the_users_order);
     RUN(test_a_flush_keeps_the_last_queued_level);
     RUN(test_an_aborted_register_talk_does_not_make_the_mouse_answer);
     RUN(test_an_aborted_mouse_talk_re_presents_its_report);
