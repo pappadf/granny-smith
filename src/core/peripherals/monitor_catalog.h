@@ -26,9 +26,8 @@ typedef struct monitor_catalog_entry {
     uint32_t height;
     bool grays; // a monochrome display: depths read "grays", not "colors"
     // The monitor's response curve (crt_response.h, display_t::crt_response):
-    // its own, whatever drives it.  NULL is the identity: the 13" RGB, every
-    // monitor Apple's drivers give the same table, and those whose default
-    // table is not settled.
+    // its own, whatever drives it.  NULL is the identity: the 13" RGB and
+    // every monitor Apple's drivers give the same table.
     const uint8_t (*response)[256];
 } monitor_catalog_entry_t;
 

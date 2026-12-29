@@ -25,6 +25,8 @@ static const uint8_t k_mac_std[LEVELS] = {0x00, 0x27, 0x3F, 0x54, 0x66, 0x77, 0x
                                           0xA5, 0xB3, 0xC0, 0xCD, 0xDA, 0xE7, 0xF3, 0xFF};
 static const uint8_t k_mac_rgb[LEVELS] = {0x05, 0x1C, 0x33, 0x48, 0x5B, 0x6D, 0x7D, 0x8E,
                                           0x9D, 0xAC, 0xBA, 0xC9, 0xD6, 0xE4, 0xF1, 0xFF};
+static const uint8_t k_mac_gray[LEVELS] = {0x00, 0x41, 0x57, 0x6A, 0x7A, 0x89, 0x97, 0xA3,
+                                           0xB0, 0xBC, 0xC7, 0xD3, 0xDE, 0xE8, 0xF4, 0xFF};
 static const uint8_t k_page_white[3][LEVELS] = {
     {0x00, 0x22, 0x44, 0x54, 0x65, 0x75, 0x85, 0x94, 0xA3, 0xB1, 0xBE, 0xCB, 0xD8, 0xE5, 0xF2, 0xFF},
     {0x00, 0x2C, 0x44, 0x54, 0x65, 0x74, 0x84, 0x92, 0x9F, 0xAC, 0xB9, 0xC6, 0xD2, 0xDE, 0xEB, 0xF7},
@@ -53,12 +55,24 @@ TEST(page_white_is_neutral_on_the_16_and_21_inch) {
     }
 }
 
-// Mac RGB undone on the built-in 10" screen
-TEST(mac_rgb_is_neutral_on_the_built_in_10_inch) {
-    const monitor_catalog_entry_t *e = monitor_catalog_find("compact_10in_color");
-    ASSERT_TRUE(e && e->response);
-    for (int c = 0; c < 3; c++)
-        check_neutral(e->response, c, k_mac_rgb);
+// Mac RGB undone on the built-in 10" screen and the 12" RGB, Mac Gray on the
+// two large monochrome displays
+TEST(the_single_channel_tables_are_neutral_on_their_monitors) {
+    static const struct {
+        const char *id;
+        const uint8_t *table;
+    } rows[] = {
+        {"compact_10in_color", k_mac_rgb },
+        {"12in_rgb",           k_mac_rgb },
+        {"15in_portrait",      k_mac_gray},
+        {"21in_mono",          k_mac_gray},
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+        const monitor_catalog_entry_t *e = monitor_catalog_find(rows[i].id);
+        ASSERT_TRUE(e && e->response);
+        for (int c = 0; c < 3; c++)
+            check_neutral(e->response, c, rows[i].table);
+    }
 }
 
 // No curve runs backwards: a brighter byte is never shown darker
@@ -105,7 +119,7 @@ TEST(the_response_applies_behind_the_dac_table) {
 
 int main(void) {
     RUN(page_white_is_neutral_on_the_16_and_21_inch);
-    RUN(mac_rgb_is_neutral_on_the_built_in_10_inch);
+    RUN(the_single_channel_tables_are_neutral_on_their_monitors);
     RUN(responses_are_monotonic);
     RUN(a_display_takes_its_monitors_response);
     RUN(the_response_applies_behind_the_dac_table);

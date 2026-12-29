@@ -39,7 +39,14 @@
 // tint shows in the grays below it.
 extern const uint8_t crt_response_page_white[3][256];
 
-// The inverse of "Mac RGB Gamma": the built-in 10" colour screen.
+// The inverse of "Mac RGB Gamma": the built-in 10" colour screen and the 12" RGB
+// display.  The IIci's, IIfx's and IIsi's ROMs load Mac Std for the 12" RGB; on
+// those it is a little dark in the midtones.
 extern const uint8_t crt_response_mac_rgb[3][256];
+
+// The inverse of "Mac Gray Gamma": the 15" Portrait and the 21" two-page
+// monochrome displays.  The PCI Power Macintosh ROMs load a table of that name
+// that holds Mac RGB's bytes; on those the midtones are darker.
+extern const uint8_t crt_response_mac_gray[3][256];
 
 #endif // GS_PERIPHERALS_CRT_RESPONSE_H

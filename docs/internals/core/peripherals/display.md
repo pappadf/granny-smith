@@ -126,10 +126,12 @@ monitor's response as its inverse:
   machines and cards) therefore show these two bluish until Page-White is
   chosen. The curve saturates above Page-White's own white, so full white
   stays white and the tint is in the grays and colours below it.
-- **Built-in 10" colour screen**: the inverse of `Mac RGB Gamma`
-  (`crt_response_mac_rgb`).
-- **12" RGB, 15" Portrait and 21" monochrome**: Apple's ROMs disagree about the
-  default table, no reference is chosen, and the response is the identity.
+- **Built-in 10" colour screen and 12" RGB**: the inverse of `Mac RGB Gamma`
+  (`crt_response_mac_rgb`). The IIci's, IIfx's and IIsi's ROMs load
+  `Mac Std Gamma` for the 12" RGB, whose midtones are a little dark there.
+- **15" Portrait and 21" two-page monochrome**: the inverse of `Mac Gray Gamma`
+  (`crt_response_mac_gray`). The PCI Power Macintosh ROMs load Mac RGB's bytes
+  under that name, so the midtones are darker there.
 - **Televisions**: the AV and Power Macintosh ROMs' default is `Mac Std Gamma`;
   the identity.
 
