@@ -39,6 +39,7 @@
 #include "log.h"
 #include "memory.h"
 #include "memory_iface_sized.h"
+#include "monitor_catalog.h"
 #include "nubus.h"
 #include "object.h"
 #include "scheduler.h"
@@ -52,13 +53,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "display_card_824gc_config.h"
 #include "display_card_824gc_priv.h"
 
 LOG_USE_SHARED(mdc);
 
 static pixel_format_t format_for_bpp(int bpp); // fwd (video-mode section)
 static void gc_apply_response(display_card_824gc_priv_t *p); // fwd (bus side)
-static uint32_t gc_config_row_bytes(const struct gc_config *c, int bpp); // fwd (monitor configurations)
+static uint32_t gc_row_bytes(const display_card_824gc_priv_t *p, int bpp); // fwd (monitor configurations)
+static void gc_apply_crtc(display_card_824gc_priv_t *p); // fwd (monitor configurations)
 
 // === Accelerator: bring-up state machine ====================================
 
@@ -424,12 +427,7 @@ static bool gc_vidcomm_depth_ok(uint32_t bpp) {
 // request the DRAM cannot back; setting bits and stride directly would let
 // the renderer (and this card's own drawing engine) read and write past the
 // DRAM.
-//
-// Before the GC OS has booted, the record's page still holds downloaded
-// firmware bytes (stored, never run), so a GO pattern there that does not
-// decode as a mode change is left alone (`booted` false): only the substitute
-// ROM's driver, which has no firmware to boot, publishes a real request then.
-static void gc_vidcomm(display_card_824gc_priv_t *p, bool booted) {
+static void gc_vidcomm(display_card_824gc_priv_t *p) {
     uint32_t vc = GC824_DRAM_VIDCOMM;
     uint32_t fbbase = dram_be32(p, vc + GC824_VC_FBBASE);
     uint32_t rowbytes = dram_be32(p, vc + GC824_VC_ROWBYTES);
@@ -438,8 +436,6 @@ static void gc_vidcomm(display_card_824gc_priv_t *p, bool booted) {
     uint32_t fboff = fbbase & 0x0FFFFFFFu; // card-local
     bool decodes = fboff >= GC824_DRAM_OFFSET && fboff - GC824_DRAM_OFFSET < GC824_DRAM_SIZE && rowbytes >= 8 &&
                    rowbytes <= 8192 && scanlines >= 1 && scanlines <= 2048 && gc_vidcomm_depth_ok(bpp);
-    if (!decodes && !booted)
-        return;
     dram_set_be32(p, vc + GC824_VC_GO, 0); // consume the request
     if (decodes) {
         int b = (bpp == 24) ? 32 : (int)bpp; // programMode folds 32 -> 24
@@ -471,16 +467,15 @@ static void gc_vidcomm(display_card_824gc_priv_t *p, bool booted) {
 // react.  Writes may be byte/word/long; the driver issues these as MOVE.L, so
 // reading the full longword back is robust.
 static void gc_check_triggers(display_card_824gc_priv_t *p) {
-    // VidComm mode-change request (geometry published + go raised).  Also
-    // before the boot handshake: the substitute ROM's driver changes depth
-    // this way and never boots the GC OS.
-    if (dram_be32(p, GC824_DRAM_VIDCOMM + GC824_VC_GO) == 0x80000000u)
-        gc_vidcomm(p, p->booted);
     if (!p->booted) {
         if (dram_be32(p, GC824_DRAM_PUBLICIN + GC824_PI_MAGIC) == GC824_BOOT_MAGIC)
             gc_boot(p);
         return;
     }
+    // VidComm mode-change request (geometry published + go raised).  The GC
+    // OS's: until it has booted, the record's page holds downloaded firmware.
+    if (dram_be32(p, GC824_DRAM_VIDCOMM + GC824_VC_GO) == 0x80000000u)
+        gc_vidcomm(p);
     // Arm: reply-mailbox address + arm magic.
     if (!p->armed && dram_be32(p, GC824_DRAM_CB + GC824_CB_STATUS) == GC824_ARM_MAGIC) {
         p->armed = true;
@@ -576,7 +571,8 @@ static inline uint32_t reg_narrow(uint32_t v, unsigned width) {
 // Which monitor: the one on the connector, by its row's sense code, and for
 // code 7 its extended code (Apple's: $2D the 16", $14 the NTSC encoder, $00
 // the PAL encoder).  PrimaryInit maps the reading to the configuration it
-// boots (gc_configs).  No monitor reads code 7, extended $3F: no display.
+// boots (display_card_824gc_config.c).  No monitor reads code 7, extended
+// $3F: no display.
 // .GraphAccel's start-up check reads the undriven lines too.
 static bool gc_sense_line(display_card_824gc_priv_t *p, uint32_t reg) {
     int line = reg == GC824_REG_ALIVE_C ? 2 : reg == GC824_REG_ALIVE_B ? 1 : 0; // $44 / $48 / $4C
@@ -720,10 +716,11 @@ static uint32_t gc_read(display_card_824gc_priv_t *p, uint32_t phys, unsigned wi
 
 // Put the monitor's response on the display for the format it now scans.  The
 // direct modes send the frame buffer's bytes past the CLUT in this model, so
-// they do not carry the driver's correction and there is nothing to invert.
+// they do not carry the driver's correction and there is nothing to invert;
+// nor does the substitute ROM's driver, whose gamma table is the identity.
 static void gc_apply_response(display_card_824gc_priv_t *p) {
     bool indexed = p->display.format != PIXEL_16BPP_555 && p->display.format != PIXEL_32BPP_XRGB;
-    const uint8_t(*r)[256] = p->monitor && indexed ? p->monitor->crt_response : NULL;
+    const uint8_t(*r)[256] = p->monitor && indexed && !p->substitute ? p->monitor->crt_response : NULL;
     if (p->display.crt_response == r)
         return;
     p->display.crt_response = r;
@@ -763,8 +760,8 @@ static void gc_write_pcbr0(display_card_824gc_priv_t *p, uint8_t v) {
     if (p->display.format == f)
         return;
     p->display.format = f;
-    display_set_scanout(&p->display, p->dram, GC824_DRAM_SIZE, p->fb_offset, gc_config_row_bytes(p->config, bpp),
-                        p->mon_w, p->jmfb.raster_h, p->blank, GC824_DRAM_SIZE);
+    display_set_scanout(&p->display, p->dram, GC824_DRAM_SIZE, p->fb_offset, gc_row_bytes(p, bpp), p->mon_w,
+                        p->jmfb.raster_h, p->blank, GC824_DRAM_SIZE);
     p->display.shape_dirty = true;
     gc_apply_response(p);
     display_mark_dirty(&p->display);
@@ -815,10 +812,16 @@ static void gc_write(display_card_824gc_priv_t *p, uint32_t phys, uint32_t val, 
             // number of calls, so a free-running frame counter loses the
             // frame boundary and a misframed heartbeat reads as "stop".
             p->risc_cmd_shift = (uint16_t)((p->risc_cmd_shift << 1) | ((val >> 31) & 1u));
+        } else if (cl >= GC824_REG_CRTC && cl < GC824_REG_CRTC + 4 * GC824_CRTC_VBL_CTL) {
+            // The strobe that follows a register's frame: PrimaryInit clears
+            // the cell, the driver stores the shift register's echo in it.
+            p->crtc[(cl - GC824_REG_CRTC) / 4] = p->risc_cmd_shift & 0xFFFu;
         } else if (cl == GC824_REG_VBL_CTL) {
             // The latch strobe (CLR.L) that follows every command frame:
             // the last 12 bits shifted in are the command.
             uint16_t cmd = p->risc_cmd_shift & 0xFFFu;
+            p->crtc[GC824_CRTC_VBL_CTL] = cmd;
+            gc_apply_crtc(p); // the last register of a set
             if (cmd == 1) {
                 if (!p->vbl_enabled)
                     LOG_OBJ(p->card->object, 2, "8*24 GC: RISC serial command 1 (run) -> slot VBL on");
@@ -829,7 +832,7 @@ static void gc_write(display_card_824gc_priv_t *p, uint32_t phys, uint32_t val, 
                 p->vbl_enabled = false;
                 nubus_deassert_irq(p->card);
             } else {
-                // 0 and the CRTC words of loadCRTCandCLUT: no VBL effect
+                // 0 (loadCRTCandCLUT stops the CRTC to load it): no VBL effect
                 LOG_OBJ(p->card->object, 3, "8*24 GC: RISC serial command $%03x", cmd);
             }
         } else if (cl == GC824_REG_VBL_ACK) {
@@ -855,7 +858,9 @@ static void gc_write(display_card_824gc_priv_t *p, uint32_t phys, uint32_t val, 
             uint8_t idx;
             if (ramdac_seq_write(&p->acdc, (uint8_t)(val & 0xFFu), &idx)) {
                 const uint8_t *c = p->acdc.pending;
-                p->clut[idx] = (rgba8_t){c[0], c[1], c[2], 255};
+                // A monochrome monitor is wired to the blue output alone, and
+                // the video driver sends it the gray there with red and green 0
+                p->clut[idx] = p->mono ? (rgba8_t){c[2], c[2], c[2], 255} : (rgba8_t){c[0], c[1], c[2], 255};
                 p->display.clut_dirty = true;
             }
         }
@@ -890,44 +895,44 @@ MEMORY_IFACE_SIZED(s_gc824_mem_iface, gc_reg_ctx_t, gc824_io_read, gc824_io_writ
 
 static const nubus_monitor_t display_card_824gc_monitors[]; // fwd
 
-// The card's monitor configurations, as its declaration ROM declares them
-// (the 32-bit `$Ax` family, which the frame buffer in DRAM is): which
-// configuration PrimaryInit boots for a monitor, where that configuration's
-// frame buffer sits in DRAM and its row bytes at 1, 2, 4, 8, 16 and 32 bpp
-// (0: no such mode).  PrimaryInit reads the sense lines ($1CF6): codes 1, 2,
-// 3, 4 and 6 are their own configurations, code 0 (the 21" RGB) is 7, and
-// code 7 runs the extended probe ($243C): $2D (the 16") is 5, $14 (the NTSC
-// encoder) 4, $00 and $30 (the PAL encoder) 0.  Code 5 (the RGB Portrait)
-// and any other extended code take a fixed fallback block this model does
-// not offer.  The NTSC and PAL encoders' full-frame modes (configurations
-// $C and 8) are the same monitors' alternates, chosen in Monitors.
-typedef struct gc_config {
-    uint8_t config;
-    uint32_t fb_offset;
-    uint16_t row_bytes[6]; // 1, 2, 4, 8, 16, 32 bpp
-} gc_config_t;
-static const gc_config_t gc_configs[] = {
-    {0, 0x11400, {1024, 1024, 1024, 1024, 2560, 2560}}, // PAL encoder, 640 x 480 (underscan)
-    {1, 0x10000, {128, 256, 512, 1024, 0, 0}         }, // 15" Portrait, 640 x 870
-    {2, 0x10000, {64, 128, 256, 512, 1024, 2048}     }, // 12" RGB, 512 x 384
-    {3, 0x10000, {256, 512, 576, 1152, 0, 0}         }, // 21" two-page mono, 1152 x 870
-    {4, 0x11400, {1024, 1024, 1024, 1024, 1280, 2560}}, // NTSC encoder, 512 x 384 (underscan)
-    {5, 0x10000, {128, 256, 512, 1024, 1664, 0}      }, // 16" RGB, 832 x 624
-    {6, 0x10000, {128, 256, 320, 640, 1280, 2560}    }, // 13" RGB, 640 x 480
-    {7, 0x10000, {256, 512, 576, 1152, 0, 0}         }, // 21" RGB, 1152 x 870
-};
-
-// A monitor row's configuration: its sister byte's low three bits (the
-// config code PrimaryInit keeps in slot PRAM).  No monitor: the PAL one's.
-static const gc_config_t *gc_config_of(const nubus_monitor_t *m) {
-    unsigned c = m ? (m->srsrc_sister & 7u) : 0u;
-    return &gc_configs[c < sizeof gc_configs / sizeof gc_configs[0] ? c : 0];
+// The configuration PrimaryInit boots for a monitor row: its spID's.  No
+// monitor: the PAL encoder's, as good as any.
+static const gc824_config_t *gc_config_of(const nubus_monitor_t *m) {
+    const gc824_config_t *c = m ? gc824_config(m->srsrc_sister) : NULL;
+    return c ? c : gc824_config(0);
 }
 
-// A configuration's row bytes at `bpp` (1024 where it has no such depth).
-static uint32_t gc_config_row_bytes(const gc_config_t *c, int bpp) {
-    int i = bpp == 1 ? 0 : bpp == 2 ? 1 : bpp == 4 ? 2 : bpp == 8 ? 3 : bpp == 16 ? 4 : 5;
-    return c && c->row_bytes[i] ? c->row_bytes[i] : 1024u;
+// Give the display configuration `c`'s raster and frame buffer.
+static void gc_set_config(display_card_824gc_priv_t *p, const gc824_config_t *c) {
+    p->config = c;
+    p->config_code = c->code;
+    p->fb_offset = c->fb_offset;
+    p->mon_w = c->width;
+    p->jmfb.raster_h = c->height;
+}
+
+// The configuration's row bytes at `bpp` (1024 where it has no such depth).
+static uint32_t gc_row_bytes(const display_card_824gc_priv_t *p, int bpp) {
+    uint32_t rb = p->config ? gc824_config_row_bytes(p->config, bpp) : 0;
+    return rb ? rb : 1024u;
+}
+
+// The CRTC has a new set of registers: scan the raster they describe.  Of
+// what the CRTC holds only the active area matters here, and only an encoder
+// has two rasters (gc824_config_for_crtc); a monitor cannot lock to another's
+// timing, so other words change nothing.
+static void gc_apply_crtc(display_card_824gc_priv_t *p) {
+    const gc824_config_t *c =
+        gc824_config_for_crtc(p->config_code, p->crtc[GC824_CRTC_HACTIVE], p->crtc[GC824_CRTC_VACTIVE]);
+    if (!c || c == p->config)
+        return;
+    gc_set_config(p, c);
+    display_set_scanout(&p->display, p->dram, GC824_DRAM_SIZE, p->fb_offset,
+                        gc_row_bytes(p, (int)display_bpp(p->display.format)), p->mon_w, p->jmfb.raster_h, p->blank,
+                        GC824_DRAM_SIZE);
+    p->display.shape_dirty = true;
+    display_mark_dirty(&p->display);
+    LOG_OBJ(p->card->object, 2, "8*24 GC: CRTC raster %ux%u", p->mon_w, p->jmfb.raster_h);
 }
 
 static pixel_format_t format_for_bpp(int bpp) {
@@ -956,12 +961,15 @@ static pixel_format_t format_for_bpp(int bpp) {
 // memory-map regions persist across a warm reset — only the externally visible
 // state resets, as the /RESET pin does in silicon.
 static void set_poweron_defaults(display_card_824gc_priv_t *p) {
+    // The connected monitor's configuration, and an unloaded CRTC
+    gc_set_config(p, gc_config_of(p->monitor));
+    memset(p->crtc, 0, sizeof p->crtc);
     // JMFB display defaults: power up at 1 bpp (the video driver switches
     // depth via CLUTPBCR at boot; jmfb convention).
     p->jmfb.sw_ic = JMFB_SWIC_VINT_DISABLE; // VBL IRQ masked until installed
     p->jmfb.csr = 0;
     p->jmfb.video_base = 0xA00 / 32; // $A00 byte offset (driver convention)
-    p->jmfb.row_words = p->display.width ? (uint16_t)(p->display.width / 32u) : (640u / 32u);
+    p->jmfb.row_words = (uint16_t)(p->mon_w / 32u);
     ramdac_seq_init(&p->jmfb.clut_seq, 0);
     p->jmfb.clut_pbcr = 0;
     ramdac_seq_init(&p->acdc, 0);
@@ -972,23 +980,20 @@ static void set_poweron_defaults(display_card_824gc_priv_t *p) {
     // the monitor selects, at the depth the slot PRAM selects (the video_mode
     // seed wrote it; 1 bpp is the virgin default).  With 32-bit QuickDraw
     // present, its SecondaryInit puts the framebuffer in the super-slot DRAM
-    // aperture, at the configuration's offset and row bytes (gc_configs; for
+    // aperture, at the configuration's offset and row bytes (display_card_824gc_config.c; for
     // the PAL encoder's 640x480, ScrnBase = NuBus 0x9C011400 = p->dram +
-    // $11400, 1024 bytes a row at every indexed depth).  QuickDraw
-    // draws the entire Finder desktop there, so that is what the host display
-    // surfaces (NOT the standard-slot VRAM, which only holds the early
-    // "Welcome to Macintosh" startup screen).  The guest then programs the
+    // $11400, 1024 bytes a row at every indexed depth).  Until then, and for
+    // good under a system without it, QuickDraw reaches the same frame buffer
+    // through standard slot space (card_regions).  The guest then programs the
     // depth itself: through the ACDC until the GC OS is up (gc_write_pcbr0),
     // through VidComm after (gc_vidcomm).
     p->display.format = format_for_bpp(p->seeded_bpp ? p->seeded_bpp : 1);
     // The raster is the sensed monitor's, both axes (VidComm narrows only
     // the width, and only when rowBytes can't hold it).
-    p->display.width = p->mon_w ? p->mon_w : 640u;
-    p->display.height = p->jmfb.raster_h ? p->jmfb.raster_h : 480u;
-    // Row pitch: the configuration's at the boot depth.  The direct modes
-    // can never be the BOOT depth (the boot family stops at 8 bpp); they
-    // arrive at run time through VidComm.
-    p->display.stride = gc_config_row_bytes(p->config, p->seeded_bpp ? p->seeded_bpp : 1);
+    p->display.width = p->mon_w;
+    p->display.height = p->jmfb.raster_h;
+    // Row pitch: the configuration's at the boot depth.
+    p->display.stride = gc_row_bytes(p, p->seeded_bpp ? p->seeded_bpp : 1);
     p->display.bits = p->dram + p->fb_offset;
     // NOT blanked, deliberately.  Unlike every other source here the 8*24 GC's
     // framebuffer lives inside the accelerator's own DRAM, which the GC engine
@@ -1044,13 +1049,20 @@ static void card_regions(nubus_card_t *card, nubus_regions_t *rs) {
     // pointer reaches the card at that offset (gc_cb_pages).
     const uint32_t lo = GC_CB_PAGES_LO, hi = GC_CB_PAGES_HI;
     nubus_region_host(rs, "gc824_vram", p->vram, p->slot_base, lo, /*writable*/ true);
-    nubus_region_host(rs, "gc824_vram_hi", p->vram + hi, p->slot_base + hi, GC824_VRAM_SIZE - hi, /*writable*/ true);
+    nubus_region_host(rs, "gc824_vram_hi", p->vram + hi, p->slot_base + hi, GC824_STD_FB_OFFSET - hi,
+                      /*writable*/ true);
+    // From there on the space is the frame buffer the super-slot space also
+    // decodes: the ROM's 24-bit sResources declare it at the same offsets.
+    nubus_region_host(rs, "gc824_fb_std", p->dram + GC824_STD_FB_OFFSET, p->slot_base + GC824_STD_FB_OFFSET,
+                      GC824_DRAM_SIZE - GC824_STD_FB_OFFSET, /*writable*/ true);
     nubus_region_device(rs, p->slot_base + lo, hi - lo, "gc824_gcp_std", &s_gc824_mem_iface, &p->ctx_gcp_std);
     // The frame buffer again in the card's 1 MB window at slot offset $s00000
     // (nubus_minor_slot_base), where a 32-bit-mode access to a 24-bit-form
     // address ($Fss00000) lands, around the same window.
     nubus_region_alias_sized(rs, p->minor_base, p->slot_base, lo);
-    nubus_region_alias_sized(rs, p->minor_base + hi, p->slot_base + hi, NUBUS_MINOR_SLOT_SIZE - hi);
+    nubus_region_alias_sized(rs, p->minor_base + hi, p->slot_base + hi, GC824_STD_FB_OFFSET - hi);
+    nubus_region_alias_sized(rs, p->minor_base + GC824_STD_FB_OFFSET, p->slot_base + GC824_STD_FB_OFFSET,
+                             NUBUS_MINOR_SLOT_SIZE - GC824_STD_FB_OFFSET);
     nubus_region_host(rs, "gc824_declrom", card->declrom, p->slot_base + GC824_DECLROM_BUS_OFFSET,
                       GC824_DECLROM_BUS_SIZE, /*writable*/ false);
     nubus_region_device(rs, p->slot_base + GC824_JMFB_BLOCK_OFFSET, JMFB_WINDOW_SIZE, "gc824_jmfb_regs",
@@ -1138,13 +1150,10 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     const nubus_monitor_t *monitor = nubus_entry_monitor(&display_card_824gc_kind, opts);
     p->jmfb.sense_code = opts->sense;
     p->monitor = monitor;
-    p->config = gc_config_of(monitor);
-    p->fb_offset = p->config->fb_offset;
-    p->display.width = monitor ? monitor->width : 640;
-    p->jmfb.raster_h = monitor ? monitor->height : 480;
+    p->substitute = opts->substitute;
+    const monitor_catalog_entry_t *shown = monitor ? monitor_catalog_find(monitor->monitor) : NULL;
+    p->mono = shown && shown->grays;
     p->seeded_bpp = seeded_depth_bpp ? seeded_depth_bpp : 1;
-    p->display.height = p->jmfb.raster_h;
-    p->mon_w = p->display.width;
     set_poweron_defaults(p);
 
     card->priv = p;
@@ -1218,7 +1227,7 @@ static uint64_t card_frame_ns(nubus_card_t *card) {
 // The guest physical address of the first displayed byte, in whichever of
 // the card's two framebuffers is scanned: the accelerator's DRAM, which the
 // super-slot space decodes at GC824_DRAM_OFFSET (where 32-bit QuickDraw's
-// ScrnBase points), or the standard-slot VRAM the early boot screen uses.
+// ScrnBase points), or the VRAM behind the JMFB registers.
 // 0 while the blank is scanned.
 static uint64_t card_fb_base(nubus_card_t *card) {
     display_card_824gc_priv_t *p = card->priv;
@@ -1319,6 +1328,13 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     if (!p)
         return;
     GC824_CP_FIELDS(system_read_checkpoint_data, cp, p);
+    const gc824_config_t *config = gc824_config(p->config_code);
+    if (!config) {
+        LOG_OBJ(p->card->object, 0, "8*24 GC: checkpoint configuration $%X refused", p->config_code);
+        checkpoint_set_error(cp);
+        return;
+    }
+    gc_set_config(p, config);
 
     gc824_qd_restore(&p->qd, cp);
 
@@ -1368,15 +1384,15 @@ static const nubus_card_ops_t display_card_824gc_ops = {
 
 // === Factory + kind descriptor ==============================================
 
-// Seedable BOOT depths: the boot family stops at 8 bpp; the configurations'
-// 16 and 32 bpp modes are reached at run time through Monitors (cscSetMode →
-// VidComm), as on hardware.
+// The startup depths a mode can name: those of the 24-bit sResource family,
+// which a machine whose ROM has no 32-bit QuickDraw boots.  A configuration's
+// others (16 and 32 bpp) are chosen in Monitors.
 static const int display_card_824gc_depths[] = {1, 2, 4, 8, 0};
-// The 21" monitors' boot family stops at 4 bpp (the 1152 x 870 raster at
-// 8 bpp needs the 32-bit family's frame buffer); 8 bpp is a run-time mode.
+// The 21" monitors' stop at 4 bpp there: the 1152 x 870 raster at 8 bpp does
+// not fit standard slot space.
 static const int display_card_824gc_depths_21[] = {1, 2, 4, 0};
 // Every monitor the card drives, each the configuration PrimaryInit boots for
-// it (srsrc_sister: the config code in its low three bits, the `$Ax` family
+// it (srsrc_sister: the config code in its low four bits, the `$Ax` family
 // id, which the slot PRAM keeps).  Ids are prefixed "gc_" so they do not
 // collide with another card's when a slot entry's video_mode= names one.
 // The 13" RGB leads: the card's default monitor.
@@ -1440,6 +1456,18 @@ static const nubus_monitor_t display_card_824gc_monitors[] = {
      .srsrc_sister = 0xA4,
      .refresh_mhz = 59940,
      .vtotal = 525},
+    // An encoder's full frame, its alternate raster: the same connector, and
+    // the same code but for bit 3, which PrimaryInit takes from slot PRAM.
+    {.id = "gc_ntsc_full",
+     .monitor = "ntsc",
+     .width = 640,
+     .height = 480,
+     .depths = display_card_824gc_depths,
+     .sense_code = 7,
+     .ext_sense = 0x14,
+     .srsrc_sister = 0xAC,
+     .refresh_mhz = 59940,
+     .vtotal = 525},
     {.id = "gc_640x480",
      .monitor = "pal",
      .width = 640,
@@ -1453,6 +1481,16 @@ static const nubus_monitor_t display_card_824gc_monitors[] = {
      // and SecondaryInit rewrites the first to the `$Ax` id: a record seeded
      // with another id would lose its depth at the next restart.
      .srsrc_sister = 0xA0,
+     .refresh_mhz = 50000,
+     .vtotal = 625},
+    {.id = "gc_pal_full",
+     .monitor = "pal",
+     .width = 768,
+     .height = 576,
+     .depths = display_card_824gc_depths,
+     .sense_code = 7,
+     .ext_sense = 0x00,
+     .srsrc_sister = 0xA8,
      .refresh_mhz = 50000,
      .vtotal = 625},
     {0},
@@ -1564,22 +1602,6 @@ static const card_view_t display_card_824gc_views[] = {
     {0},
 };
 
-// The rows the substitute ROM carries: config 0 (640×480) only for now --
-// the 16" config rides the GC-OS VidComm channel and lands with the
-// extended-mode work.
-static const nubus_monitor_t display_card_824gc_substitute_monitors[] = {
-    {.id = "gc_640x480",
-     .monitor = "13in_rgb",
-     .width = 640,
-     .height = 480,
-     .depths = display_card_824gc_depths,
-     .sense_code = 6,
-     // The GS ROM's boot family id (low 3 bits = config 0); its
-     // PrimaryInit rewrites the sister bytes to this id.
-     .srsrc_sister = 0x80},
-    {0},
-};
-
 static bool startup_record(const slot_opts_t *e, uint8_t rec[8]);
 
 const nubus_card_kind_t display_card_824gc_kind = {
@@ -1591,7 +1613,6 @@ const nubus_card_kind_t display_card_824gc_kind = {
     .requires_vrom = true,
     .substitute = true,
     .monitors = display_card_824gc_monitors,
-    .substitute_monitors = display_card_824gc_substitute_monitors,
     .declrom_bus_size = GC824_DECLROM_BUS_SIZE,
     .gsvrom = GSVROM_MDCGC,
     .ops = &display_card_824gc_ops,
@@ -1607,14 +1628,12 @@ static bool video_mode_lookup(const char *id, const nubus_monitor_t **out_monito
 
 // The slot's startup-mode record: the sPRAMRec the Monitors control
 // panel saves -- BoardID $002C, savedMode (spDepth), and in bytes 3/4 the
-// monitor's CONFIG CODE rather than an sResource id (the row's
-// srsrc_sister; PrimaryInit compares its low 3 bits with the detected
-// configuration).
+// monitor's spID (the row's srsrc_sister), of which PrimaryInit compares
+// the low 3 bits, the config code, with the detected configuration.
 static bool startup_record(const slot_opts_t *e, uint8_t rec[8]) {
     const nubus_monitor_t *row = NULL;
     int depth = 0;
-    if (!e->video_mode[0] || !nubus_monitor_mode_lookup(nubus_kind_monitors(&display_card_824gc_kind, e->substitute),
-                                                        e->video_mode, &row, &depth))
+    if (!e->video_mode[0] || !video_mode_lookup(e->video_mode, &row, &depth))
         return false;
     uint8_t sp_depth = nubus_spdepth_for_bpp(depth, 0x83);
     const uint8_t r[8] = {0x00, 0x2C, sp_depth, row->srsrc_sister, row->srsrc_sister, 0, 0, 0};

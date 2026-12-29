@@ -22,7 +22,7 @@ The card's hardware reference page is
 | **Card kind** | `824gc` |
 | **vROM** | any of the three GC ROMs (v1.1 `341-0266`, v1.0, the alpha), found by content; or the substitute ROM |
 | **Accelerator** | simulated, not emulated: the firmware the driver downloads is stored, never run |
-| **Monitors** | every configuration the card's ROM boots: `gc_13in_rgb`, `gc_12in_rgb`, `gc_15in_bw` (Portrait), `gc_832x624` (16"), `gc_21in_rgb`, `gc_21in_mono` (two-page), `gc_ntsc` and `gc_640x480` (the PAL encoder's 640×480); the substitute ROM carries `gc_640x480` only |
+| **Monitors** | every configuration the card's ROM boots: `gc_13in_rgb`, `gc_12in_rgb`, `gc_15in_bw` (Portrait), `gc_832x624` (16"), `gc_21in_rgb`, `gc_21in_mono` (two-page), `gc_ntsc` and `gc_ntsc_full` (the NTSC encoder's 512×384 and 640×480), `gc_640x480` and `gc_pal_full` (the PAL encoder's 640×480 and 768×576); the substitute ROM carries the same |
 
 ## 1. Responsibilities & design
 
@@ -40,6 +40,7 @@ with the 8•24.
 | File | Holds |
 |---|---|
 | `src/core/peripherals/nubus/cards/display_card_824gc.c`, `.h`, `_priv.h` | the card: address map, monitors, bring-up, the RPC transport, the `gc` view, checkpoint |
+| `src/core/peripherals/nubus/cards/display_card_824gc_config.c`, `.h` | the display configurations: each one's raster, frame-buffer offset, row bytes per depth and CRTC words, one table for the card and the substitute ROM |
 | `src/core/peripherals/nubus/cards/display_card_824gc_qd.c`, `_qd.h` | the drawing engine: the DrawMultiObject interpreter, rasterizers, region clip, the pixel cores, the engine's life and checkpoint |
 | `src/core/peripherals/nubus/cards/display_card_824gc_blit.c` | func `$15` (StretchBits) |
 | `src/core/peripherals/nubus/cards/display_card_824gc_text.c` | text, func `$30` (ops `$67`/`$06`) |
@@ -51,8 +52,9 @@ with the 8•24.
 
 The card answers in two spaces.
 
-- **Standard slot space** (`$Fs000000`): the 2 MB VRAM the early boot screen
-  uses, the declaration ROM at the top, the JMFB register window at
+- **Standard slot space** (`$Fs000000`): the frame buffer, from `$10000` up
+  (the card's DRAM at the same offsets, §3.2), VRAM below it (the store the
+  JMFB registers address), the declaration ROM at the top, the JMFB register window at
   `$200000` (blocks 0-2 shared with the 8•24, the Endeavor block unanswered),
   and the frame buffer mirrored in the card's 1 MB window at `$s00000`
   (`nubus_minor_slot_base`).  The GCQD command-block window `gcp` (DRAM
@@ -89,18 +91,49 @@ The card answers its monitor-sense lines (`$44/$48/$4C`, bit 31) from the
 monitor on its connector: the row's 3-bit code, and for code 7 its extended
 code when PrimaryInit drives one line at a time (`gc_sense_line`).
 PrimaryInit maps the reading to a configuration and keeps its code in the
-slot PRAM (`$49`, low three bits): 13" RGB (code 6) 6, 12" RGB (2) 2,
-Portrait (1) 1, two-page (3) 3, 21" RGB (0) 7, 16" (7, extended `$2D`) 5,
-NTSC encoder (7, `$14`) 4, PAL encoder (7, `$00`) 0.  Each configuration
-puts its frame buffer at its own DRAM offset with its own row bytes per
-depth, as the ROM's 32-bit sResource family declares them (`gc_configs`;
-`$10000` and packed rows for the monitors, `$11400` and 1024-byte rows for
-the encoders); the model powers the display up there at the seeded depth.  The
-boot depths are the 24-bit family's (1-8 bpp; 1-4 on the 21" monitors);
-16 and 32 bpp, and 8 bpp on the 21", are run-time modes through VidComm.
-The clip and blit masks cover the largest raster (1152×870) and every walk
-is bounded by the live one.  `tests/integration/iicx-824gc-monitors` boots
-each to the Finder.
+slot PRAM (`$49`):
+
+| Monitor | Sense | Configuration | Raster | Depths |
+|---|---|---|---|---|
+| 13" RGB | 6 | 6 | 640×480 | 1-8, 16, 32 bpp |
+| 12" RGB | 2 | 2 | 512×384 | 1-8, 16, 32 |
+| 15" Portrait | 1 | 1 | 640×870 | 1-8 (grays) |
+| 16" RGB | 7, extended `$2D` | 5 | 832×624 | 1-8, 16 |
+| 21" RGB | 0 | 7 | 1152×870 | 1-8 |
+| 21" two-page | 3 | 3 | 1152×870 | 1-8 (grays) |
+| NTSC encoder | 7, extended `$14` | 4, or `$C` full frame | 512×384, or 640×480 | 1-8, 16, 32 |
+| PAL encoder | 7, extended `$00` or `$30` | 0, or 8 full frame | 640×480, or 768×576 | 1-8, 16, and 32 at 640×480 |
+
+Any other reading (the RGB Portrait's code 5, no monitor) makes PrimaryInit
+delete every video sResource.  (These are the v1.1 ROM's; the v1.0 ROM
+declares no 16" or 21" RGB sResource.)  Each configuration puts its frame buffer at
+its own DRAM offset with its own row bytes per depth, as the ROM's 32-bit
+sResource family declares them (`display_card_824gc_config.c`; `$10000` and
+packed rows for the monitors, `$11400` and 1024-byte rows for the encoders);
+the model powers the display up there at the seeded depth.  The startup
+depths the card's modes offer are those of the ROM's 24-bit family (1-8 bpp;
+1-4 on the 21" monitors), which a II, IIx, IIcx or SE/30 boots; a machine
+whose ROM has 32-bit QuickDraw starts in the others too, from a record
+Monitors saved.  The clip and blit masks cover the largest raster (1152×870)
+and every walk is bounded by the live one.
+`tests/integration/iicx-824gc-monitors` boots each to the Finder on both
+ROMs.
+
+An encoder's full frame is its alternate raster: PrimaryInit takes bit 3 of
+the configuration from the slot PRAM record, where Monitors' Options (or a
+startup mode naming `gc_ntsc_full` or `gc_pal_full`) puts it.  The card
+follows the CRTC, not the record: its 16 registers are cells at `$4400000`,
+each loaded with the last 12 bits shifted into the latch at `$4C00000`, and
+at the command register's strobe `gc_apply_crtc` compares the active width
+and height (registers 3 and 9) with the configuration's and its alternate's.
+
+The frame buffer is one piece of DRAM with two addresses: super-slot space
+at `$C000000`, and standard slot space from offset `$10000` up, where the
+24-bit sResources declare it.  A system without 32-bit QuickDraw draws only
+through the second.
+
+On the two monochrome monitors the driver loads the RAMDAC's blue output
+only, the one those monitors are wired to, so the model shows blue as gray.
 
 From there the scan follows the depth the guest programs.  Until the GC OS
 runs, PrimaryInit and the video driver program it through the RAMDAC, an AC842A
@@ -117,7 +150,8 @@ The ROM names `Page-White Gamma` as the default for the 16-inch and 21-inch RGB,
 so the driver sends (255, 247, 214) for white there.  Those two monitors carry
 `crt_response_page_white` (`crt_response.h`) at the indexed depths, and the
 picture on the monitor is neutral; `machine.screen.save` captures the DAC's
-bytes, cream included.
+bytes, cream included.  The substitute ROM's driver corrects for no monitor,
+so its pictures carry no response.
 
 ### 3.3 Bring-up and transport
 
@@ -126,11 +160,9 @@ publishes the command block (`gc_boot`); the arm magic arms it; the doorbell
 runs one RPC synchronously (`gc_rpc` / `gc_dispatch_func`); a queue publish
 drains the DrawMultiObject opcode stream into the engine (`gc_drain_queue`).
 A VidComm request (GO = `$80000000` at `$7300`) applies a mode change through
-`display_set_scanout` against the DRAM. It is honoured before the boot
-handshake too, which is how the substitute ROM's driver (no firmware to boot)
-changes depth: its `SetDepth` op publishes the record, raises GO and waits for
-the ack. Before the boot a GO pattern that does not decode is left alone, since
-the page still holds firmware bytes.
+`display_set_scanout` against the DRAM. Before the boot handshake it is
+ignored: the page still holds firmware bytes, and either ROM's driver programs
+the RAMDAC and the CRTC alone until it finds the GC OS's tag.
 
 The card's VBL runs at its monitor's refresh, on its own frame event
 (`nubus_card_start_frames`); the firmware's heartbeat advances once a frame
@@ -204,12 +236,22 @@ interrupt line rides the card's block (`card_slot_save_irq`).
 | `tests/integration/iicx-824gc-16bpp`, `iicx-824gc-arith8` | the direct depth and the arithmetic modes |
 | `tests/integration/iicx-824gc-sysinfo` | System Info's display benchmark, accelerated and declined |
 | `tests/integration/iicx-824gc-millions` | the card's pictures equal QuickDraw's (`force_decline`) at 32, 16 and 8 bpp |
-| `tests/integration/iicx-824gc-monitors` | every monitor configuration: sense, geometry, the Finder |
+| `tests/integration/iicx-824gc-monitors` | every monitor configuration on the genuine and the substitute ROM: sense, geometry, declared depths, the Finder; another monitor at the next boot; a system without 32-bit QuickDraw; the IIci's direct startup depths |
 | `tests/integration/iicx-824gc-restart` | the picture after a checkpoint load, Special > Restart, and a boot that falls back to 1 bpp |
-| `tests/unit/suites/gc824_vidcomm` | VidComm geometry that does not fit the DRAM; the RAMDAC's depth register; the source transfer modes at each depth |
+| `tests/unit/suites/gc824_vidcomm` | VidComm geometry that does not fit the DRAM; the RAMDAC's depth register; the CRTC's choice of raster; the monochrome palette; the source transfer modes at each depth |
 
 ## 7. Known debts
 
+- **The encoders' convolved modes show unfiltered.**  The ROM declares each
+  NTSC and PAL raster twice, convolved (`$A0/$A4/$A8/$AC`, the default) and
+  unconvolved (bit 6 of the spID set).  They differ in one hardware switch,
+  the register at `$4000080` (0: convolution on): the same frame buffer goes
+  out through a vertical filter that keeps an interlaced picture from
+  flickering.  The filter's coefficients are in no source we have (neither
+  the declaration ROM nor the driver loads them by that name), so the model
+  shows both as the frame buffer is.  The genuine ROM's unconvolved
+  sResources work; the substitute declares each raster once.  The black
+  border the encoders put around a picture is not shown either.
 - The Am29000 firmware is not executed, so the card answers only the RPCs
   the model knows. A func up to `$3B` that the model does not implement is
   accepted as a logged no-op; one above `$3B` sets the error bits in the

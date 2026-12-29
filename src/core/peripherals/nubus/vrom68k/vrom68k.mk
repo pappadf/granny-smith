@@ -56,7 +56,7 @@ $(VROM68K_OUT)/frag_%.bin: $(VROM68K_SRC_DEPS) $(VROM68K_DIR)/vrom68k.mk src/m68
 
 # The generated headers gsvrom_data.c includes (-I$(VROM68K_OUT)): the
 # fragments as C arrays, and where in each PrimaryInit fragment its
-# personality's monitor tables sit (SpidTab, SenseMap, ExtMap; -1: none),
+# personality's monitor tables sit (SpidTab, SenseMap, ExtMap, RasterTab; -1: none),
 # read from the assembler's symbols, so the generator can check the tables
 # a fragment carries against the card's monitors[] (gsvrom_data.c,
 # tables_check).  One recipe writes both, so the unit suites that ask for
@@ -70,9 +70,9 @@ $(VROM68K_HEADER): $(VROM68K_BINS) scripts/bin2c.py
 	  echo '#ifndef GSVROM_TABLES_H'; echo '#define GSVROM_TABLES_H'; \
 	  for p in $(VROM68K_PERS); do \
 	    $(M68K_NM) $(VROM68K_OUT)/frag_$${p}_init.o | awk -v p=$$p \
-	      'BEGIN { s = -1; m = -1; e = -1 } \
-	       $$3 == "PISpidTab" { s = "0x" $$1 } $$3 == "PISenseMap" { m = "0x" $$1 } $$3 == "PIExtMap" { e = "0x" $$1 } \
-	       END { printf "#define GSVROM_TABLES_%s {%s, %s, %s}\n", p, s, m, e }' || exit 1; \
+	      'BEGIN { s = -1; m = -1; e = -1; r = -1 } \
+	       $$3 == "PISpidTab" { s = "0x" $$1 } $$3 == "PISenseMap" { m = "0x" $$1 } $$3 == "PIExtMap" { e = "0x" $$1 } $$3 == "PIRasterTab" { r = "0x" $$1 } \
+	       END { printf "#define GSVROM_TABLES_%s {%s, %s, %s, %s}\n", p, s, m, e, r }' || exit 1; \
 	  done; echo '#endif'; } > $(VROM68K_TABLES).tmp && mv -f $(VROM68K_TABLES).tmp $(VROM68K_TABLES)
 
 # Restore the including Makefile's default goal (empty re-arms "first

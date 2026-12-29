@@ -47,18 +47,16 @@
 #define GC824_DECLROM_BUS_OFFSET 0xFC0000u // slot top minus 256 KB
 
 // === Display half ===========================================================
-#define GC824_VRAM_SIZE 0x200000u // 2 MB standard-slot VRAM (early boot FB)
-// The active framebuffer lives in the card's super-slot DRAM aperture, NOT the
-// standard-slot VRAM.  System 6.0.8 has 32-bit QuickDraw, so the GC decl-ROM's
-// SecondaryInit (0x2690) swaps the video sResource to its 32-bit variant, moving
-// ScrnBase to the MajorBase (super-slot) aperture: ScrnBase ($0824) = WMgrPort
-// baseAddr = NuBus 0x9C011400 = DRAM aperture (super-slot 0x0C000000) + 0x11400,
-// stride 1024, 1 bpp (System 6 boot default).  QuickDraw / the Finder draw the
-// whole desktop there (verified: dumping 0x9C011400 → full menu bar + windows).
-// The standard-slot VRAM only holds the *early* "Welcome to Macintosh" startup
-// screen, drawn before SecondaryInit swapped the base — a red herring.  So the
-// host display surfaces p->dram + GC824_FB_OFFSET.
-#define GC824_FB_OFFSET 0x011400u
+#define GC824_VRAM_SIZE 0x200000u // the store behind the JMFB registers and the low standard-slot pages
+// The frame buffer is in the card's DRAM, and two families of video sResources
+// reach it.  The 24-bit one ($Bx) declares it in standard slot space: base 0,
+// the page at vpBaseOffset $10000 or $11400.  The 32-bit one ($Ax) declares it
+// in super-slot space at $C000000 with the same offsets, and SecondaryInit
+// ($2690) moves the screen there when 32-bit QuickDraw is present (ScrnBase =
+// $9C011400 for the PAL encoder in slot $9).  PrimaryInit grays the same DRAM
+// for both, so standard slot space from GC824_STD_FB_OFFSET up is that DRAM.
+#define GC824_STD_FB_OFFSET 0x010000u
+#define GC824_FB_OFFSET     0x011400u // the encoders' page
 // The JMFB-family register blocks (jmfb_family.h) start here in standard slot
 // space: JMFB / Stopwatch / CLUT / Endeavor.
 #define GC824_JMFB_BLOCK_OFFSET 0x200000u
@@ -110,6 +108,14 @@
 // it on each read (a free-running heartbeat), exactly like the JMFB VBL-sync
 // toggle.  Reverse-engineered from the System 6.0.x driver at $52C0-$52E2.
 #define GC824_REG_MFB_SYNC 0x44001C0u
+// The CRTC's 16 registers, one longword cell each: a 12-bit value goes in
+// through the serial latch at GC824_REG_SYNC_HB and any write to the cell
+// takes it.  Registers 3 and 9 are the active width and height
+// (display_card_824gc_config.h); 15 is the command register.
+#define GC824_REG_CRTC     0x4400000u
+#define GC824_CRTC_HACTIVE 3u
+#define GC824_CRTC_VACTIVE 9u
+#define GC824_CRTC_VBL_CTL 15u
 #define GC824_REG_VBL_CTL  0x440003Cu // W: latch strobe (CLR.L): takes the RISC serial command
 #define GC824_REG_VBL_ACK  0x4400048u // W: MFB int-flags — the slot VBL ISR CLR.L acks here
 // ACDC (AC842A RAMDAC) configuration register at card-local 0x46C00008

@@ -176,6 +176,7 @@ function row_gsvrom_824gc()
     assert(machine.nubus.slot[9].card.gc.state == "gc-on", "accelerator state != gc-on")
     assert(machine.nubus.slot[9].card.gc.error == 0, "accelerator posted an error")
     assert(machine.nubus.slot[9].card.gc.rpc_count > 0, "no RPCs serviced (bring-up never engaged)")
+    mac.check("goldens/finder-824gc-640x480-1bpp.png")
     mac.report_perf("iicx-gsvrom/gsvrom-824gc", machine.scheduler.instr_count)
 end
 

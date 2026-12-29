@@ -92,7 +92,8 @@ construction, in two halves:
 - **Two sisters per monitor where the family declares `f32BitMode`** (the
   8•24, 24AC and GC personalities): the functional sResource at the row's
   spID, with `f32BitMode`, and a 24-bit sister at the spID with bit 4 set
-  (`$A6` / `$B6`), the same modes without it.  The Slot Manager gives an
+  (`$A6` / `$B6`), the same modes without it (on the GC those that fit
+  standard slot space at 8 bpp or less, as in Apple's ROM).  The Slot Manager gives an
   `f32BitMode` sResource its device base in the 32-bit form (`$Fs000000`),
   which a 24-bit system's code reaches as low RAM; the sister's base is the
   `$Fss00000` form.  `PrimaryInit` keeps the 24-bit sister on a machine
@@ -101,6 +102,17 @@ construction, in two halves:
   and records the family's own spID in slot PRAM, as Apple's 8•24 ROM boots
   its `$Bx` family on a IIcx while PRAM names `$A6`.  The driver's
   `csBaseAddr` gives a 24-bit caller the `$Fss` form too.
+
+- **The GC's two addresses.**  The 8•24 GC's `f32BitMode` family (`$Ax`)
+  declares its frame buffer in super-slot space (a `MajorBaseOS` window), the
+  24-bit sister (`$Bx`) the same memory in standard slot space.  On a machine
+  that booted the sister, `SecondaryInit` (`gsvrom_sinit.s`) replaces its
+  record with the `$Ax` one once 32-Bit QuickDraw is loaded and moves the
+  screen: the GDevice's PixMap, `ScrnBase`, the DCE and the driver's private
+  base.  An NTSC or PAL encoder's second raster (`GS_ALT_BIT`: `$A8`, `$AC`)
+  is chosen by the slot PRAM record; the one not in use stays in the slot
+  resource table disabled, for Monitors.  A record that names another
+  configuration is replaced, its depth included.
 
 - The **68K code blocks** — `PrimaryInit`, the `DRVR`, and the GC's
   `SecondaryInit` — are per-personality fragments under
@@ -118,7 +130,7 @@ construction, in two halves:
   an image whose tables disagree with `monitors[]`: every row's spID is in
   `SpidTab` and nothing else is, every row's sense or extended code selects
   its own spID, and every depth a row offers is one the personality's driver
-  programs (only the 24AC's drives direct depths). The build finds the
+  programs (only the 24AC's and the 8•24 GC's drive direct depths). The build finds the
   tables through the assembler's symbols (`build/vrom68k/gsvrom_tables.h`,
   written by `vrom68k.mk`). Mode
   geometry is **not** in the fragments — `PrimaryInit` and the `DRVR` read
@@ -173,7 +185,7 @@ model; only the declaration ROM differs:
 |---|---|---|
 | `mdc_8_24` | JMFB | 4 monitors × 1/2/4/8 bpp; identity gamma |
 | `display_card_24ac` | Boogie | 3 multisync monitors; extended-sense probe; 1/4/8/16/32 bpp |
-| `824gc` | MDCGC | config 0 (640×480) only (`substitute_monitors`); GC accelerator bring-up (see gaps) |
+| `824gc` | MDCGC | every monitor and raster of Apple's ROM, at its depths (the card's own table); extended-sense probe; the GC accelerator |
 | `mac_ii_video_card` | TOBY | its one 13″ RGB at 1/2/4/8 bpp (a 1024-pixel line at every depth, the page base at `$20` as in Apple's ROM) |
 | `builtin_se30_video` | SE30 | the built-in 9″ screen |
 
@@ -258,9 +270,14 @@ saved description carries (card, mode, custom geometry).
   RGB, 15" portrait, 21" two-page — each a `slots="9=mdc_8_24,rom=substitute,mode=…"`
   entry, a re-run of `iicx-video-modes` against the substitute ROM), `gsvrom-24ac` (the Boogie
   personality at 640×480×8 and 832×624×8), `gsvrom-824gc` (the MDCGC
-  personality's accelerator bring-up ladder: attach → boot → arm → gc-on),
+  personality's accelerator bring-up ladder: attach → boot → arm → gc-on,
+  and the Finder it draws),
   and `gsvrom-custom-mode` (the JMFB personality booting at a `custom=`
   resolution (800×600×8) that fits the minor window).
+- `iicx-824gc-monitors` — every monitor of the 8•24 GC on Apple's ROM and on
+  the substitute: raster, chosen sResource and its depths, the Finder, and a
+  monitor change between boots.  `iicx-824gc-depth-switch` and
+  `iicx-824gc-restart` run on both ROMs too.
 - `suite-se30` row `se30-701-gsvrom` — the SE30 personality booting to the
   Finder on the substitute ROM, and the cursor following a mouse move.  The
   SE30 personality has no card registers, but its VBL ops are real: the
@@ -290,31 +307,22 @@ regeneration determinism.
   VIA1 PB6 (see the `se30-701-gsvrom` row above).  Its sense, depth and CLUT
   ops are no-ops by design.
 
-- **8•24 GC visible Finder.** The 8•24 GC accelerator extension attaches and
-  the accelerator turns on against the substitute ROM (its BoardId `$2C`,
-  RevLevel string, and `Display_Video_Apple_MDCGC` driver name all match what
-  the extension keys on). But the card's visible framebuffer lives in
-  super-slot DRAM, which 24-bit QuickDraw cannot address; moving the screen
-  there (`ScrnBase = $sC011400`) is done by 32-Bit QuickDraw's slot-device
-  upgrade pass, which re-opens the driver on a 32-bit-addressed sResource
-  family (a `$B0 → $A0` re-open observed on the real ROM). Reproducing what
-  that pass keys on in the ROM is unfinished, so the substitute GC keeps
-  QuickDraw on the (correct but off-screen) standard-slot VRAM; the
-  accelerator suites assert bring-up, not pixels.
-- **Extended resolutions** (e.g. 3440×1440 at 8 bpp) are blocked on the same
-  mechanism: under stock System 7 every supported machine runs in 24-bit
+- **Extended resolutions** (e.g. 3440×1440 at 8 bpp) are not
+  offered: under stock System 7 every supported machine runs in 24-bit
   Memory Manager mode, so a framebuffer larger than the 1 MB minor slot
-  window is only reachable through the same 32-Bit-QuickDraw re-open path. The
-  declarative plumbing (per-monitor base offsets, 32-bit-addressed sResource
-  families) is in place.
+  window is only reachable through a 32-bit-addressed sResource family, which
+  a `SecondaryInit` moves the screen to once 32-Bit QuickDraw is there. Only
+  the 8•24 GC's personality has one (`gsvrom_sinit.s`).
 - **24AC direct colour.** 16/32-bpp boot is partially validated — 16 bpp
   reaches the desktop; colour fidelity at the direct depths is unverified.
 - **Custom resolutions on other cards.** A custom geometry is wired for the
   8•24's substitute ROM (JMFB); the other cards take none, and a boot
   document that gives one is rejected (their kinds have no
   `custom_mode_fits`).
-- **The 8•24 GC's 16″ configuration** rides the GC-OS VidComm channel and is
-  not in its substitute ROM yet, so a 16″ mode on the substitute is refused.
+- **8•24 GC gamma and names.** The substitute declares no gamma directory and
+  no names for the encoders' rasters (`sRsrcVidNames`), and, as on
+  the genuine ROM, the model leaves out their convolution
+  ([display_card_824gc.md](nubus/cards/display_card_824gc.md) §7).
 
 ## 8. See also
 

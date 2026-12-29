@@ -45,7 +45,8 @@ const uint8_t *gsvrom_frag(gsvrom_personality_t p, gsvrom_frag_kind_t k, size_t 
 // Generate the personality's declaration-ROM image from the card
 // kind's monitor list (one functional video sResource per monitor,
 // spIDs from srsrc_sister, modes from the depth list — the monitors[]
-// table is the single source of truth for mode geometry).  Returns a
+// table is the single source of truth for mode geometry; the 8•24 GC's
+// frame-buffer layout and depths come from display_card_824gc_config.h).  Returns a
 // FINALISED builder whose bytes are the dense $0F image (install with
 // declrom_install_builtin, then declrom_builder_free), or NULL on
 // failure.
