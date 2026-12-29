@@ -25,12 +25,15 @@ References
 ### 1.1 What A/UX is
 
 A/UX is Apple's Unix operating system for Motorola 68030- and 68040-based Macintosh
-computers. It is a hybrid: an AT&T-derived System V kernel lineage — the shipped startup
-scripts carry the banner `UniPlus V.2.1.4 (ATT 1.12)` [5] (*observed*, `/etc/rc`), and
-the manuals credit AT&T Information Systems and UniSoft [3] — combined with Berkeley
-facilities: the Programmer's Reference states that A/UX supports "System V file systems
-(SVFS) and Berkeley 4.2 file systems (UFS)" and that it does not support Macintosh file
-systems as mountable, while "the A/UX finder may read and write these file systems"
+computers. It is a hybrid: an AT&T-derived System V kernel lineage — the kernel's startup
+banner lists AT&T-IS and UniSoft Corporation among its licensors [1], the manuals credit
+both [3], and the 3.0.1 file system still carries marks of UniSoft's own Unix, UniPlus:
+the linker's identification strings (`ld.lex UniPlus V.2.1.5`,
+`ld.yac UniPlus V.2.1.2`), the "UniPlus 5.0 executable" entries of `/etc/magic`, and an
+entry in `/etc/termcap` for "UniPlus+ on the Apple Lisa" [5] (*observed*) — combined
+with Berkeley facilities: the Programmer's Reference states that A/UX supports "System V
+file systems (SVFS) and Berkeley 4.2 file systems (UFS)" and that it does not support
+Macintosh file systems as mountable, while "the A/UX finder may read and write these file systems"
 [3] fstab(4) context, §"Introduction". The same introduction describes the manual set's
 coverage of NFS, RPC and Internet subsystems [3].
 
@@ -45,7 +48,7 @@ Macintosh models (§3.1), so the supported machines run the same kernel image.
 This page documents A/UX 3.0.1, the version the primary-evidence corpus covers: the
 kernel binary, its disassembly and symbol table [1], the annotated SCSI driver
 disassembly [2], Apple's A/UX Programmer's Reference [3], the retail installation media
-[4], an extracted root-filesystem specimen [5], and recorded boot traces of the
+[4], the 3.0.1 root file system [5], and recorded boot traces of the
 installer and installed-disk flows [6] [7] [8] [9]. Claims are marked *observed* (with
 the evidence class) or *inferred — unverified*; what the corpus does not establish is
 collected in [§6](#6-open-questions). The evidence base for this page is thin in
@@ -58,6 +61,7 @@ deliberately leaner than its subject deserves, with the gaps made explicit.
 | Item | Value | Evidence |
 |---|---|---|
 | Evidenced version | A/UX 3.0.1 | media labels and recorded boot traces [4] [6] |
+| Release identification | `/etc/RELEASE_ID`: "A/UX 3.0.1bc", "Friday, April 23, 1993" | [5] (*observed*) |
 | Kernel object format | m68k COFF, magic `$0150`, flags `$0203` | [1] |
 | Kernel build timestamp | Unix epoch 735590115 = 1993-04-23 18:35:15 UTC | [1] (*observed*) |
 | Kernel file size | 857,878 bytes (with symbol table) | [1] |
@@ -247,7 +251,7 @@ registers TC/CRP/SRP/TT are byte-identical between the two machines at the
 corresponding boot points [6]). Which component performs the load on an installed
 system — the startup application itself or a helper it launches — and the exact
 protocol by which it passes the machine state to `pstart` are not traced in the
-corpus ([§6](#6-open-questions), item 9). On the installer path, the recorded trace
+corpus ([§6](#6-open-questions), item 8). On the installer path, the recorded trace
 shows the kernel image loaded into `$0001F000`–`$00060000` with a display
 initialization call at `$0001F008` before the kernel proper takes control [6]
 (*observed*; that trace's loader conventions differ from the installed-disk flow,
@@ -298,10 +302,9 @@ The kernel's own bring-up, in recorded order [6] [7] [8]:
    a healthy probe produces a zero return.
 3. **Root mount** — `vfs_mountroot` (`$10032BC2`) selects the root device from the
    compiled-in `rootdev` global at `$11003544`, value `$1B06` in the installer
-   kernel [1] [6]: major `$1B` is the SCSI block-device driver; the minor decodes to
-   the installer's root slice on the CD (observation's
-   interpretation is target 3, slice 6 [6]; the minor-number encoding is
-   [§6](#6-open-questions), item 3). Failure here is the recorded panic `no root
+   kernel [1] [6]: SCSI ID 3 on whichever bus holds it, slice 6, by the encoding of
+   [§3.6](#36-disk-device-naming-controllers-disks-slices) — the installer's root
+   slice on the CD. Failure here is the recorded panic `no root
    file system`, emitted at `$10032C58` [1] [6].
 4. **Process 1** — the kernel's `icode` builds process 1 and `exec`s `/etc/init` from
    the literal pathname in `pstart` [1] [6].
@@ -322,36 +325,73 @@ for target in 0..6:                       ; host adapter is 7
 
 ### 2.6 Process 1: /etc/init and the console
 
-The extracted root-filesystem specimen carries a classic System V-style `/etc/inittab`
-[5] (*observed*):
+A/UX 3.0.1 starts a Macintosh environment before its own system initialization.
+`/etc/inittab` [5] (*observed*; an empty *States* field means every run level):
 
 | ID | States | Action | Command |
 |---|---|---|---|
+| `key` | — | sysinit | `/etc/keyset`, "must run before Mac stuff" |
+| `fidd` | — | sysinit | `/etc/fidd &`, the File ID daemon, "must run before toolbox" |
+| `mac0` | — | sysinit | `/etc/macsysinit`, "initialize Mac stuff for boot sequence" |
+| `dbg1` | — | sysinit | `/etc/telinit V`, `init`'s verbose mode on |
 | `sy` | — | sysinit | `/etc/sysinitrc </dev/syscon >/dev/syscon 2>&1` |
-| `is` | `s` | initdefault | — |
+| `is` | `2` | initdefault | — |
+| `mac1` | — | bootwait | `/etc/startmsg -n5` |
 | `bl` | — | bootwait | `/etc/bcheckrc </dev/syscon >/dev/syscon 2>&1` |
+| `mac2` | — | bootwait | `/etc/startmsg -n6 -m6` |
 | `bc` | — | bootwait | `/etc/brc </dev/syscon >/dev/syscon 2>&1` |
+| `mac3` | — | bootwait | `/etc/startmsg -d10` |
 | `rc` | — | wait | `/etc/rc 1>/dev/syscon 2>&1` |
 | `sl` | — | wait | `rm -f /dev/syscon; ln /dev/systty /dev/syscon` |
 | `pf` | — | powerfail | `/etc/powerfail 1>/dev/syscon 2>&1` |
-| `co` | — | respawn | `/etc/getty console co_9600` |
-| `nfs*`, `net*` | 2 | wait/once/off | `portmap`, `nfsd 4`, `biod 4`, `mount -at nfs`, `inetd` … |
-| `00`, `01` | 2 | off | `/etc/getty tty0 at_9600`, `/etc/getty tty1 at_9600` |
+| `er` | `2` | wait | `/usr/lib/errdemon` |
+| `lp`, `lpr` | `2` | off, once | `/usr/lib/lpsched`, `/usr/lib/lpd` |
+| `mac4` | — | wait | `/etc/startmsg -d95` |
+| `cr` | `2` | wait | `/etc/cron` |
+| `nfs0`–`nfs6`, `nfs8` | `2` | off | `portmap`, `ypserv`, `ypbind`, `nfsd 4`, `biod 4`, `rpc.statd`, `rpc.lockd`, `mount -at nfs` |
+| `net0`, `net4`–`net6`, `net8`, `net9` | `2` | off | `named`, `in.routed`, `in.rwhod`, `syslogd`, `sendmail`, `inetd` |
+| `csd` | `2` | off | `/etc/catsearchd` |
+| `dbg2` | — | wait | `/etc/telinit v`, verbose mode off |
+| `mac5`, `mac6` | — | wait | `/etc/startmsg -d100`, then `/etc/startmsg -q`, "exit StartMonitor" |
+| `co` | — | respawn | `/etc/loginrc`, "spawn Login or getty for console" |
+| `00`, `01` | `2` | off | `/etc/getty tty0 at_9600` (modem port), `/etc/getty tty1 at_9600` (printer port) |
 
-`/etc/sysinitrc` [5] (*observed*) runs `/etc/mactime` — which sets the system clock
-from the Macintosh real-time clock (its name and position are observed; its exact
-protocol is not) — prints the date, offers an optional `fsck` on `/dev/dsk/c0d0s0`,
-writes `/etc/mtab`, and runs `mount -f /` and `/etc/chgnod <hostname>`. `/etc/rc`
-carries the UniPlus banner and mounts all filesystems of the installation's chosen
-type (`mount -at 5.2` in the specimen) [5].
+The scripts behind the main entries [5] (*observed*):
+
+- **`/etc/macsysinit`** runs `/etc/macsysinitrc`, which loads the IIfx-class I/O
+  processors through `/dev/iop0` where there are any and starts
+  `/mac/bin/startmac -o minimal -s '/mac/sys/Startup System Folder' -f StartMonitor`:
+  a minimal Macintosh environment whose one application draws the startup progress
+  window. The script's comment says it is skipped when the boot loader was given its
+  verbose flag. The `/etc/startmsg` lines, in `inittab` and in the scripts below, move
+  that window's progress bar and phase text.
+- **`/etc/sysinitrc`** sets the time zone, prints `/etc/RELEASE_ID` and the date, runs
+  `/etc/devlink` ([§3.6](#36-disk-device-naming-controllers-disks-slices)), checks the
+  root file system with `/etc/fsstat` and, only if that reports it unclean, repairs it
+  with `fsck` and reboots; it then writes `/etc/mtab`, records the root with
+  `mount -f`, sets the host name (default `localhost`), runs `/etc/autoconfig` and
+  `/etc/startup` for the loadable drivers, and brings up AppleTalk.
+- **`/etc/bcheckrc`** checks the remaining file systems with `fsck -m -p2`, whose
+  questions appear in a Macintosh alert; **`/etc/brc`** resets the pseudo-terminals'
+  owner and mode.
+- **`/etc/rc`**, at run level 2, mounts the System V file systems (`mount -at 5.2`),
+  then the Berkeley ones (`mount -at 4.2`), exports NFS directories if there are any,
+  and clears temporary and lock files.
 
 The console device `/dev/syscon` is the boot console; `/dev/systty` backs it. The
 recorded boot reaches a graphical login on the framebuffer (a "Welcome to A/UX.
 Launching…" window precedes it on the SE/30 [9]), and a root login yields a command
-shell; an X11 session was driven on the IIfx recording [6] (*observed*). How the
-graphical login relates to `getty`/`co_9600` — that is, whether the login window is a
-Macintosh-side process of the embedded environment or a Unix-side program — is not
-established by the corpus ([§6](#6-open-questions), item 12).
+shell; an X11 session was driven on the IIfx recording [6] (*observed*).
+
+The graphical login belongs to the Macintosh side. `/etc/loginrc` execs
+`/etc/macgetty`, whose command line for the dialog is
+`/mac/bin/startmac -o minimal -m8m -s '/mac/sys/Login System Folder' -f Login`: a
+second minimal Macintosh environment, with a System Folder of its own, running the
+application `Login`. That file is a COFF executable with a Macintosh resource fork
+(type and creator `A/UX`), as `StartMonitor` is — a Unix binary, run
+inside the Macintosh environment of its own `startmac`. If `macgetty` is missing or
+cannot post its dialog, the fallback is the text login `/etc/getty console co_9600`
+[5] (*observed*, from the scripts and the strings of `macgetty`).
 
 ### 2.7 Root filesystem: file types and the partition/slice model
 
@@ -369,17 +409,30 @@ Programmer's Reference documents the model formally [3]:
   `Apple_UNIX_SVR2`, and a sample showing root, swap and an `Apple_HFS` Macintosh
   partition coexisting on one disk [3] ptab(4).
 - **fstab(4)**, `/etc/fstab`: `fsname dir type opts freq passno`, with type values
-  "4.2, 5.2, nfs, swap, or ignore" [3] fstab(4). The specimen root's own entry is
-  `/dev/dsk/c0d0s0 / 5.2 rw 1 1` [5].
+  "4.2, 5.2, nfs, swap, or ignore" [3] fstab(4). On 3.0.1 the root's entry has the
+  type `ignore` (`/dev/dsk/c0d0s0 / ignore rw 1 1` on the install CD,
+  `/dev/dsk/c100d0s0 / ignore rw 1 0` on the installed disk): the kernel has already
+  mounted the root, and `/etc/sysinitrc` finds its device with `/etc/devnm` [5]
+  (*observed*).
 - **ufs(4)** and the System V **inode(4)** formats, for the two filesystem families
   [3].
 
 The device naming scheme (`/dev/dsk/…`) is [§3.6](#36-disk-device-naming-controllers-disks-slices).
-The specimen root's filesystem is UFS-family: the recorded kernel directory code that
-validates it is UFS (`ufs_dirbad`-family diagnostics) [8], and the mount observed in
-the installer flow selects vfssw entry 3, which the retail kernel's table
-(`$1100E970`) identifies as UFS [7] (*observed*). Which fstab label ("4.2" or "5.2")
-corresponds to which vfssw entry is not established ([§6](#6-open-questions), item 10).
+The table `/etc/fstypes` ties the type labels to the kernel's vfssw entries [5]
+(*observed*):
+
+| vfssw entry | Type labels | Commands in |
+|---|---|---|
+| 0 | `5.2`, `svfs`, `sysv`, `s5` | `/etc/fs/svfs` |
+| 1 | `nfs` | — |
+| 2 | `pcnfs`, `pc` | — |
+| 3 | `4.2`, `ufs`, `ffs` | `/etc/fs/ufs`, `/etc/fs/4.2` |
+
+The 3.0.1 root is a UFS: the install CD's slice 0 and the installed disk's both carry
+the UFS superblock (magic `$00011954`, 8 KB blocks, 1 KB fragments) [5], the recorded
+kernel directory code that validates it is UFS (`ufs_dirbad`-family diagnostics) [8],
+and the mount observed in the installer flow selects vfssw entry 3 (retail kernel table
+at `$1100E970`) [7] (*observed*).
 
 ## 3. Hardware interface
 
@@ -425,7 +478,7 @@ The OSS itself — level registers, pending word, autovector conventions — is
 service). Apple's IIfx developer material expected an alternative operating system to
 reprogram the OSS level registers and re-point the autovectors, and recorded no other
 change ([pic.md §4.6](../machines/iifx/pic.md)); the level values A/UX writes are not
-decoded in the corpus ([§6](#6-open-questions), item 6).
+decoded in the corpus ([§6](#6-open-questions), item 5).
 
 **SE/30 and the GLUE family (VIA2 slot interrupts).** The kernel's own level-2
 handler is `via2intr` (`$10011DE0`): it polls VIA2 IFR AND IER, and for the CA1
@@ -525,9 +578,10 @@ published chip documentation distributes one `$100` write across scattered pages
 
 ### 3.5 Serial: the SCC, the console and the IOP bypass
 
-`/etc/inittab` respawns `/etc/getty console co_9600` and offers `tty0`/`tty1` at
-`at_9600` [5] — the serial console runs over the Zilog SCC at 9600 baud with the
-specimen's `gettydefs` entries. On the IIfx the SCC sits behind an I/O processor: the
+`/etc/inittab` has a `getty` line for each serial port, `tty0` (modem) and `tty1`
+(printer) at `at_9600`, both shipped `off`; the console login does not use the serial
+ports ([§2.6](#26-process-1-etcinit-and-the-console)) [5] (*observed*). Both ports are
+the Zilog SCC's. On the IIfx the SCC sits behind an I/O processor: the
 host reaches the 8530 through the SCC IOP's bypass window ([iop.md, "I/O
 Processors"](../machines/iifx/iop.md)). The recorded IIfx trace
 shows the ROM's device-driver initialization poll the SCC through exactly that bypass
@@ -537,38 +591,60 @@ the Macintosh-side serial bring-up that must succeed before the launch completes
 ### 3.6 Disk device naming: controllers, disks, slices
 
 A/UX names disk devices `/dev/dsk/cCdDsS` (block) and `/dev/rdsk/cCdDsS` (raw) [3] [5]:
-controller `C`, disk `D` on that controller, slice `S`. The specimen's
-`/dev/MAKENODES` script creates the bus-0 block of that namespace [5] (*observed*):
+controller `C`, disk `D` on that controller, slice `S`. For SCSI disks on 3.0.1 the
+controller number is the **SCSI ID**, with the bus in the hundreds, and the disk number
+is always 0 [5] (*observed*, the device nodes of the install CD and the installed disk):
+
+| Name | Means | Major | Minor |
+|---|---|---|---|
+| `c100d0`–`c106d0` | bus 1, SCSI ID 0–6 | `$1F`–`$25` | slice |
+| `c200d0`–`c206d0` | bus 2 | `$26`–`$2C` | slice |
+| `c300d0`–`c306d0` | bus 3 | `$2D`–`$33` | slice |
+| `c400d0`–`c406d0` | bus 4 | `$34`–`$3A` | slice |
+| `c0d0`–`c6d0` | SCSI ID 0–6, on whichever bus has it | that bus's | slice |
+| `c8d0`, `c8d1` | floppy drives | `$05` | `$00`, `$10` |
+
+The kernel gives the numbers their meaning [1] (*observed*, in the disassembly). All
+35 majors `$18`–`$3A` of `bdevsw` enter one driver (`hdopen`, `$10005D34`), which reads
+them as
 
 ```
-MAJOR=4; UNITSHIFT=16
-for UNIT in 0..6:                  ; disks 0 through 6
-    for SLICE in 0..7:
-        NAME  := "c0d" UNIT "s" SLICE
-        MINOR := UNIT * UNITSHIFT + SLICE
-        mknod /dev/rdsk/NAME  c MAJOR MINOR
-        mknod /dev/dsk/NAME   b MAJOR MINOR
+MAJOR := $18 + 7 * BUS + ID          ; BUS 0 = "find it", 1..4 = that bus
+MINOR := (UNIT << 5) | SLICE         ; UNIT must be 0..6 and is 0 in every shipped
+                                     ; node; SLICE 0..31
 ```
+
+At startup the probe (`$100080B0`) scans the buses, numbered from 1, records for
+each ID the first bus with a disk-like device (INQUIRY type 0, 5, 6 or 7) in the array
+`hd_bus` (`$11003A78`, 0 for none), and prints the result as a table headed
+`SCSI CD/HD scan: IDs 0 1 2 3 4 5 6`. A major of the group
+`$18`–`$1E` is resolved through it (`mapdev`, `$1001B726`), which is how `rootdev =
+$1B06` names ID 3, slice 6 without naming a bus.
+
+`/etc/sysinitrc` runs `/etc/devlink` at every startup, which reads `hd_bus` from the
+kernel and makes the 22 nodes of each of `c0d0`–`c6d0` (slices 0–14 and 25–31) anew
+with the major above, so the short names always follow the bus found. On a machine with
+one SCSI bus and a disk at ID 0, `c0d0s0` and `c100d0s0` are therefore the same device
+(major `$1F`, minor 0). `devlink` also remakes `/dev/swap` from the kernel's `swapdev`
+[5] (*observed*, in its disassembly). The Quadra 900 has two buses
+([q900.md](../machines/mcu/q900.md) §3.3).
 
 `ptab(4)` describes the controller/disk/slice triple the same way, with per-slice
-types such as `Apple_HFS` for Macintosh partitions [3] ptab(4). The raw-device
-convention extends the name with the partition-map entry's slice-31 device
-(`/dev/rdsk/c?d?s31`, the partition map itself) [3] dpme(4) FILES.
+types such as `Apple_HFS` for Macintosh partitions [3] ptab(4). Slice 31 is the
+partition map itself (`/dev/rdsk/c?d?s31`) [3] dpme(4) FILES.
 
-Observation of the installer adds a second bus to the naming [7] (*observed,
-from the installer application's disassembly and a live mount(2) trace*): the
-installer application formats device names with a single-bus pattern `c%dd0s%d`
-whose controller argument may be 100 or more, and 100 + n denotes *bus 1, disk n*;
-the dual-bus pattern `c%d0%dd0s%d` produces the same string for bus 1. On a
-single-bus machine the correct controller number is 0 — the recorded failure this
-produces is [§5.5](#55-the-c100d0s0-mount-failure-of-the-retail-installer). Whether
-any shipped machine has a second SCSI bus and what populates the `c1…` device nodes
-is not established ([§6](#6-open-questions), item 13).
+The installer application formats its device names with the pattern `c%dd0s%d`, or
+`c%d0%dd0s%d` for a machine with two buses [7] (*observed*, from its disassembly and a
+live mount(2) trace); both produce the names above.
 
 ### 3.7 Real-time clock, PRAM and time-of-day
 
-The Unix side reads the wall clock from the Macintosh: `/etc/sysinitrc` runs
-`/etc/mactime` at single-user bring-up [5]. The Macintosh boot side depends on the
+The Unix side takes the wall clock from the Macintosh inside the kernel: `init_time`
+calls `ReadDateTime` (`$10048C46`), and `Mac2UnixTime` (`$100143FC`) subtracts the 1904
+epoch (`$7C25B080` seconds) and the offset from GMT, which it reads from the extended
+PRAM's longword at `$EC` (24 bits, signed); `SetMacClock` (`$100143D4`) does the reverse
+when Unix sets the time [1] (*observed* in the disassembly). No startup script sets the
+clock. The Macintosh boot side depends on the
 extended PRAM's Start Manager defaults — the default OS and boot device bytes at
 XPRAM `$76`–`$89` — which the ROM's cold-boot initialization writes when the XPRAM
 validity tokens are absent; the token semantics, the table and the boot-device
@@ -576,8 +652,9 @@ encoding are documented in [mac-pram.md §2](../formats/mac-pram.md) and
 [mac-pram.md §4.2](../formats/mac-pram.md). The recorded IIfx boot trace shows the
 Start Manager consuming exactly those bytes (default OS at `$77`, drive ID at `$78`,
 partition at `$79`) when it builds its boot-device word before the SCSI driver
-search [6] (*observed*). The specimen's default timezone is `TZ=PST8PDT`
-(`/etc/sysinitrc`, `/etc/rc`) [5].
+search [6] (*observed*). The time zone name is in `/etc/TIMEZONE`, `PST8PDT` as shipped;
+`/etc/sysinitrc` runs `/etc/settimezone -noninteractive`, and `/etc/profile` sets `TZ`
+from the file [5] (*observed*).
 
 ## 4. Installation & bring-up
 
@@ -657,9 +734,9 @@ Not established for the retail installer (§4.3, step 5). The installed state is
 observed, not through the installer but through the disk images the recorded boots
 use [4] [6]: a Macintosh HFS partition carrying the Macintosh-side bootstrap
 (System file, "A/UX Startup" application), and an `Apple_UNIX_SVR2` slice 0
-carrying the Unix root (`/unix` kernel, `/etc` tree, `/dev/MAKENODES`, `/usr`, and
-the shared libraries under `/shlib`) [5]. The specimen root's `/shlib` carries
-`libc1_s`, `libc_s`, `libmac1_s`, `libmac_s`, `libuucp_s`, `libX11_s` [7] — the
+carrying the Unix root (`/unix` kernel, the `/etc`, `/dev`, `/mac` and `/usr` trees, and
+the shared libraries under `/shlib`) [5]. `/shlib` carries
+`libc1_s`, `libc_s`, `libmac1_s`, `libmac_s`, `libuucp_s`, `libX11_s` [5] — the
 shared-library set the recorded boots confirm the kernel loads and demand-pages
 [6] [8].
 
@@ -699,7 +776,7 @@ On the zero-INIT boot of §5.1, `ExpandMem + $1EC` holds the bytes of two ordina
 System 7 ExpandMem fields read as one longword — the boot check dereferences heap
 garbage, the byte test fails, and the machine restarts [6] (*observed*). The
 `'PREC'`/`$7F` success-path record that a loaded extension is expected to push is
-observed but not decoded ([§6](#6-open-questions), item 7).
+observed but not decoded ([§6](#6-open-questions), item 6).
 
 ### 5.3 The level-2 interrupt race at the MMU handoff
 
@@ -722,7 +799,7 @@ mechanism, resolved by cycle-resolved state capture [9]:
 Real hardware boots A/UX 3.0.1 reliably across wall-clock settings [9]; whether real
 GLUE-family CA1 timing makes the "before the fence" ordering unreachable, or some
 other synchronisation step exists on real silicon, is open
-([§6](#6-open-questions), item 8). The kernel-side facts the race exposed — the
+([§6](#6-open-questions), item 7). The kernel-side facts the race exposed — the
 explicit IFR acknowledge at `$10011E90`, the no-handshake port A read, the
 IM=7 fence around the remap — are stated in §3.2 and §2.4 and stand independently of
 the race.
@@ -749,15 +826,18 @@ The recorded installer flow fails, deterministically, with the dialog
 `Cannot mount "/dev/dsk/c100d0s0" - Invalid argument.` [7] (*observed*). The full
 validated chain [7]: the `mount(2)` returns EINVAL with `fspec = /dev/dsk/c100d0s0`
 and directory `/mnt`; the path was built by the installer application with
-controller number **100** instead of 0 (the bus-1 encoding of §3.6 applied on a
-single-bus machine); and the application's only easily-observable bus-related
+controller number **100**, which by [§3.6](#36-disk-device-naming-controllers-disks-slices)
+is SCSI ID 0 on the machine's first bus: a valid name on a machine with one bus, and the
+one the installed disk's own `/etc/fstab` uses for its root [5]; and the application's
+only easily-observable bus-related
 function (`check_two_bus`, which [7] fully disassembles)
 affects only a dialog *string*, not the mount path — patching it changes nothing
 [7]. Every literal occurrence of the path on the install CD is in non-code data
-(node tables, manifests, help text), so the path is runtime-formatted; **where the
-controller number 100 comes from is not identified** [7]. The observed
+(node tables, manifests, help text), so the path is runtime-formatted [7]. The
+controller number is thus not a fault in itself, and
+**why the mount returns EINVAL is not identified**. The observed
 boots route around the failure; it remains unexplained
-([§6](#6-open-questions), item 4).
+([§6](#6-open-questions), item 3).
 
 ### 5.6 The chunked-DMA scattered-buffer overrun
 
@@ -785,7 +865,7 @@ from a single per-arm address write ([scsi-dma.md §6](../machines/iifx/scsi-dma
 open question 3): either the real chip holds an undocumented address behaviour, or
 the kernel contains a staging path not yet identified, or 3.0.1's IIfx chunked path
 is genuinely fragile when the allocator scatters. Which is true on real hardware is
-open ([§6](#6-open-questions), item 5). Observation also proved, on
+open ([§6](#6-open-questions), item 4). Observation also proved, on
 the same trace, what the failure is *not*: not a driver that reprograms the address
 per arm (it does not), not a multi-entry hardware scatter-gather (the SG index stays
 0 every arm), and not a copy in the interrupt handler (neither `scsiirq` nor
@@ -793,12 +873,9 @@ per arm (it does not), not a multi-entry hardware scatter-gather (the SG index s
 
 ### 5.7 Small observed behaviours
 
-- The specimen root greets logins with a customized `/etc/motd` ("Welcome to Cayman
-  …") [5]; the startup scripts carry the internal project name "Cayman" in their
-  headers (`sysinitrc`: "Cayman version 7/87") [5] (*observed*; that "Cayman" is the
-  A/UX project's codename is *inferred from the headers*).
-- `/etc/sysinitrc` offers an optional `fsck -DB -q /dev/dsk/c0d0s0` before mounting
-  root, with a default of *no* [5].
+- `/etc/sysinitrc` does not run `fsck` on the root as a rule: its comments say the check
+  belongs to the A/UX Startup application, before Unix starts, and it repairs the root
+  only when `/etc/fsstat` finds it unclean [5] (*observed*).
 - The installer application names its startup application "Finder" in the boot blocks
   even though the file is the installer [6] — a boot-block convention, not a
   filesystem one.
@@ -871,41 +948,29 @@ bits per pixel [6] (*observed*).
    of the bootstrap it carries are not examined; why a 3.0.1 retail set contains an
    SE-capable floppy when its generic floppy's enabler excludes the SE/30 is
    unexplained by the corpus.
-3. **The minor-number encoding.** The specimen `MAKENODES` encodes minor as
-   `unit × 16 + slice`; the installer kernel's `rootdev = $1B06` was interpreted in
-   observation as target 3, slice 6. The two are not reconciled; the
-   retail kernel's device-number encoding is not established.
-4. **The `c100d0s0` failure.** Which component supplies controller number 100 to
-   the installer's path builder on a single-bus machine is unidentified (§5.5).
-5. **The chunked-DMA scattered-destination contract** (§5.6, mirrored by
+3. **The `c100d0s0` failure.** The device name is valid on a machine with one SCSI
+   bus; why the installer's mount of it returns EINVAL is unidentified (§5.5).
+4. **The chunked-DMA scattered-destination contract** (§5.6, mirrored by
    [scsi-dma.md §6](../machines/iifx/scsi-dma.md)): undocumented chip behaviour,
    an unidentified kernel staging path, or real-hardware fragility — no recorded
    evidence distinguishes them.
-6. **A/UX's OSS programming on the IIfx.** The kernel re-points the level-2
+5. **A/UX's OSS programming on the IIfx.** The kernel re-points the level-2
    auto-vector and reads the pending word; the level-register values it assigns to
    each source are not decoded (cf. [pic.md §6](../machines/iifx/pic.md), open
    questions 1–2).
-7. **The `'PREC'` record and partition type `$7F`.** The boot-device check's
+6. **The `'PREC'` record and partition type `$7F`.** The boot-device check's
    success-path expectations are observed as values only; their structure and
    producer (which extension builds the record) are not established.
-8. **The handoff race on real hardware** (§5.3): is the "interrupt before the fence"
+7. **The handoff race on real hardware** (§5.3): is the "interrupt before the fence"
    ordering unreachable on real GLUE-family timing, or is there a synchronisation
    step observation did not model?
-9. **The installed-disk loader.** Which component loads `/unix` on an installed
+8. **The installed-disk loader.** Which component loads `/unix` on an installed
    system, at which point the Macintosh environment is demoted, and how the boot
    device and kernel arguments are passed, is not traced.
-10. **Filesystem type labels vs. kernel indices.** Whether fstab's "4.2" and "5.2"
-    labels denote UFS and SVFS respectively on 3.0.1, and how they map to the
-    retail kernel's vfssw entries, is not established (§2.7).
-11. **The boot-block machine table.** The class table in the boot blocks (`$0075`,
+9. **The boot-block machine table.** The class table in the boot blocks (`$0075`,
     `$037A`, `$067C`) and the `$0075 → $FE` special case in the `'gbly'` scan are
     observed as values; which machines the words name is not decoded.
-12. **The graphical login's nature** — a Unix program or an embedded-Macintosh
-    process, and its relationship to the respawning `getty` entries (§2.6).
-13. **The second SCSI bus of the naming scheme** (§3.6): which shipped machine has
-    one, and which utility creates the bus-1 device nodes the specimen's
-    `MAKENODES` does not.
-14. **Version reach beyond 3.0.1.** Whether the 3.x series ran on any 68040 machine
+10. **Version reach beyond 3.0.1.** Whether the 3.x series ran on any 68040 machine
     not named by the enabler, and whether any 3.x build exists for other CPU
     families, is outside the corpus.
 
@@ -927,9 +992,11 @@ bits per pixel [6] (*observed*).
    (Apple partition map with `Apple_HFS` and `Apple_UNIX_SVR2` slices), and the
    pre-partitioned 169 MB target hard disk image — on-media structures and boot
    behaviour.
-5. A/UX root-filesystem specimen, extracted from installed A/UX 3.0.1 media:
-   `/etc/inittab`, `/etc/sysinitrc`, `/etc/rc`, `/etc/fstab`, `/dev/MAKENODES`,
-   `/etc/motd`, `/shlib`.
+5. The A/UX 3.0.1 root file system ("A/UX 3.0.1bc", 23 April 1993), slice 0 of the retail
+   install CD [4] and of a hard disk installed from it: `/etc/inittab`, `sysinitrc`,
+   `bcheckrc`, `brc`, `rc`, `macsysinitrc`, `loginrc`, `macgetty`, `devlink`, `fstypes`,
+   `fstab`, `magic`, `termcap`, `RELEASE_ID` and `TIMEZONE`, `/bin/ld`, `/dev`, `/mac` and
+   `/shlib`. Those of these files compared on both media are identical, `fstab` excepted.
 6. Boots of A/UX 3.0.1 from the media [4] on emulated SE/30, IIx, IIci and IIfx machines,
    2026 (*observed*; the `se30-aux-3`, `iix-aux3-boot`, `iici-aux3-8bpp` and `iifx-aux3-x11`
    integration rows reproduce them), with the disassembly of the ROM, the boot blocks, the
