@@ -52,9 +52,8 @@ headphone jack / mono speaker amp / GeoPort telecom audio (outputs A/B/C)
 ```
 
 All four serial wires are also routed to the PDS connector (pins 70/71/72/163) [1]
-Table 3-16, from where the AV card taps subframes 2–4 for its DSP3210 and the DAV connector
-re-exposes them to NuBus cards [1] pp. 46–47, 53–54. The Mac's own system sound always flows
-through subframe 1 [1] p. 47.
+Table 3-16, from where the AV card's DAV connector re-exposes them to NuBus cards [1]
+pp. 46–47, 53–54. The Mac's own system sound always flows through subframe 1 [1] p. 47.
 
 There is **no Apple Sound Chip (ASC)** on this platform and no PSC: the platform's published
 device table deliberately points the classic ASC base address at the ROM (`$40800000`) and
@@ -65,7 +64,7 @@ ends up harmlessly reading ROM [3] (*observed*). See §4.7.
 
 | Machine | Notes | Sound hardware |
 |---|---|---|
-| Power Macintosh 6100/60, 6100/60AV | [1] | AWACS + AMIC engine; AV models identical, AV card taps subframes 2–4 |
+| Power Macintosh 6100/60, 6100/60AV | [1] | AWACS + AMIC engine; AV models identical, AV card passes the frame bus to its DAV connector |
 | Power Macintosh 7100/66, 7100/66AV | [1] | same |
 | Power Macintosh 8100/80, 8100/80AV | [1] | same; DAV usable only on the AV models of this generation (see §3.2) |
 | Power Macintosh 6100/66 | [2] | no sound changes documented; clock-chip changes "transparent to software" [2] p. 5 |
@@ -444,12 +443,14 @@ is not documented (§6).
 
 All four serial nets also run to the PDS connector J14 [4] sheets 10/12, and the developer
 note documents them there as `AwacClk` (pin 70), `AwacSync` (pin 71), `AwacDataOut`
-(pin 72, AMIC to PDS) and `AwacDataIn` (pin 163, PDS to AMIC) [1] Table 3-16. Two consumers
-tap them outside the main logic board:
+(pin 72, AMIC to PDS) and `AwacDataIn` (pin 163, PDS to AMIC) [1] Table 3-16. Subframes
+2–4 are there for expansion cards and applications to use; system sound keeps to subframe 1
+and AMIC [1] p. 47. Apple's own AV card (6100/60AV, 7100/66AV, 8100/80AV) does not process
+sound: it has no DSP and no codec, and only passes the bus on [1] pp. 18–19, 41–42 (Figure
+3-10). Sound hardware on AV and non-AV models is identical. The taps outside the main logic
+board are:
 
-- **The AV card** (6100/60AV, 7100/66AV, 8100/80AV): its DSP3210 taps the frame bus through
-  the PDS and works subframes 2–4, while system sound keeps flowing through subframe 1 and
-  AMIC [1] pp. 41–48; [3]. Sound hardware on AV and non-AV models is otherwise identical.
+- **The PDS connector** itself, for a card in that slot.
 - **The DAV interface** on the AV card: a 60-pin connector (AMP 104549-8) that carries the
   unscaled 4:2:2 YUV video input plus the digital audio — `AwacSync`, `AwacSerOut`,
   `AwacSerIn`, `AwacBitClk` — from NuBus cards attached by a short flat ribbon cable;

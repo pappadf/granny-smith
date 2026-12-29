@@ -51,9 +51,8 @@ makes it a coprocessor is §4.
 
 Both machines' ROMs are a single shared image: the DSP driver, kernel and standard modules are
 byte-identical between the two, and only the clock rate differs (*observed*; the disassembly below
-is of that one image). The AV configurations of the first-generation Power Macintosh are reported
-to carry the same DSP on their AV card; that wiring is outside this page's evidence and remains
-*inferred — unverified* (the [chip page](../../hardware/dsp3210.md) §1.2 carries the same caveat).
+is of that one image). No other Macintosh is known to carry the part; the AV models of the first Power
+Macintosh generation have no DSP ([chip page](../../hardware/dsp3210.md) §1.2).
 
 ### 1.3 Clocking
 
@@ -879,9 +878,6 @@ other direction, with the value field pre-loaded with "complement BIO0".
     9 (message-sent, message-lost) are observed; the remaining bit-to-notify-condition mapping
     (`'femp'`/`'fful'`/`'flow'`/`'fhig'`) follows the Dev Note's vocabulary but has not been proven
     bit by bit [4].
-14. **The AV Power Macintosh variant.** Whether those machines' AV card carries this same part
-    with this same wiring — or a different board integration entirely — remains outside the
-    primary evidence set (§1.2).
 
 ## References
 
