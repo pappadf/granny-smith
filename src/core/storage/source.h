@@ -93,6 +93,11 @@ source_t *source_memory(const void *buf, size_t len, bool own, const char *key);
 // allocation failure.
 source_t *source_pad(source_t *parent, uint64_t size, uint64_t patch_off, const void *patch, size_t patch_len);
 
+// `parent` with the `len` bytes at `off` replaced by `data` (copied), for a
+// disk presented with a repaired structure.  The size is the parent's.
+// NULL when the range is not inside the parent, or out of memory.
+source_t *source_patch(source_t *parent, uint64_t off, const void *data, size_t len);
+
 // === Operations =============================================================
 
 // A new source over `ops` and `ctx`, with one reference.  Takes a reference

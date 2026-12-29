@@ -162,7 +162,9 @@ struct floppy *system_floppy(void);
 // 532-byte block.  slot->unit is left 0 for the caller.  False (and says
 // why) when the file cannot be opened.
 struct media_slot;
-bool system_media_open(image_kind_t kind, const char *path, struct media_slot *slot);
+// `atapi`: the CD-ROM drive is an ATAPI one, which the SCSI driver a disc
+// can be given does not serve.
+bool system_media_open(image_kind_t kind, const char *path, bool atapi, struct media_slot *slot);
 // Attach one opened medium to a SCSI bus at slot->unit.  0 attached (the
 // bus owns the handle); <0 refused (the caller closes it).
 int system_media_attach_scsi_bus(config_t *cfg, struct scsi *bus, const struct media_slot *slot);
@@ -209,6 +211,10 @@ bool system_storage_add_bay(struct config *cfg, const char *bay, unsigned type);
 // Find the first floppy image in `dir_path`, optionally copy it to `dest`,
 // and print its path.  0 found, non-zero none (or an I/O error).
 int system_find_media(const char *dir_path, const char *dest);
+
+// Say on the console what opening the image at `path` repaired, or why it
+// cannot start (image_get_notice); nothing for a sound one.
+void media_announce(const char *path, const image_t *img);
 
 // True when `path` is the delta or journal of an image the machine's bays
 // hold open: clearing the checkpoint directory must not pull it away.

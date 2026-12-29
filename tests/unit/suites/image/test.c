@@ -85,6 +85,16 @@ TEST(test_laid_format_goes_with_the_medium) {
     ASSERT_EQ_INT(-1, back.laid_format);
     image_medium_clear(&back);
     value_free(&v);
+    // The wrapper's parameters, with a CD's and a whole disk's own.
+    m.wrap = (image_wrap_params_t){
+        .kind = 3, .cd = true, .volume_blocks = 900, .n_parts = 2, .parts = {{100, 300}, {0x1F0, 400}}
+    };
+    v = image_medium_value(&m);
+    ASSERT_TRUE(image_medium_from_value(&v, &back));
+    ASSERT_TRUE(memcmp(&back.wrap, &m.wrap, sizeof m.wrap) == 0);
+    image_medium_clear(&back);
+    value_free(&v);
+    m.wrap = (image_wrap_params_t){0};
     m.laid_format = 999;
     v = image_medium_value(&m);
     ASSERT_TRUE(!image_medium_from_value(&v, &back));

@@ -16,6 +16,7 @@ const {
   romInUseUnder,
 } = await import('@/bus/media');
 const { getProfile, clearProfileCache } = await import('@/bus/profile');
+const { toasts, _resetForTests } = await import('@/state/toasts.svelte');
 
 // A running one-drive machine: `find role=floppy_drive` answers the drives it
 // was built with.
@@ -62,6 +63,10 @@ function bays(
   bridge.reply('find', findReply(byRole));
 }
 
+// The last call that did something: the image's notice, read after every
+// attach, left out.
+const lastVerb = () => bridge.calls.filter((c) => !c.path.endsWith('.image.notice')).at(-1);
+
 describe('bus/media: one attach helper over the core verbs', () => {
   beforeEach(() => {
     bridge.reset();
@@ -82,7 +87,7 @@ describe('bus/media: one attach helper over the core verbs', () => {
     ]);
     bridge.reply('machine.scsi.bus.device[0].insert', true);
     const r = await attachMedia('machine.scsi.bus.device[0]', '/opfs/images/hd/a.img');
-    expect(bridge.calls.at(-1)).toEqual({
+    expect(lastVerb()).toEqual({
       path: 'machine.scsi.bus.device[0].insert',
       args: ['/opfs/images/hd/a.img'],
     });
@@ -101,6 +106,7 @@ describe('bus/media: one attach helper over the core verbs', () => {
     const r = await attachHardDisk('/opfs/images/hd/a.img', 3);
     expect(bridge.calls).toEqual([
       { path: 'machine.attach_hd', args: ['/opfs/images/hd/a.img', 3] },
+      { path: 'machine.scsi[1].bus.device[4].image.notice', args: undefined },
     ]);
     expect(r).toEqual({
       ok: true,
@@ -137,7 +143,7 @@ describe('bus/media: one attach helper over the core verbs', () => {
     ]);
     bridge.reply('machine.scsi[1].bus.device[5].insert', true);
     const r = await mountImage('hd', '/opfs/images/hd/b.img');
-    expect(bridge.calls.at(-1)).toEqual({
+    expect(lastVerb()).toEqual({
       path: 'machine.scsi[1].bus.device[5].insert',
       args: ['/opfs/images/hd/b.img'],
     });
@@ -200,12 +206,12 @@ describe('bus/media: one attach helper over the core verbs', () => {
     bridge.reply('machine.floppy.drive[0].present', false);
     bridge.reply('machine.floppy.drive[0].insert', true);
     expect((await insertFloppy('/opfs/images/fd/a.moof', null, 0)).ok).toBe(true);
-    expect(bridge.calls.at(-1)).toEqual({
+    expect(lastVerb()).toEqual({
       path: 'machine.floppy.drive[0].insert',
       args: ['/opfs/images/fd/a.moof'],
     });
     await insertFloppy('/opfs/images/fd/a.moof', true, 0);
-    expect(bridge.calls.at(-1)).toEqual({
+    expect(lastVerb()).toEqual({
       path: 'machine.floppy.drive[0].insert',
       args: ['/opfs/images/fd/a.moof', true],
     });
@@ -328,5 +334,47 @@ describe('bus/profile: one reader, memoised', () => {
     expect(await getProfile('nope')).toBeNull();
     q700();
     expect((await getProfile('nope'))?.id).toBe('q700');
+  });
+});
+
+describe('the notice of a repaired image', () => {
+  const bay = 'machine.scsi.bus.device[3]';
+  const cd = {
+    bay,
+    role: 'scsi_device',
+    type: 'cd',
+    unit: 3,
+    position: 'Internal SCSI · ID 3 · Internal CD-ROM bay',
+    present: false,
+  };
+
+  beforeEach(() => {
+    _resetForTests();
+    q700();
+    bays([cd]);
+    bridge.reply(`${bay}.insert`, true);
+  });
+
+  it('is shown once the image is attached', async () => {
+    bridge.reply(`${bay}.image.notice`, 'The startup signature was missing and has been put back.');
+    expect((await attachMedia(bay, '/opfs/images/cd/install.toast')).ok).toBe(true);
+    expect(toasts.active.map((t) => [t.severity, t.msg])).toEqual([
+      ['info', 'install.toast: The startup signature was missing and has been put back.'],
+    ]);
+  });
+
+  it('is a warning when the system still cannot start', async () => {
+    bridge.reply(`${bay}.image.notice`, '“X” holds a system, but it cannot start the Macintosh: …');
+    await attachMedia(bay, '/opfs/images/cd/x.iso');
+    expect(toasts.active[0]?.severity).toBe('warning');
+  });
+
+  it('is not shown for a sound image, or one that did not attach', async () => {
+    bridge.reply(`${bay}.image.notice`, '');
+    await attachMedia(bay, '/opfs/images/cd/sound.iso');
+    bridge.reply(`${bay}.image.notice`, 'of the disc before');
+    bridge.reply(`${bay}.insert`, { error: 'cannot open' });
+    expect((await attachMedia(bay, '/opfs/images/cd/bad.iso')).ok).toBe(false);
+    expect(toasts.active).toEqual([]);
   });
 });

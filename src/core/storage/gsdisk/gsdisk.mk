@@ -25,8 +25,12 @@ GSDISK_ASFLAGS := -m68000 --register-prefix-optional
 $(GSDISK_OUT)/gsdisk_drvr.bin: $(GSDISK_DIR)/gsdisk_drvr.s $(GSDISK_DIR)/gsdisk.mk src/m68k.mk
 	$(call m68k_flat_bin,$(GSDISK_ASFLAGS) $<,$(GSDISK_OUT)/gsdisk_drvr)
 
+# The CD-ROM variant of the same source: 2048-byte blocks, a locked disk.
+$(GSDISK_OUT)/gsdisk_cd_drvr.bin: $(GSDISK_DIR)/gsdisk_drvr.s $(GSDISK_DIR)/gsdisk.mk src/m68k.mk
+	$(call m68k_flat_bin,$(GSDISK_ASFLAGS) --defsym CDROM=1 $<,$(GSDISK_OUT)/gsdisk_cd_drvr)
+
 # The generated header image_wrap.c includes (-I$(GSDISK_OUT)).
-$(GSDISK_HEADER): $(GSDISK_OUT)/gsdisk_drvr.bin scripts/bin2c.py
-	python3 scripts/bin2c.py --out $@ --guard GSDISK_DRIVER_H gsdisk_drvr=$<
+$(GSDISK_HEADER): $(GSDISK_OUT)/gsdisk_drvr.bin $(GSDISK_OUT)/gsdisk_cd_drvr.bin scripts/bin2c.py
+	python3 scripts/bin2c.py --out $@ --guard GSDISK_DRIVER_H gsdisk_drvr=$(GSDISK_OUT)/gsdisk_drvr.bin gsdisk_cd_drvr=$(GSDISK_OUT)/gsdisk_cd_drvr.bin
 
 .DEFAULT_GOAL := $(GSDISK_SAVED_GOAL)

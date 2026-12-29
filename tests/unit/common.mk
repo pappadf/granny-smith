@@ -75,7 +75,7 @@ include $(WORKSPACE_ROOT)/src/sources.mk
 # it is built on.  A suite linking storage.c or image.c sets
 # USE_SOURCE_LAYER := 1 before including this file.
 SOURCE_LAYER_SRCS := $(addprefix $(CORE_DIR)/storage/,source.c source_cache.c format_registry.c \
-                       image_chunkmap.c image_ndif.c image_qcow2.c image_udif.c image_moof.c image_dc42.c \
+                       image_cdraw.c image_chunkmap.c image_ndif.c image_qcow2.c image_udif.c image_moof.c image_dc42.c \
                        udif_writer.c image_volume.c image_apm.c gcr.c resource_fork.c) \
                      $(CORE_DIR)/macroman.c \
                      $(CORE_DIR)/host_file.c \
@@ -104,7 +104,7 @@ MEDIA_LAYER_SRCS := $(addprefix $(CORE_DIR)/storage/,image_class.c media.c) \
 # disk namespace and its filesystem readers (fs_*.c), and the archive
 # namespace.  A suite linking any of them sets USE_NAMESPACE_LAYER := 1
 # (which brings the source layer too).
-NAMESPACE_LAYER_SRCS := $(addprefix $(CORE_DIR)/vfs/,namespace.c ns_disk.c ns_archive.c \
+NAMESPACE_LAYER_SRCS := $(addprefix $(CORE_DIR)/vfs/,namespace.c image_recover.c ns_disk.c ns_archive.c \
                           fs_hfs.c fs_mfs.c fs_ufs.c fs_iso9660.c)
 
 INCLUDE_FLAGS ?= -I$(UNIT_ROOT)/support \

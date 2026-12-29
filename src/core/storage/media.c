@@ -790,6 +790,7 @@ static int do_insert_fd(const char *path, int preferred, int writable_flag) {
     // The drive by its object path, 0-based like the path: the page's own
     // messages number drives from 1, and a bare "drive 0" read as another one.
     out_printf("fd insert: inserted %s into machine.floppy.drive[%d].\n", path, target);
+    media_announce(path, disk);
     return 0;
 }
 
@@ -902,6 +903,12 @@ static void in_use_one(struct object *node, image_t *img, void *ud) {
         u->hit = true;
 }
 
+void media_announce(const char *path, const image_t *img) {
+    const char *notice = image_get_notice(img);
+    if (*notice)
+        out_printf("%s: %s\n", path, notice);
+}
+
 bool media_file_in_use(const char *path) {
     in_use_t u = {.path = path};
     if (system_config())
@@ -910,7 +917,7 @@ bool media_file_in_use(const char *path) {
 }
 
 // Open `path` as a medium of `kind` and fill in `slot` (see the header).
-bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) {
+bool system_media_open(image_kind_t kind, const char *path, bool atapi, media_slot_t *slot) {
     *slot = (media_slot_t){0};
     if (!path || !*path) {
         out_printf("Cannot attach: no image path\n");
@@ -940,7 +947,8 @@ bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) 
         // The attach names the medium a CD-ROM, whatever its size says.  Say
         // so when the size is a floppy's: the caller may have picked the
         // wrong file.
-        if (image_layout(slot->img) != IMAGE_LAYOUT_NONE)
+        bool floppy = image_layout(slot->img) != IMAGE_LAYOUT_NONE;
+        if (floppy)
             LOG_CLASS_OBJ(machine, NULL, 1, "%s: floppy-sized image attached as a CD-ROM", path);
         // A CD-ROM drive presents 2048-byte logical blocks — that is the Mode 1
         // sector, not a property of the disc — so serve every disc at 2048 and let
@@ -958,6 +966,20 @@ bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) 
         // ISO 9660 descriptor at sector 16, never finds the partition map, and the
         // Finder offers to initialize the disc.  Mapping the map's 512-byte units
         // onto 2048-byte sectors is the driver's job, and it does it in software.
+        //
+        // A disc that could start a Macintosh but carries no driver for the
+        // drive (a rebuilt or bare-volume image) gets the map and driver it lacks.
+        // A floppy's image is served as it is: it is no CD's.
+        if (atapi && !floppy) {
+            if (image_wrap_needed(slot->img, true))
+                image_add_notice(slot->img, "The CD has no driver for this Macintosh's ATAPI CD-ROM drive, so it "
+                                            "cannot start the Macintosh from there. Attach the image as a hard disk "
+                                            "instead.");
+        } else if (!floppy && image_wrap_volume(slot->img, true) > IMAGE_WRAP_NONE) {
+            image_add_notice(slot->img, "The CD can start a Macintosh but has no CD-ROM driver of its own; one is "
+                                        "supplied, so that it can.");
+        }
+        media_announce(path, slot->img);
         slot->scsi_type = scsi_dev_cdrom;
         slot->block_size = drive->block_size;
         slot->read_only = true;
@@ -982,7 +1004,7 @@ bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) 
     // partition map without a driver partition) is invisible to the ROM's
     // SCSI boot code; present it behind a synthesised map and the GSDisk
     // driver instead.  The file itself is untouched.
-    int wrapped = image_wrap_volume(slot->img);
+    int wrapped = image_wrap_volume(slot->img, false);
     if (wrapped < 0) {
         out_printf("Failed to wrap volume: %s\n", path);
         image_close(slot->img);
@@ -991,10 +1013,10 @@ bool system_media_open(image_kind_t kind, const char *path, media_slot_t *slot) 
     }
     if (wrapped == IMAGE_WRAP_BARE)
         out_printf("%s: bare HFS volume — wrapped with a partition map and the GSDisk driver\n", path);
-    else if (wrapped == IMAGE_WRAP_DRIVERLESS)
-        out_printf("%s: partitioned disk without a driver — its HFS partition wrapped with a partition map and the "
-                   "GSDisk driver\n",
-                   path);
+    else if (wrapped != IMAGE_WRAP_NONE)
+        image_add_notice(slot->img, "The disk has no driver that a Macintosh can load from a hard disk; one is "
+                                    "supplied, with a partition map of its own.");
+    media_announce(path, slot->img);
     uint64_t sz = disk_size(slot->img);
     // Find the closest drive model from the catalog
     const struct drive_model *best = drive_catalog_find_closest(sz);
@@ -1033,7 +1055,7 @@ static bool attach_scsi_image(struct config *config, struct scsi *bus, image_kin
         return false;
     }
     media_slot_t slot;
-    if (!system_media_open(kind, filename, &slot))
+    if (!system_media_open(kind, filename, false, &slot))
         return false;
     slot.unit = scsi_id;
     if (system_media_attach_scsi_bus(config, bus, &slot) != 0) {
