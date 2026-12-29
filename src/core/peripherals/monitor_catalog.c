@@ -16,21 +16,20 @@
 #define IN "\xe2\x80\xb3"
 
 // The responses are the inverses of the gamma tables Apple's ROMs load by
-// default for each monitor (docs/reference/hardware/monitor-gamma.md).  Three
-// monitors have no agreed table and keep the identity: the 12" RGB ("Mac RGB
-// Gamma" in most ROMs, the standard table in the IIci's, IIfx's and IIsi's) and
-// the two large monochrome ones ("Mac Gray Gamma", whose bytes in the PCI Power
-// Macintosh ROMs are Mac RGB's).
+// default for each monitor (docs/reference/hardware/monitor-gamma.md).  Where
+// ROMs disagree, the reference is Page-White for the 16" and 21" RGB and
+// otherwise the table most of them load: Mac RGB for the 12" RGB, Mac Gray for
+// the two large monochrome displays.
 static const monitor_catalog_entry_t s_catalog[] = {
-    {"12in_rgb",            "12" IN " Macintosh RGB Display",          512,  384, false, NULL                   },
+    {"12in_rgb",            "12" IN " Macintosh RGB Display",          512,  384, false, crt_response_mac_rgb   },
     {"12in_mono",           "12" IN " Macintosh Monochrome Display",   640,  480, true,  NULL                   },
     {"13in_rgb",            "13" IN " AppleColor High-Resolution RGB", 640,  480, false, NULL                   },
-    {"15in_portrait",       "15" IN " Macintosh Portrait Display",     640,  870, true,  NULL                   },
+    {"15in_portrait",       "15" IN " Macintosh Portrait Display",     640,  870, true,  crt_response_mac_gray  },
     {"15in_portrait_color", "15" IN " Color Portrait Display",         640,  870, false, NULL                   },
     {"16in_rgb",            "16" IN " Macintosh Color Display",        832,  624, false, crt_response_page_white},
     {"19in_rgb",            "19" IN " RGB Display",                    1024, 768, false, NULL                   },
     {"21in_rgb",            "21" IN " Macintosh Color Display",        1152, 870, false, crt_response_page_white},
-    {"21in_mono",           "21" IN " Two-Page Monochrome Display",    1152, 870, true,  NULL                   },
+    {"21in_mono",           "21" IN " Two-Page Monochrome Display",    1152, 870, true,  crt_response_mac_gray  },
     {"audiovision_14",      "AudioVision 14 Display",                  640,  480, false, NULL                   },
     {"multiscan_15",        "15" IN " Apple Multiple Scan Display",    832,  624, false, NULL                   },
     {"multiscan_17",        "17" IN " Apple Multiple Scan Display",    1024, 768, false, NULL                   },

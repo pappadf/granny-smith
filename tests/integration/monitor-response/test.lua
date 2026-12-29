@@ -66,8 +66,8 @@ row("iici-24ac-21in", {golden = "21in-mac-std", model = "iici", rom = iici, hd =
 -- The built-in 10" colour screen, whose default is Mac RGB: neutral.
 row("colorclassic-10in", {golden = "colorclassic-10in", model = "colorclassic", rom = "colorclassic-ecd99dc0.rom", hd = hd_753,
     bus = scsi, budget = 200000000, width = 512, height = 384, response = true})
--- A monochrome monitor: the driver loads the blue output only, and that is gray.
+-- A monochrome monitor: the driver loads the blue output only, through Mac Gray, and the monitor shows neutral grays.
 row("q700-portrait", {golden = "q700-portrait", model = "q700", rom = q700, bus = scsi0, budget = 200000000,
-    width = 640, height = 870, config = builtin("15in_portrait", 640, 870), response = false})
+    width = 640, height = 870, config = builtin("15in_portrait", 640, 870), response = true})
 
 quit()
