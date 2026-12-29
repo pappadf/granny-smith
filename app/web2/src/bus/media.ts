@@ -21,6 +21,7 @@ import {
   type RomIdentity,
 } from '@/lib/media';
 import { images, type MountInfo } from '@/state/images.svelte';
+import { showNotification } from '@/state/toasts.svelte';
 import { findRole } from '@/lib/objectFind';
 import { getActiveProfile } from './profile';
 import { isTaggedEnum, isTaggedObject } from '@/lib/taggedValue';
@@ -51,18 +52,38 @@ export type MediaResult =
   // `full`: nothing was wrong with the image; every drive is occupied.
   | { ok: false; reason: string; full?: boolean };
 
+// Say what the core repaired to use the damaged image now in `bay`, or why
+// the system on it cannot start the Mac (the image's `notice`): without it
+// the user sees only a blinking "?".  Nothing for a sound image.
+async function sayImageNotice(bay: string, path: string): Promise<void> {
+  const notice = await gsEval(`${bay}.image.notice`).catch(() => '');
+  if (typeof notice !== 'string' || !notice) return;
+  showNotification(
+    `${path.split('/').pop()}: ${notice}`,
+    notice.includes('cannot start') ? 'warning' : 'info',
+    [{ label: 'OK', action: () => {} }],
+    { wrap: true },
+  );
+}
+
+// An attached medium as the mount the page records, its notice said.
+async function mounted(mount: MountInfo, path: string): Promise<MediaResult> {
+  await sayImageNotice(mount.bay, path);
+  return { ok: true, mount };
+}
+
 // The bay an attach verb answered (an object reference, which arrives as
 // its path), as the mount the page records.
-function bayResult(kind: 'hd' | 'cd', r: unknown): MediaResult {
+async function bayResult(kind: 'hd' | 'cd', r: unknown, path: string): Promise<MediaResult> {
   const bay = isTaggedObject(r) ? r.path : undefined;
   if (!bay) return { ok: false, reason: gsErrorText(r) };
-  return { ok: true, mount: { kind, bay, drive: 0 } };
+  return mounted({ kind, bay, drive: 0 }, path);
 }
 
 // Attach a hard disk to the default configuration's `n`-th hard disk (0 is
 // the startup disk), on whatever bus it is.
 export async function attachHardDisk(path: string, n = 0): Promise<MediaResult> {
-  return bayResult('hd', await gsEval('machine.attach_hd', [path, n]));
+  return bayResult('hd', await gsEval('machine.attach_hd', [path, n]), path);
 }
 
 // One storage bay of the running machine: where an image attaches, as its
@@ -124,7 +145,7 @@ export function deviceLabel(d: MachineDevice): string {
 async function insertInto(device: MachineDevice, path: string): Promise<MediaResult> {
   const r = await gsEval(`${device.bay}.insert`, [path]);
   return gsOk(r) && r !== false
-    ? { ok: true, mount: { kind: device.type, bay: device.bay, drive: device.unit } }
+    ? mounted({ kind: device.type, bay: device.bay, drive: device.unit }, path)
     : { ok: false, reason: gsErrorText(r) };
 }
 
@@ -164,7 +185,7 @@ export async function mountImage(
 // Insert a CD into the default configuration's CD-ROM drive (refused when the
 // running machine has none there).
 export async function attachCdrom(path: string): Promise<MediaResult> {
-  return bayResult('cd', await gsEval('machine.attach_cdrom', [path]));
+  return bayResult('cd', await gsEval('machine.attach_cdrom', [path]), path);
 }
 
 // Why the running machine has no drive for a medium of `category` at
@@ -235,7 +256,7 @@ export async function insertFloppy(
     const bay = await fdDrive(d);
     const r = await gsEval(`${bay}.insert`, args);
     return gsOk(r)
-      ? { ok: true, mount: { kind: 'fd', bay, drive: d } }
+      ? mounted({ kind: 'fd', bay, drive: d }, path)
       : { ok: false, reason: gsErrorText(r) };
   };
   if (drive !== undefined) return insert(drive);

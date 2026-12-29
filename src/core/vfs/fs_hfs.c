@@ -46,19 +46,14 @@ LOG_USE_CLASS(image);
 #define HFS_MDB_OFF_IN_VOL MAC_VOLUME_HEADER_OFF
 
 // Master Directory Block field offsets (bytes, from MDB start).  The
-// signature and allocation-geometry fields (MDB_OFF_SIG .. MDB_OFF_AL_BL_ST)
-// are in mac_disk_layout.h, shared with the volume classifier.
-#define MDB_OFF_VN         36 // pstring up to 28 bytes
+// signature, geometry, name and catalog fields are in mac_disk_layout.h,
+// shared with the volume classifier and the recovery of damaged disks.
 #define MDB_OFF_XT_FL_SIZE 130 // extents overflow file size (u32)
 #define MDB_OFF_XT_EXT_REC 134 // 3 x (startABlk:2, numABlks:2) for the EO file
-#define MDB_OFF_CT_FL_SIZE 146
-#define MDB_OFF_CT_EXT_REC 150 // 3 x (startABlk:2, numABlks:2)
 
 // Classic-HFS "embedded HFS+" wrapper fields (TN1150 "HFS Wrapper").  When a
 // classic MDB carries drEmbedSigWord == "H+", the real volume is an HFS Plus
 // volume embedded inside the wrapper's allocation space at drEmbedExtent.
-#define MDB_OFF_EMBED_SIG   0x7C // uint16 drEmbedSigWord
-#define MDB_OFF_EMBED_START 0x7E // uint16 drEmbedExtent.startBlock (wrapper ablocks)
 #define MDB_OFF_EMBED_COUNT 0x80 // uint16 drEmbedExtent.blockCount (wrapper ablocks)
 
 // ---- HFS Plus on-disk offsets (TN1150) ------------------------------------
@@ -943,7 +938,7 @@ hfs_volume_t *hfs_open_source(source_t *src, uint64_t partition_byte_offset, uin
         if (RD_BE16(hdr + MDB_OFF_EMBED_SIG) == HFS_SIG_HP) {
             uint32_t al_blk_siz = RD_BE32(hdr + MDB_OFF_AL_BLK_SIZ);
             uint32_t al_bl_st = RD_BE16(hdr + MDB_OFF_AL_BL_ST);
-            uint32_t emb_start = RD_BE16(hdr + MDB_OFF_EMBED_START);
+            uint32_t emb_start = RD_BE16(hdr + MDB_OFF_EMBED_ST);
             uint32_t emb_count = RD_BE16(hdr + MDB_OFF_EMBED_COUNT);
             if (al_blk_siz == 0 || al_blk_siz % 512 != 0)
                 return NULL;

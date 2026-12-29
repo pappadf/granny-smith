@@ -672,7 +672,7 @@ static value_t identify_volumes(image_t *img) {
     value_t *items = NULL;
     size_t len = 0, cap = 0;
     // The same presentation attach gives the disk (system_media_open).
-    if (image_wrap_volume(img) < 0)
+    if (image_wrap_volume(img, false) < 0)
         return val_list(NULL, 0);
     uint64_t size = disk_size(img);
     source_t *src = image_source(img);
@@ -774,6 +774,7 @@ static DEF_METHOD(files_method_identify) {
     val_map_put(b, "archive", val_str(arch ? arch : ""));
     val_map_put(b, "encoding", val_str(img && img->format ? img->format : ""));
     val_map_put(b, "file_size", val_uint(8, file_size));
+    val_map_put(b, "notice", val_str(image_get_notice(img)));
     uint64_t size = img ? disk_size(img) : 0;
     f.size = size;
     val_map_put(b, "size", val_uint(8, size));

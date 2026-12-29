@@ -104,7 +104,10 @@ indices masked on both sides.
 The AudioWorklet node must be connected onward (a node with no path to the
 destination never runs), its module must be served as a real file
 (`addModule()` on a `blob:` URL is refused under cross-origin isolation),
-and the stream reconciliation is serialised. The microphone button's tooltip
+and the stream reconciliation is serialised. A host track that ends
+(unplugged, permission revoked) turns the toggle off, as the button does,
+and either raises a notice while the guest is recording; a track that is
+only `muted` stays connected, since the browser can unmute it. The microphone button's tooltip
 carries the transport counters — rate, samples in, samples out, underruns,
 overruns — because a dead capture path sounds like white noise: the
 guest's recorder gains the codec's dither up to full scale.
@@ -235,7 +238,9 @@ advisory are not checkpointed.
 The unit suite `audio_in` drives the DSP and the source (silence is
 dither, the tone, the gain, the meter, `listening`).
 `tests/e2e/web2-specs/av-microphone.spec.ts` (the browser path against
-Chromium's fake capture device); the ring arithmetic is unit-tested at the
+Chromium's fake capture device, and the loss of the microphone while the
+guest records); `microphoneLoss.test.ts` covers that loss with a fake
+track; the ring arithmetic is unit-tested at the
 wrap on both sides (`em_mic_ring.c`, `micRing.ts`). The project's
 microphone test rig measures the first 300 ms after a cold start and the
 resampler's response.

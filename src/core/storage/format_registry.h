@@ -74,6 +74,9 @@ void format_probe_free(format_probe_t *p);
 // The first format of `kind` whose detector accepts the probe, or NULL.
 const format_t *format_detect(const format_probe_t *p, format_kind_t kind);
 
+// Room for a recovery's note.
+#define FORMAT_NOTE_MAX 1024
+
 // The result of unwrapping every wrapper layer.
 typedef struct {
     source_t *data; // innermost data fork (a reference)
@@ -97,6 +100,9 @@ typedef struct {
     // NULL / 0.  The payload is then not the disk.
     const format_t *failed;
     int failed_rc;
+    // What the recovery of a damaged disk found and did, in plain words for
+    // the user (image_recover.h); "" for a sound disk.
+    char note[FORMAT_NOTE_MAX];
 } format_unwrapped_t;
 
 // How format_unwrap_opts peels.
@@ -105,12 +111,16 @@ typedef struct {
     // (udif_source_open); a conversion, which passes every chunk once, gives
     // NDIF_MAX_CHUNK_BYTES so an image with larger chunks gets re-chunked.
     size_t udif_max_chunk;
+    // Leave the payload as it is: its sectors carry tags in-band (a
+    // ProFile's 532-byte blocks), so its bytes are not a disk's data.
+    bool no_recovery;
 } format_unwrap_opts_t;
 
 // Peel wrapper layers off (`data`, `rsrc`) until none detects.  Always
 // succeeds for readable input (zero layers is a result); a wrapper that
 // detects but fails to open ends the loop there.  Release with
-// format_unwrapped_free.
+// format_unwrapped_free.  A disk that comes out damaged is repaired last
+// (format_set_recovery), adding "repaired" to the chain.
 int format_unwrap(source_t *data, source_t *rsrc, format_unwrapped_t *out);
 // The same, peeled as `opts` says (NULL: the defaults).
 int format_unwrap_opts(source_t *data, source_t *rsrc, const format_unwrap_opts_t *opts, format_unwrapped_t *out);
@@ -133,5 +143,9 @@ const format_t *format_contents(source_t *data, source_t *rsrc);
 // Opener the registry uses to show a peeler wrapper as a one-file
 // namespace; installed by the VFS with its archive namespace.
 void format_set_wrapper_namespace(struct ns *(*open)(source_t *src, const char *format));
+
+// The recovery of damaged disks (image_recover), which reads volumes:
+// installed by the VFS with its filesystems.  None installed: none done.
+void format_set_recovery(source_t *(*recover)(source_t *disk, char *note, size_t note_cap));
 
 #endif // GS_FORMAT_REGISTRY_H

@@ -222,6 +222,82 @@ source_t *source_pad(source_t *parent, uint64_t size, uint64_t patch_off, const 
     return source_new(&pad_ops, p, parent);
 }
 
+// A parent with some of its bytes replaced (source_patch).
+typedef struct {
+    uint64_t off;
+    size_t len;
+    uint8_t *data;
+    char *key;
+} patch_src_t;
+
+static int64_t patch_read(source_t *s, uint64_t off, void *buf, size_t len) {
+    patch_src_t *p = s->ctx;
+    int64_t got = source_read(s->parent, off, buf, len);
+    if (got <= 0)
+        return got;
+    uint64_t lo = off > p->off ? off : p->off;
+    uint64_t end = off + (uint64_t)got;
+    uint64_t hi = end < p->off + p->len ? end : p->off + p->len;
+    if (lo < hi)
+        memcpy((uint8_t *)buf + (lo - off), p->data + (lo - p->off), (size_t)(hi - lo));
+    return got;
+}
+
+static uint64_t patch_size(source_t *s) {
+    return source_size(s->parent);
+}
+
+static const char *patch_key(source_t *s) {
+    return ((patch_src_t *)s->ctx)->key;
+}
+
+static source_tier_t patch_tier(source_t *s) {
+    return source_tier(s->parent);
+}
+
+static void patch_close(source_t *s) {
+    patch_src_t *p = s->ctx;
+    if (p) {
+        free(p->data);
+        free(p->key);
+    }
+    free(p);
+}
+
+// The parent's units; one that reads as zeros has none where the patch is.
+static int patch_chunk(source_t *s, uint64_t off, uint64_t *start, uint64_t *len) {
+    patch_src_t *p = s->ctx;
+    int kind = source_chunk(s->parent, off, start, len);
+    if (kind == GS_CHUNK_ZERO && *start < p->off + p->len && *start + *len > p->off)
+        return 0;
+    return kind;
+}
+
+static const source_ops_t patch_ops = {patch_read, patch_size, patch_key, patch_tier, patch_close, NULL, patch_chunk};
+
+source_t *source_patch(source_t *parent, uint64_t off, const void *data, size_t len) {
+    if (!parent || !data || !len || off > source_size(parent) || len > source_size(parent) - off)
+        return NULL;
+    patch_src_t *p = calloc(1, sizeof(*p));
+    if (!p)
+        return NULL;
+    // The bytes are part of the identity: a cache must not serve one patch for another.
+    uint32_t sum = 2166136261u;
+    for (size_t i = 0; i < len; i++)
+        sum = (sum ^ ((const uint8_t *)data)[i]) * 16777619u;
+    const char *pk = source_key(parent);
+    p->off = off;
+    p->len = len;
+    p->key = str_printf("%s#patch%" PRIu64 "-%zu-%08x", pk ? pk : "", off, len, sum);
+    p->data = malloc(len);
+    if (!p->key || !p->data) {
+        patch_close(&(source_t){.ctx = p});
+        return NULL;
+    }
+    memcpy(p->data, data, len);
+    return source_new(&patch_ops, p, parent);
+}
+
 // ============================================================================
 // Reads
 // ============================================================================

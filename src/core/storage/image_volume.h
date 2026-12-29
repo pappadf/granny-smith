@@ -15,6 +15,7 @@
 #ifndef IMAGE_VOLUME_H
 #define IMAGE_VOLUME_H
 
+#include "image.h"
 #include "mac_disk_layout.h"
 #include "source.h"
 
@@ -93,9 +94,24 @@ uint64_t image_wrap_volume_blocks(const uint8_t *vol, size_t len);
 // buffer is rejected).  Pure: exposed for the unit suite.
 bool image_wrap_find_driverless_hfs(const uint8_t *head, size_t len, uint64_t *start, uint64_t *blocks);
 
+// The Apple_HFS partitions a disk's map lists: their extents in `parts`
+// (up to `max`), and how many there are.  0 when the map cannot be relied on
+// -- none, cut short, or an extent outside the disk -- or belongs to A/UX, which
+// reads it itself.
+int image_wrap_list_hfs(const uint8_t *head, size_t len, uint64_t raw_blocks, image_wrap_part_t *parts, int max);
+
 // Reads `size` bytes at byte `offset` of an image's own file; false on a
 // short read.
 typedef bool (*image_wrap_read_fn)(void *ctx, uint64_t offset, uint8_t *buf, size_t size);
+
+// True when the ROM finds a driver on the disk: a Driver Descriptor Map
+// counting in the drive's own blocks (`unit` bytes: 512 on a hard disk, 2048
+// on a CD-ROM drive), with a descriptor that names code inside the disk.
+bool image_wrap_has_driver(image_wrap_read_fn read, void *ctx, uint64_t raw_blocks, uint32_t unit);
+
+// True when the HFS volume at byte `offset` can start a Macintosh: boot
+// blocks, and a System Folder named in its header.
+bool image_wrap_can_start(image_wrap_read_fn read, void *ctx, uint64_t offset);
 
 // The length, in 512-byte blocks, an image of `raw_blocks` blocks is to be
 // opened at.  An HFS volume the wrapper would present (bare, or the HFS

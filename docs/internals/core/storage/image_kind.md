@@ -278,6 +278,7 @@ error.
 |---|---|---|
 | `opens` | bool | the image layer opens it |
 | `refusal` | string | why a container will not open, else `""` (not named `error`: a map with that key is a failure under the result contract) |
+| `notice` | string | what was repaired to read a damaged disk, or why its system cannot start ([image_recover.md](../vfs/image_recover.md)); else `""` |
 | `archive` | string | `sit`/`cpt`/`zip`/`tar`/`hqx`/`bin`/`gz` when the archive layer recognises it, else `""` |
 | `encoding` | string | wrapper layers peeled |
 | `file_size`, `size`, `sectors` | uint | host bytes; disk data bytes; 512-byte sectors |
