@@ -18,7 +18,7 @@ Both kinds use one format (`checkpoint_kind_t`); they differ in settings:
 | Written | Into a memory buffer, published by the I/O worker as `<machine dir>/state.checkpoint`; a large machine's streamed to `state.checkpoint.tmp` and renamed (below) | Streamed to `<path>.tmp`, renamed over `<path>` at a clean close |
 | Blocks | Raw | RLE-encoded when 64 bytes or more (a per-record flag) |
 | Main ROM | Named by its path when that path persists (under `/opfs/` in the browser) and still holds the ROM; carried otherwise | Always carried |
-| A writable disk | The commit generation the save made; the blocks stay in the delta files, which must still exist, at that commit, at restore | Every block of the disk, its image object's block |
+| A writable disk | The commit generation the save made; the blocks stay in the delta files, which must still exist, and keep that commit, at restore | Every block of the disk, its image object's block |
 | A read-only disk | Nothing: its base is named | Every block of the disk, once, as a file of the checkpoint (`medium.<id>`) |
 
 Card ROMs are always carried. Whether the main ROM's path holds it is read
@@ -28,14 +28,18 @@ machine restored from a file that carries its ROM keeps the saved machine's
 path as its hint, which in another browser holds nothing, so its autosave
 carries the ROM (E4-12). A quick save commits every writable disk's
 delta (`storage_clear_rollback`) and records the delta's new **commit
-generation** (`storage_generation`, kept in the delta's header) in the
+generation** (`storage_generation`) in the
 disk's description entry: the checkpoint's disk is the delta at that
-commit. A quick restore rolls the delta back to its last commit and refuses
-it unless that commit is the recorded generation, so a checkpoint whose
-delta has been committed since (a later quick save), or never reached it (a
-save whose file was not published), is refused, before the running machine
-is touched (the probe reads the generation from the delta's header). A
-consolidated save touches no storage.
+commit. A disk keeps the commits of the last published state file until the
+next one is published, so the pair of state file and disks changes in one
+moment, the file's rename: a host that dies anywhere in a save, or a save
+whose file cannot be written, leaves the last file with the disks it names
+([storage.md](storage/storage.md) §3.5 has the order and what is synced
+when). A quick restore rolls the delta back to the recorded generation, and
+drops later ones. A checkpoint whose delta no longer keeps its commit
+(two or more quick saves back), or never reached it, is refused before the
+running machine is touched (the probe asks the delta and journal files,
+`storage_has_commit`). A consolidated save touches no storage.
 
 ## 2. Key types & files
 
@@ -369,7 +373,7 @@ before anything is built.
    description names (`media_probe`: each must be well formed; a quick
    checkpoint's base must open read-only, be the same source and have the
    same capture fingerprint, and a reused delta's `.delta` and `.journal`
-   must exist, the delta at the commit generation the checkpoint recorded);
+   must exist and keep the commit generation the checkpoint recorded);
    and, from the dry run of the build (`machine_describe`, which lists the
    media the description carries with the rest, and the objects a
    construct makes itself -- a SCSI bus and its `device[n]` bays, a floppy
@@ -486,8 +490,8 @@ parameters, without reading the disk (`image_wrap_apply`; see
 built:
 
 - **Quick:** the base the key names (the same source, the same geometry) and
-  the same delta and journal (`instance`), rolled back to the delta's last
-  commit, which must be the recorded generation; a medium with no base is a
+  the same delta and journal (`instance`), rolled back to the
+  recorded commit generation; a medium with no base is a
   blank of its geometry over the same delta. A read-only one is its base.
 - **Consolidated:** a fresh instance in the machine directory, over the base
   when it is still the same source and geometry, else over **no base at
@@ -510,8 +514,8 @@ A writable disk ejected with nothing in its delta leaves no entry, and its
 instance files (`<id>.delta`, `<id>.journal`) are deleted: they hold nothing
 of the disk.  A quick checkpoint saved while it was attached names that
 instance, so its probe finds the delta gone and refuses it before the
-running machine is touched -- as it refuses one whose delta has been
-committed again since (the commit generation).
+running machine is touched -- as it refuses one whose delta no longer keeps
+the commit it names.
 
 A disk a consolidated restore rebuilt without its base (the base file is
 gone, or is no longer those bytes) has every block in its delta, and its
@@ -572,8 +576,11 @@ counted from when a machine attaches, and when the tab is hidden
 instruction), and
 `checkpoint.snapshot`. The state is serialised on the emulator thread into
 the buffer; the I/O worker writes it to `state.checkpoint.tmp` in 1 MB
-chunks and renames it over `state.checkpoint`, so the file is always
-complete or absent. Completion is the `checkpoint_saved` event, failure
+chunks, synced every 4 MB and at the end, and renames it over
+`state.checkpoint`, so the file is always complete or absent, after a power
+cut too. On the emulator thread each written disk costs two syncs, of what
+the guest wrote to it and of its commit record; an unwritten one costs none.
+Completion is the `checkpoint_saved` event, failure
 `checkpoint_failed` (the page toasts once per run of failures and the CP
 light stays red, its tooltip saying why, until a save works). While a
 publish is in flight the buffer is the worker's: an autosave that comes due

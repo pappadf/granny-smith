@@ -6,7 +6,7 @@
 //
 // Each image is backed by a delta-file storage engine.  The original image file
 // is opened read-only as the "base"; all modifications go to a .delta file.
-// A .journal file provides crash recovery.
+// A .journal file records its commits (storage.h).
 
 #include "image.h"
 #include "out.h"
@@ -861,6 +861,7 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
     config.block_count = sectors;
     config.block_size = image->block_size;
     config.lazy = image->ghost_instance;
+    config.transient = image->ghost_instance || image->scratch_instance;
     config.resume = mode == OPEN_RESUME;
     status_t rc = storage_new(&config, &image->storage);
     source_release(cached);
@@ -1007,6 +1008,7 @@ image_t *image_create_blank(uint64_t block_count, image_geometry_t geom, const c
     config.journal_path = image->journal_path;
     config.block_count = block_count;
     config.block_size = block_size;
+    config.transient = image->scratch_instance;
     status_t err = storage_new(&config, &image->storage);
     if (err != STATUS_OK) {
         out_printf("image_create_blank: storage engine failed (%llu x %u, error %d)\n", (unsigned long long)block_count,

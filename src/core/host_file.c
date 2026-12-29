@@ -161,6 +161,49 @@ int file_write_atomic(const char *path, const void *data, size_t len) {
     return file_replace_commit(&a, len == 0 || fwrite(data, 1, len, f) == len);
 }
 
+// Whether a failed sync only says that this file system has none: some FUSE
+// and special mounts answer EINVAL or ENOTSUP.
+static int sync_result(int rc) {
+    if (rc == 0 || errno == EINVAL || errno == ENOTSUP)
+        return 0;
+    return errno ? -errno : -EIO;
+}
+
+int host_file_sync(int fd) {
+#if defined(__APPLE__) && defined(F_FULLFSYNC)
+    // macOS's fsync stops at the drive's own cache
+    if (fcntl(fd, F_FULLFSYNC) == 0)
+        return 0;
+#endif
+    int rc;
+    do
+        rc = fsync(fd);
+    while (rc != 0 && errno == EINTR);
+    return sync_result(rc);
+}
+
+int host_file_sync_parent(const char *path) {
+#if defined(__EMSCRIPTEN__)
+    (void)path;
+    return 0;
+#else
+    const char *slash = strrchr(path, '/');
+    char *dir = !slash          ? gs_strdup(".")
+                : slash == path ? gs_strdup("/")
+                                : str_printf("%.*s", (int)(slash - path), path);
+    if (!dir)
+        return -ENOMEM;
+    int fd = open(dir, O_RDONLY | O_CLOEXEC);
+    int e = errno;
+    free(dir);
+    if (fd < 0)
+        return e ? -e : -EIO;
+    int rc = host_file_sync(fd);
+    close(fd);
+    return rc;
+#endif
+}
+
 int open_regular_file(const char *path, uint64_t *size, int64_t *mtime) {
     if (!path)
         return -EINVAL;

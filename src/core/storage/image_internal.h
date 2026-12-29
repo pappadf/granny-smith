@@ -30,7 +30,7 @@ struct image {
     uint64_t live_changes;
     char *instance_path; // Stem for delta/journal: "<dir>/<id>" — NULL for read-only ghost mounts
     char *delta_path; // Path to delta file (<instance_path>.delta)
-    char *journal_path; // Path to preimage journal (<instance_path>.journal)
+    char *journal_path; // Path to commit journal (<instance_path>.journal)
     uint64_t raw_size; // Data bytes: sectors x 512 (tags not counted), plus any wrapper prefix
     // Bytes per stored block: a sector stored tag first, [tag_bytes][512 data]
     // -- the unit the base view, the delta and the journal are made of.

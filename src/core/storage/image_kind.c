@@ -318,16 +318,16 @@ image_t *image_medium_open(const image_medium_t *m, image_medium_how_t how, cons
         image_close(img);
         return NULL;
     }
-    // A quick checkpoint's disk is the delta at the commit it recorded: back
-    // to the last commit, which must be that one.
+    // A quick checkpoint's disk is the delta at the commit it recorded
     if (how == IMAGE_MEDIUM_AT_COMMIT && m->writable) {
-        status_t rc = storage_rollback_to_commit(img->storage);
-        if (rc != STATUS_OK || storage_generation(img->storage) != m->generation) {
+        status_t rc = storage_rollback_to(img->storage, m->generation);
+        if (rc != STATUS_OK) {
             if (err && err_cap) {
-                if (rc != STATUS_OK)
+                if (rc != STATUS_E_INVAL)
                     snprintf(err, err_cap, "the delta of %s cannot be rolled back (%d)", what, rc);
                 else
-                    snprintf(err, err_cap, "the delta of %s is at commit %llu, not the %llu it was saved at", what,
+                    snprintf(err, err_cap,
+                             "the delta of %s is at commit %llu, and does not keep the %llu it was saved at", what,
                              (unsigned long long)storage_generation(img->storage), (unsigned long long)m->generation);
             }
             image_close(img);

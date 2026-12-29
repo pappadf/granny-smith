@@ -18,22 +18,30 @@ run() {
 }
 size() { stat -c %s "$1"; }
 
-# stale: a Plus booting from its disk keeps writing to it; B commits writes
-# made after A
+# stale: a Plus booting from its disk keeps writing to it; B and C commit
+# writes made after A.  (Until C, A's commit is kept: were B's file lost in a
+# crash, A would still be the machine's checkpoint.)
 cp "$W/hd.img" "$W/hd-plus.img"
 cat > "$W/stale.lua" << EOS
 machine.register("0123456789abcdef", "20261001T000000Z")
 local d = machine.scsi.bus.device[0]
-machine.scheduler.run(30000000)
-local w = d.image.writes
-assert(checkpoint.snapshot("a"), "snapshot a failed")
-assert(files.cp("$DIR/state.checkpoint", "$W/a.checkpoint"))
-machine.scheduler.run(60000000)
-assert(d.image.writes > w, "the guest wrote nothing to its disk between the snapshots")
-assert(checkpoint.snapshot("b"), "snapshot b failed")
-assert(files.cp("$DIR/state.checkpoint", "$W/b.checkpoint"))
+-- Save under a name once the guest has written to its disk again
+local writes = d.image.writes
+local function save(name)
+    for _ = 1, 100 do
+        if d.image.writes > writes then break end
+        machine.scheduler.run(1000000)
+    end
+    assert(d.image.writes > writes, "the guest wrote nothing to its disk before snapshot " .. name)
+    writes = d.image.writes
+    assert(checkpoint.snapshot(name), "snapshot failed: " .. name)
+    assert(files.cp("$DIR/state.checkpoint", "$W/" .. name .. ".checkpoint"))
+end
+save("a")
+save("b")
+save("c")
 assert(not gs.truthy(function() return checkpoint.load("$W/a.checkpoint") end), "the stale checkpoint loaded")
-assert(checkpoint.load("$W/b.checkpoint"), "the current checkpoint did not load")
+assert(checkpoint.load("$W/c.checkpoint"), "the current checkpoint did not load")
 echo("RESULT stale ok")
 quit()
 EOS

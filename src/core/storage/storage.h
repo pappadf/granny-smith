@@ -8,12 +8,13 @@
 //   base   — the original image, a read-only byte source (source.h), never
 //            modified: a host file, or anything an adapter makes one
 //   delta  — header (magic + bitmaps) + block data area for modified blocks
-//   journal — append-only preimage log for crash recovery
+//   journal — one record per commit: what it changed in the bitmap and tables
 //
 // Reads check a bitmap: bit set → read from delta, bit clear → read from base.
-// Writes go to the delta; the bitmap is updated in memory and flushed at
-// checkpoint time.  A preimage journal captures old data before overwriting
-// committed blocks, enabling crash recovery without a full sync step.
+// Writes go to the delta, never over data a commit names, and the bitmap is
+// updated in memory.  A commit syncs the delta and then appends its record to
+// the journal, so a host that dies at any point leaves the disk at the last
+// commit -- or, asked for by generation, at any one since the last published.
 
 #ifndef STORAGE_H
 #define STORAGE_H
@@ -35,8 +36,8 @@ extern "C" {
 // so this is the default, not a universal truth.
 #define STORAGE_BLOCK_SIZE 512
 
-// Upper bound on a storage block.  Bounds the stack buffers used for journal
-// preimages and block streaming so a variable block_size stays stack-safe.
+// Upper bound on a storage block.  Bounds the stack buffers used for block
+// streaming so a variable block_size stays stack-safe.
 // 512 (flat disks) and 532 (Lisa ProFile: 512 data + 20 inline tag) both fit.
 #define STORAGE_MAX_BLOCK_SIZE 1024
 
@@ -53,7 +54,7 @@ typedef struct {
     // storage_new takes its own reference.  NULL for a blank disk.
     source_t *base;
     const char *delta_path; // Path to delta file (read-write, created if missing)
-    const char *journal_path; // Path to preimage journal (created if missing)
+    const char *journal_path; // Path to commit journal (created if missing)
     uint64_t block_count; // Number of logical blocks
     uint32_t block_size; // Bytes per block: a multiple of 4 in [512, STORAGE_MAX_BLOCK_SIZE] (512 default, 532 ProFile)
     // Create the delta and journal on the first write rather than now, when
@@ -61,11 +62,13 @@ typedef struct {
     // or a mount that never writes then never puts on disk.
     bool lazy;
     // Reopen a delta that was closed cleanly (storage_close_clean) at its
-    // current state: its current tables, slots and journal, so a later
-    // rollback still returns to the last commit.  A delta without the mark
-    // (a crash) reopens at its last commit, as every delta does without
-    // this.
+    // current state, so a later rollback still returns to the last commit.
+    // One that was not (a crash) reopens at its last commit, as every delta
+    // does without this.
     bool resume;
+    // No later process will open these files (an instance deleted with its
+    // image): commits work as ever, but nothing waits for the disk.
+    bool transient;
 } storage_config_t;
 
 // Callback signatures for streaming block data.
@@ -97,7 +100,7 @@ void storage_export_view_end(storage_export_view_t *v);
 // A read view: the same snapshot of the read side, taken on the emulator
 // thread, without the write lock -- the guest keeps writing.  What a browser
 // of an attached disk reads (image_live_source, image.h).  A block written
-// before the view was taken reads from the delta as the slot holds it when
+// before the view was taken reads from the delta as it is there when
 // read, so a block the guest rewrites since reads as rewritten; one first
 // written since reads from the base.  A reader of a volume the guest is
 // changing may therefore see it mid-update, as a second machine sharing the
@@ -125,20 +128,19 @@ typedef int (*storage_read_callback_t)(void *context, void *data, size_t size);
 // stream reported an error, or the storage is locked by an export).
 
 // Creates or opens a delta-file storage instance.
-// If the delta file exists, reads its header and bitmaps.
-// If the journal is non-empty, it is loaded (but NOT replayed automatically —
-// call storage_apply_rollback() to replay before normal use if no checkpoint
-// will be loaded).
+// An existing delta opens at its last commit, whatever a crash left after it
+// (storage_config_t.resume apart); storage_rollback_to goes to an earlier
+// one still kept.  An earlier build's delta is brought to its last commit,
+// recovered if a crash cut that commit short, and rewritten for this one's
+// journal.
 status_t storage_new(const storage_config_t *config, storage_t **out_storage);
 
 // Releases all resources (closes file handles, frees memory).
 status_t storage_delete(storage_t *storage);
 
-// Close cleanly: flush the held writes, write the current bitmap, cluster
-// table and slot count to the delta and mark it closed clean, without
-// committing and keeping the journal, then release everything as
-// storage_delete does.  A reopen with storage_config_t.resume continues
-// from exactly this state.
+// Close cleanly: flush the held writes and record the current state in the
+// journal, without committing, then release everything as storage_delete does.  A reopen with storage_config_t.resume
+// continues from exactly this state.
 status_t storage_close_clean(storage_t *storage);
 
 // True when the delta holds at least one block: written since the base,
@@ -157,9 +159,8 @@ bool storage_has_blocks(const storage_t *storage);
 status_t storage_checkpoint(storage_t *storage, checkpoint_t *checkpoint);
 
 // Restores storage state from a checkpoint stream.
-// Quick checkpoints: rolls the delta back to its last commit
-// (storage_rollback_to_commit) and refuses it (STATUS_E_INVAL) unless that
-// commit is the generation the checkpoint names.
+// Quick checkpoints: rolls the delta back to the commit the checkpoint names
+// (storage_rollback_to), refusing it (STATUS_E_INVAL) when that is not kept.
 // Consolidated checkpoints: loads all block data via storage_load_state().
 // If storage is NULL, the serialized data is consumed and discarded.
 status_t storage_restore_from_checkpoint(storage_t *storage, checkpoint_t *checkpoint);
@@ -175,11 +176,12 @@ bool storage_check_snapshot(checkpoint_t *checkpoint, uint64_t block_count);
 // created (0 for a fresh one; a version-1 delta records none and reads 0).
 uint64_t storage_generation(const storage_t *storage);
 
-// The commit generation the delta file at `delta_path` records, read from
-// its header without opening it as storage (a restore's probe, while the
-// running machine may hold it).  STATUS_E_IO when it cannot be read,
-// STATUS_E_INVAL when it is no delta.
-status_t storage_peek_generation(const char *delta_path, uint64_t *generation);
+// Whether the delta and journal at these paths can be opened at commit
+// `generation`, read without opening them as storage (a restore's probe,
+// while the running machine may hold them).  STATUS_OK; STATUS_E_INVAL when
+// they do not keep it, *last then the last commit they do, or are no delta;
+// STATUS_E_IO when they cannot be read.
+status_t storage_has_commit(const char *delta_path, const char *journal_path, uint64_t generation, uint64_t *last);
 
 // === Block I/O ===
 
@@ -205,26 +207,33 @@ bool storage_block_in_delta(const storage_t *storage, uint64_t lba);
 
 // === Rollback ===
 
-// Replays the preimage journal: restores committed blocks in the delta,
-// sets current bitmap = committed bitmap, truncates journal.
+// Returns to the last commit, dropping what was written since.
 status_t storage_apply_rollback(storage_t *storage);
 
-// Marks current state as committed: copies current bitmap to committed,
-// flushes both bitmaps to delta header, truncates journal.
+// Commits the current state, when it differs from the last commit: a new
+// generation, on the disk when this returns.  The commits before it are kept
+// back to the last one published (storage_published), so a caller that fails
+// to publish the checkpoint it committed for can still return to the one it
+// published before.
 status_t storage_clear_rollback(storage_t *storage);
 
-// storage_apply_rollback, and then the current tables made the committed ones
-// whatever they hold (a reopened delta may name blocks written into clusters
-// the commit had placed, which have no preimage): the delta exactly at its
-// last commit.
-status_t storage_rollback_to_commit(storage_t *storage);
+// The checkpoint that names the last commit is published -- its file is
+// complete under its name and on the disk -- so no older commit will be asked
+// for: their space may be used again.
+void storage_published(storage_t *storage);
+
+// Returns to commit `generation`, which a checkpoint on the disk names, and
+// drops every later one.  STATUS_E_INVAL, the storage at its last commit, when
+// it is not kept: older than the last published, or never reached.
+status_t storage_rollback_to(storage_t *storage, uint64_t generation);
 
 // === Streaming (consolidated checkpoints / export) ===
 
 // Streams the entire logical disk (block_count blocks) to write_cb.
 status_t storage_save_state(storage_t *storage, void *context, storage_write_callback_t write_cb);
 
-// Replaces all storage data from read_cb, sets all bitmap bits, commits.
+// Replaces all storage data from read_cb and commits, keeping no earlier
+// commit.  On failure the storage is at its last commit.
 status_t storage_load_state(storage_t *storage, void *context, storage_read_callback_t read_cb);
 
 // === Maintenance ===

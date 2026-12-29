@@ -243,6 +243,19 @@ static void fill_from_file(checkpoint_t *cp, image_t *img, const char *id, const
     checkpoint_embedded_close(cp);
 }
 
+// One attached image after a quick save's file is published
+static void published_one(struct object *node, image_t *img, void *ud) {
+    (void)node, (void)ud;
+    if (image_is_writable(img))
+        storage_published(image_get_storage(img));
+}
+
+void media_save_published(void) {
+    struct object *machine = machine_object();
+    if (machine)
+        image_nodes_each(machine, published_one, NULL);
+}
+
 image_t *mac_checkpoint_restore_one_image(checkpoint_t *cp) {
     // What image_checkpoint_header wrote (the parameters as JSON), then the
     // storage
@@ -370,12 +383,13 @@ static void probe_one(checkpoint_t *cp, const image_medium_t *e) {
         checkpoint_set_error(cp);
         return;
     }
-    // The delta must still be at the commit the checkpoint made: a later
-    // quick save has committed it since, or this one was never reached.
-    char path[CHECKPOINT_MAX_PATH + 16];
-    snprintf(path, sizeof path, "%s.delta", e->instance);
+    // The delta must still keep the commit the checkpoint made: later quick
+    // saves have replaced it, or it was never reached.
+    char delta[CHECKPOINT_MAX_PATH + 16], journal[CHECKPOINT_MAX_PATH + 16];
+    snprintf(delta, sizeof delta, "%s.delta", e->instance);
+    snprintf(journal, sizeof journal, "%s.journal", e->instance);
     uint64_t gen = 0;
-    if (e->writable && (storage_peek_generation(path, &gen) != STATUS_OK || gen != e->generation)) {
+    if (e->writable && storage_has_commit(delta, journal, e->generation, &gen) != STATUS_OK) {
         out_printf("Error: the checkpoint is stale: %s has been committed since it was saved (its delta is at commit "
                    "%llu, the checkpoint's is %llu)\n",
                    what, (unsigned long long)gen, (unsigned long long)e->generation);

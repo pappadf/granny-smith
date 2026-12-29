@@ -133,9 +133,8 @@ void image_close(image_t *image);
 
 // Close a writable image so that a later open of its instance as
 // IMAGE_MEDIUM_RESUME (storage_config_t.resume) continues from its current
-// state (an ejected
-// disk keeps its writes): the delta's current tables are written and the
-// delta marked closed clean, nothing is committed and the journal is kept.
+// state (an ejected disk keeps its writes): the state is recorded, nothing
+// is committed.
 void image_close_clean(image_t *image);
 
 // True when the image's delta holds at least one block.
@@ -229,8 +228,8 @@ bool image_medium_from_value(const value_t *v, image_medium_t *m);
 // How image_medium_open builds an image from its parameters.
 typedef enum image_medium_how {
     // A quick checkpoint's restore: the base the key names and the same
-    // delta, rolled back to its last commit, which must be the recorded
-    // generation; a medium with no base is a blank over the same delta.
+    // delta, rolled back to the recorded commit generation, which it must
+    // still keep; a medium with no base is a blank over the same delta.
     IMAGE_MEDIUM_AT_COMMIT,
     // A disk ejected with its writes, continued where it was ejected
     // (image_close_clean).

@@ -43,3 +43,4 @@ status_t system_checkpoint_publish(const char *filename, const char *publish_to,
     (void)done;
     return STATUS_E_IO;
 }
+void media_save_published(void) {}
