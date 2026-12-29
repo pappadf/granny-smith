@@ -195,6 +195,11 @@ int main(void) {
     expect(0x3440087F, "*r2++ = a2 = *r2 + a0");
     expect(0x700000FF, "a0 = a1 * a0"); /* acc Y: no write */
     expect(0x3800079F, "a0 = (*r3++ = *r1++) + a0");
+    /* Y with p=1111 goes through X's pointer (words from Apple's modules) */
+    expect(0x64243C07, "a1 = a1 + *r2 * *r2");
+    expect(0x28A23C07, "a1 = *r1 - a2 * *r1");
+    expect(0x2C29BF07, "a1 = *r4-- + a3 * *r4--");
+    expect(0x2843FF87, "a2 = *r1++ + a2 * *r1++");
 
     /* ---- DA special functions — IM chapter 4.6 examples ---- */
     expect(sf(0, 0, 0x17, 0x0F), "*r1++ = a0 = ic(*r2++)");

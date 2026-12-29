@@ -1619,6 +1619,15 @@ static int exec_da(dsp3210_t *s, uint32_t w) {
      * rejects), but there is no reason not to match the hardware. */
     if (da_read(s, xf, 4, &X))
         return DSP3210_STEP_OK;
+    /* Y with p=1111, "not allowed" in [IM Table 10-3], is an ordinary read
+     * through X's pointer register, post-modified by Y's own I field after
+     * X's -- as Z's p=1111 goes through Y.  Apple's speech modules use it
+     * with i=000 (the output meter squares a sample: a + Y * *r2) and with
+     * i=110 (the cepstrum module's logarithm takes its coefficients in
+     * pairs: Y + a3 * *r4--).  With an accumulator X there is no pointer to
+     * inherit and the field reads as an accumulator. */
+    if (((yf >> 3) & 15) == 15 && !X.from_acc)
+        yf = (X.preg << 3) | (yf & 7);
     if (da_read(s, yf, 4, &Y))
         return DSP3210_STEP_OK;
 
