@@ -14,9 +14,10 @@ local function check_desktop(what, depth, ref)
 end
 
 -- Boot System 7.1 at the 8 bpp startup mode; `raw_id` replaces the seeded
--- record's savedRawSRsrcID
-local function boot(raw_id)
-    machine.boot{model = "iicx", ram = 8192, video_card = "824gc", video_mode = "gc_640x480_8bpp", rom = vars.ROM}
+-- record's savedRawSRsrcID, `substitute` runs the substitute declaration ROM
+local function boot(raw_id, substitute)
+    machine.boot{model = "iicx", ram = 8192, rom = vars.ROM,
+                 slots = "9=824gc,mode=gc_640x480_8bpp" .. (substitute and ",rom=substitute" or "")}
     machine.rtc.time = 3000000000
     machine.scsi.bus.attach_hd(vars.HD, 0)
     if raw_id then machine.rtc.pram.poke(SAVED_RAW_ID, gs.bytes(raw_id, 1)) end
@@ -36,24 +37,32 @@ check_desktop("checkpoint load", 8, "finder-640x480x8.png")
 machine.scheduler.run(10000000)
 check_desktop("checkpoint load, run on", 8, "finder-640x480x8.png")
 
--- Special > Restart
-machine.input.mouse.move(231, 9, "global")
-mac.run_ticks(15)
-machine.input.mouse.click(true)
-mac.run_ticks(30)
-machine.input.mouse.move(231, 124, "global")
-mac.run_ticks(15)
-machine.input.mouse.click(false)
-machine.scheduler.run(20000000)
-assert(machine.nubus.slot[9].card.gc.state == "reset", "Special > Restart did not reset the card")
-assert(machine.rtc.pram.peek(SAVED_MODE) == 0x83, "PrimaryInit threw the saved depth away")
-machine.scheduler.run(280000000)
-check_desktop("Special > Restart", 8, "finder-640x480x8.png")
+-- Special > Restart: the card is reset, and the guest boots at the saved depth
+local function restart(ref)
+    machine.input.mouse.move(231, 9, "global")
+    mac.run_ticks(15)
+    machine.input.mouse.click(true)
+    mac.run_ticks(30)
+    machine.input.mouse.move(231, 124, "global")
+    mac.run_ticks(15)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(20000000)
+    assert(machine.nubus.slot[9].card.gc.state == "reset", "Special > Restart did not reset the card")
+    assert(machine.rtc.pram.peek(SAVED_MODE) == 0x83, "PrimaryInit threw the saved depth away")
+    machine.scheduler.run(280000000)
+    check_desktop("Special > Restart", 8, ref)
+end
+restart("finder-640x480x8.png")
 
 -- A record PrimaryInit does not accept: the guest boots at 1 bpp
 boot(0x80)
 assert(machine.rtc.pram.peek(SAVED_MODE) == 0x80, "PrimaryInit kept the saved depth")
 check_desktop("boot at 1 bpp", 1, "finder-640x480x1.png")
+
+-- The same restart on the substitute ROM, whose driver must not take the tag
+-- the GC OS left in the card's DRAM for a running one
+boot(nil, true)
+restart("finder-sub-640x480x8.png")
 
 echo("PASS: iicx-824gc-restart")
 quit()

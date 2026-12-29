@@ -8,7 +8,8 @@
 #     slot PRAM record PrimaryInit accepts a second time;
 #   * boots with a record PrimaryInit rejects (savedRawSRsrcID changed): the
 #     guest falls back to 1 bpp and programs it through the RAMDAC's PCBR0
-#     alone, so the display must follow that register.
+#     alone, so the display must follow that register;
+#   * restarts on the substitute declaration ROM too.
 
 TEST_NAME := IIcx Display Card 8•24 GC — checkpoint and restart keep the picture
 TEST_DESC := 8•24 GC at 8 bpp: a loaded checkpoint, Special > Restart, and a boot that falls back to 1 bpp all show the desktop
