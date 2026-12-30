@@ -392,8 +392,8 @@ For guest-paced input, `mac = dofile("tests/integration/lib/mac.lua")` and use
 ## Disk images and files (VFS)
 
 ```
-files.identify "tests/data/systems/System_6_0_8.dsk"
-files.ls "tests/data/systems/System_6_0_8.dsk/partition1/System Folder/Finder/rsrc/"
+files.identify "tests/data/systems/System_6_0_5.dsk"
+files.ls "tests/data/systems/System_6_0_5.dsk/partition1/System Folder/Finder/rsrc/"
 files.cat ".../Finder/rsrc/vers/1.info"      # {"name":"","attrs":["purgeable"],"size":50}
 files.cp ".../Finder/rsrc/CODE/1" "/tmp/code1.bin"
 files.cp ".../Finder/rsrc/" "/tmp/finder-rsrc/" recursive=true

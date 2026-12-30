@@ -96,14 +96,11 @@
 -- 2937e56; the gating stays in so a checkout with stale or partial data skips
 -- rather than fails.
 --
--- The two speech rows additionally need speech/sr-open-the-trash.wav and
--- speech/sr-what-day-is-it.wav, which landed in gs-test-data at revision
--- 9df0a79 (the revision tests/data-version now pins).  Those two WAVs are
--- synthesized rather than recorded and are NON-COMMERCIALLY licensed — see
--- speech/NOTICE in that repo before copying them anywhere.  The goldens
--- here were captured against them; regenerate the goldens if the media is
--- ever re-synthesized (the generator is deterministic, so it only changes
--- if its inputs or the contract do).
+-- The two speech rows additionally need speech/sr-jane-open-the-trash.wav and
+-- speech/sr-jane-what-day-is-it.wav.  They are synthesized rather than
+-- recorded: see speech/NOTICE in that repo before copying them anywhere.  The
+-- goldens here were captured against them; the synthesizer reads a text
+-- differently each time, so a new take needs new goldens.
 
 -- CI runs the suite as four directories so no one test sets the shard
 -- floor: this one carries the device and HD-boot rows, and suite-av-sound,
@@ -120,8 +117,8 @@ local av_hd = "../../data/systems/system_7_1_77mb_av.img"
 -- Spoken-command media.  Generated, not recorded, and conditioned to the
 -- PlainTalk microphone contract (levels and dynamics Apple's recognizer
 -- accepts; see docs/internals/machines/av/singer.md on why raw capture matters).
-local av_sr_trash = "../../data/speech/sr-open-the-trash.wav"
-local av_sr_date = "../../data/speech/sr-what-day-is-it.wav"
+local av_sr_trash = "../../data/speech/sr-jane-open-the-trash.wav"
+local av_sr_date = "../../data/speech/sr-jane-what-day-is-it.wav"
 
 -- ---- av-identity ------------------------------------------------------------
 -- The ROM reads the CPU-ID register ($5FFFFFFC = $A55A2830, and must NOT be
@@ -836,8 +833,7 @@ local function sr_bring_up()
 
     machine.input.mouse.move(50, 50, "global")
     mac.run_ticks(30)
-    -- The fixed-tick clicks: which take the recognizer lands depends on this
-    -- exact timeline (row_av_sr_macro).
+    -- The fixed-tick clicks: the sound capture is held to this exact timeline.
     mac.double_click_fixed(536, 306) -- the Speech Setup alias
     mac.run_ticks(600)
     mac.click_fixed(176, 107) -- Recognition: On
@@ -868,17 +864,15 @@ end
 -- machine.board.psc.sound.audioin seam through the Singer, the DSP front end, the host
 -- language-model search and the alias action.
 --
--- Two takes: per-take recognition is roughly one in two even with a
--- well-conditioned asset, which is what 1993 speaker-independent
--- recognition does.  The run is deterministic, so the golden pins whatever
--- the two takes produce.
+-- The command is spoken twice, 12 dB below the recording's level and 6 dB
+-- above it, and both have to be understood: the golden's windoid holds the
+-- recognized text twice.  A recognizer that hears only a narrow range of
+-- levels fails here.
 local function row_av_sr_command()
     sr_bring_up()
-    -- Two utterances, and both are required: Casper's AGC settles on the first
-    -- and recognises the second.  Deterministic, not a hedge against a flaky
-    -- recognizer -- with one sr_say this row fails every time, with two it
-    -- passes every time at exactly 1506469288 instructions.
+    machine.board.psc.sound.audioin.gain = 25
     sr_say(av_sr_trash)
+    machine.board.psc.sound.audioin.gain = 200
     sr_say(av_sr_trash)
 
     assert(machine.dsp.emr == 0x8000, F"av-sr-command: emr=${machine.dsp.emr:04x} after the utterance — kernel died")
@@ -896,30 +890,14 @@ end
 -- golden, and the windoid caption to a screen golden.
 local function row_av_sr_macro()
     sr_bring_up()
-    -- A warm-up take, then the captured one.  Which take the recognizer lands
-    -- is a property of the boot's exact timing, so this has moved four times:
-    -- the row needed a warm-up take (a miss, "Pardon me?", settling the AGC
-    -- and the endpointer's cepstral mean) under the old scheduler timing, not
-    -- under honest guest ticks -- where a warm-up that recognized spoke the
-    -- answer before the capture opened (capture peak 0) -- needed it again
-    -- once the machine's PRAM skipped the startup-drive wait, and stopped
-    -- needing it when the floppy driver began finding a drive at boot (the
-    -- warm-up then recognized and the captured second take was the miss), and
-    -- needed it once more when uncached RAM reads began costing DRAM time (one
-    -- take alone was a miss).  The windoid's "Pardon me?" is the warm-up's.
-    -- The run is deterministic, so the golden pins whatever the take produces.
-    -- NOTE the peak assert alone cannot tell the answer from a spoken "Pardon
-    -- me?" -- the windoid golden is what does.
+    -- NOTE the peak assert below alone cannot tell the answer from a spoken
+    -- "Pardon me?" -- the windoid golden is what does.
     --
     -- The capture records the machine's OUTPUT, which is silent for as long
     -- as an utterance is being fed IN.  So open it only from the point the
     -- utterance has finished playing: the answer lands after the
     -- endpointer's 400 ms close, the host's language-model search and the
     -- macro's AppleScript action.
-    -- The microphone's gain is 55 percent: of this asset the recognizer takes
-    -- levels from about -6 to -3 dB, and answers "Pardon me?" to others.
-    machine.board.psc.sound.audioin.gain = 55
-    sr_say(av_sr_date) -- warm-up take
     machine.board.psc.sound.audioin.load(av_sr_date)
     machine.board.psc.sound.audioin.rewind()
     mac.run_ticks(180)

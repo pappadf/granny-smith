@@ -21,7 +21,7 @@ for d in boot unbless ddm driver map mdb; do
     derive "$sys71" "$d.img" --damage "$d"
 done
 derive "$sys71" raw-boot.bin --damage raw,boot,unbless
-derive systems/System_6_0_8.dsk floppy.dsk --damage boot,unbless
+derive systems/System_6_0_5.dsk floppy.dsk --damage boot,unbless
 # The layout of a Toast-rebuilt Mac OS CD in circulation: no driver, the
 # volume at block 38, the boot blocks' signature gone.
 derive apps/mactest_pro_68k_feb_1996.iso mactest-68k.toast --layout toast --damage lk

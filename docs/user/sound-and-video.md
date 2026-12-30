@@ -51,6 +51,10 @@ recognition works as on the real machines: install and turn on Speakable
 Items / Speech Recognition on the Mac and speak commands such as "What day
 is it?".
 
+Say the name and the command in one breath: "Computer what day is it". After
+a pause of about a quarter of a second or more after "Computer", the Mac may
+answer "Pardon me?" or do nothing. How loud you speak matters much less.
+
 ## 3. 3D graphics: the Voodoo2 card
 
 The PCI Power Macs (7500, 8500, 9500, G3) and the Network Servers can take

@@ -52,7 +52,7 @@ tests/data/
 │   ├── plus-v3-4d1f8172.rom        # Macintosh Plus ROM (128 KB)
 │   └── iix-iicx-se30-97221136.rom           # Macintosh IIcx ROM (optional)
 ├── systems/
-│   ├── System_6_0_8.dsk   # System 6.0.8 boot disk (primary test target)
+│   ├── System_6_0_5.dsk   # System 6.0.5 boot disk (primary test target)
 │   └── ...                # Other system versions
 └── apps/
     └── ...                # Application disk images

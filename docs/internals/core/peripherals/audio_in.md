@@ -151,6 +151,14 @@ Host source surface, mirroring `machine.cuda.i2c.digitizer`:
 assets; it is a test-harness knob, applied *before* the
 codec's own A/D gain ladder and noise floor.
 
+The recognizer accepts a wide range of levels. A recording that suits it is
+understood from -30 to +12 dB around the 150 mVpp the assets are made to.
+What a recording fails on is mostly the pause after "Computer": with 230 to
+390 ms "what day is it" is understood at few levels, and cutting the same
+recordings' pause to 100 ms made three of five work at every level tried. So a recording
+that is understood only in a narrow range of levels says little about the
+level.
+
 **Injecting a WAV is one command.** `<sound>.audioin.load <path>` loads
 the file, selects the `wav` source and resets the position, so whatever
 is listening hears the utterance from the top at that moment — there is
