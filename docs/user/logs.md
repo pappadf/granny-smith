@@ -873,6 +873,13 @@ In the Logs panel a logpoint's source reads `machine.debug.logpoints[<id>]`, wit
 Logpoints belong to the machine: booting another machine or loading a checkpoint removes the ones you added.
 A profile's logpoints are installed again on each machine (§10.2).
 
+**What a logpoint costs.** Only its hits. The code it is not on runs at full speed, so a logpoint on a system
+call (as in the scsi-stack profile) is not noticeable, and one that is never reached costs nothing. A hit that
+is recorded evaluates the `message=` and `fields=` templates; with `sample=`, only the hits it
+keeps do. A hit above the class's level is only counted. An address that runs hundreds of thousands of times a
+second, or a range over much of the memory, does slow the machine down. A `read`, `write` or `rw` logpoint
+slows every access to the 4 KB pages it covers.
+
 ### 12.5 When it is refused
 
 | Message | Fix |
@@ -1065,6 +1072,8 @@ itself. If it never does, the profile's `models` may leave this model out.
 1. Lower the levels of busy classes (the processor, memory), or set them back to 0.
 2. Turn off **>_** (Terminal) for them: printing is slower than collecting.
 3. When writing to a file, write fewer classes, or collect in the Logs panel and export instead (§3.4).
+4. Look for a logpoint that is hit very often: `machine.debug.logpoints.entries` lists the hits. See the cost
+   of a logpoint in §12.4.
 
 **A file written with `file=` looks incomplete.** It is written in batches. Close it with `file=off` before
 you download it.

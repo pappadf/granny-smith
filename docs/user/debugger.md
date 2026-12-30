@@ -40,6 +40,15 @@ The left side has collapsible sections:
 | **Call stack** | The chain of subroutine calls leading to the current instruction |
 | **DSP** | On the Quadra 840AV and Centris 660AV, the DSP3210 signal processor beside the main processor: its state, registers and disassembly |
 
+**What they cost.** A breakpoint slows the machine only at its own address: each time the processor gets
+there the debugger looks at it, and evaluates the condition if there is one. Everything else runs at full
+speed, so a breakpoint that is never reached costs nothing you would notice. A condition on an address that
+runs hundreds of thousands of times a second does show; if you can, put the breakpoint somewhere rarer. A
+watchpoint slows the accesses to the 4 KB pages it covers, not the rest.
+
+A breakpoint does not change what the Mac does either: until it stops, the machine runs through the same
+instructions, at the same emulated time, as it would without it.
+
 ## 3. From the terminal
 
 The same functions are available as commands, with more options:

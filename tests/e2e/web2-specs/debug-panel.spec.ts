@@ -139,14 +139,14 @@ test('a paused machine repaints after a framebuffer poke', async ({ page }) => {
   const screen = page.locator('#screen');
   const before = await screen.screenshot();
 
-  // Invert a band of the Plus framebuffer: 40 rows x 64 bytes, as one
-  // shell.run so it is one request.  The Plus video scans from the top of RAM
-  // minus $5900 whatever the boot has reached (ScrnBase may not be set yet).
+  // Half of a band of the Plus framebuffer black, half white: 40 rows x 64
+  // bytes, as one shell.run so it is one request.  (Not the band inverted: the
+  // gray desktop, once the boot has drawn it, inverts to the same gray at the
+  // scale shown.)  The Plus video scans from the top of RAM minus $5900
+  // whatever the boot has reached (ScrnBase may not be set yet).
   const ramKb = (await gsEvalInPage(page, 'machine.ram')) as number;
   const band = ramKb * 1024 - 0x5900 + 64 * 100;
-  const script =
-    `for i = 0, 639 do machine.memory.poke.l(${band} + i * 4, ` +
-    `machine.memory.peek.l(${band} + i * 4) ~ 0xFFFFFFFF) end`;
+  const script = `for i = 0, 639 do machine.memory.poke.l(${band} + i * 4, i < 320 and 0xFFFFFFFF or 0) end`;
   await gsEvalInPage(page, 'shell.run', [script]);
 
   await expect

@@ -164,10 +164,30 @@ void debug_note_pc(bool ran);
 // breakpoint resume skip armed for another address (see debug.c).
 void debug_pc_written(uint32_t pc);
 
-// True when every instruction must be probed (an enabled breakpoint, a PC
+// True when some instructions must be probed (an enabled breakpoint, a PC
 // logpoint, ...; see debug.c).  Disabled entries, memory logpoints and
 // watchpoints need no probe: with only those the CPU runs unprobed sprints.
 bool debug_active(debug_t *debug);
+
+// === Probe sites ===
+//
+// Which instructions to probe while debug_active: those an enabled breakpoint
+// or a PC logpoint covers, by logical address or by the physical memory they
+// are in, and the return addresses of call spans.  The answer is a superset
+// (debug_break_and_trace decides), and depends on nothing but its arguments,
+// the instruments and the physical memory map, so the cores keep it with the
+// decoded instruction (predecode.h, PD_PROBE); a change of either makes them
+// decode again.
+
+// Whether any instruction is a site at all: debug_active, for the decoders.
+extern bool g_debug_sites;
+
+// Whether the instruction at `pc` needs a probe.  `host` is the memory it is
+// fetched from; NULL when the caller has not resolved it.
+bool debug_probe_site(uint32_t pc, const uint8_t *host);
+
+// Before a sprint: bring the cores' marks up to date with the instruments.
+void debug_sites_sync(debug_t *debug);
 
 // After a sprint without probes: true, once, when a watchpoint fired in
 // it (the hook already ended the sprint after the accessing instruction).

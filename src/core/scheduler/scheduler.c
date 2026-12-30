@@ -1763,6 +1763,10 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
             sleep_t0 = -1;
         }
 
+        // What ran since the last sprint may have changed the instruments
+        if (debugger_active)
+            debug_sites_sync(debugger);
+
         uint64_t cycles_to_execute = remaining_cycles;
 
         // Clamp to next event if one exists

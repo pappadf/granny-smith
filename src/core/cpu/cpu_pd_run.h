@@ -18,6 +18,7 @@
 // plus the model macros CPU_DECODER_IS_68030 / CPU_DECODER_IS_68040.
 
 #include "cpu_pd_ids.h"
+#include "debug.h"
 #include "predecode.h"
 
 // ============================================================================
@@ -62,11 +63,17 @@ static __attribute__((noinline)) void PD_DECODE_NAME(cpu_t *restrict cpu, pd_blo
     // carry `len` words.
     for (uint32_t w = 0; w < (len > 2 ? len : 2) && idx + w < PD_ENTRIES_68K; w++)
         blk->raw16[idx + w] = LOAD_BE16(blk->host + ((idx + w) << 1));
+    if (__builtin_expect(g_debug_sites, 0) && debug_probe_site(page_lo + (idx << 1), blk->host + (idx << 1))) {
+        blk->e[idx].id = PD_PROBE; // the generic tier runs it, after the debugger's probe
+        predecode_count_decode(PD_ARCH_68K, PD_PROBE);
+        return;
+    }
     // Elision: retarget a definer whose NZVC result is dead on the sequential
     // path — the successor writes all four unconditionally, reads none, and
     // cannot fault or trap before writing them (§5.3 rule 2).  Level 1 keeps
     // memory-form definers at full flags; level 2 lets their twins run with
-    // the slow-path guard (§5.3 rule 3).
+    // the slow-path guard (§5.3 rule 3).  A successor the debugger probes may
+    // stop the machine before it runs, so the flags in front of it are live.
     int level = predecode_elide_level();
     uint8_t prop = g_cpu_pd_prop[id];
     if (level > 0 && (prop & PD_P_ELIDABLE) && len != 0 && (level >= 2 || !(prop & PD_P_MEMDEF))) {
@@ -76,7 +83,8 @@ static __attribute__((noinline)) void PD_DECODE_NAME(cpu_t *restrict cpu, pd_blo
             uint32_t lj = 0;
             uint16_t jid = PD_CLASSIFY_NAME(cpu, blk->host, j, PD_ENTRIES_68K - j, page_lo, &ej, &lj);
             uint8_t pj = g_cpu_pd_prop[jid];
-            if ((pj & PD_P_WNZVC) && !(pj & PD_P_CANFAULT)) {
+            if ((pj & PD_P_WNZVC) && !(pj & PD_P_CANFAULT) &&
+                !(g_debug_sites && debug_probe_site(page_lo + (j << 1), blk->host + (j << 1)))) {
                 e.id = (uint16_t)(id + 1);
                 g_pd_stats.elided++;
             }
@@ -680,9 +688,19 @@ static inline void pd_movem_to_regs(cpu_t *restrict cpu, uint16_t mask, uint32_t
 // The sprint loop
 // ============================================================================
 
+// The PC as the fetch uses it: the 68000 drives 24 address bits
+#undef PD_FETCH_PC
+#ifdef CPU_DECODER_IS_68030
+#define PD_FETCH_PC(pc) (pc)
+#else
+#define PD_FETCH_PC(pc) ((pc) & 0x00FFFFFFu)
+#endif
+
 void PD_RUN_NAME(cpu_t *restrict cpu, uint32_t *instructions) {
     // --- sprint entry: the switch core's prologue minus the loop (cpu_sprint.h) ---
     m68k_sprint_enter(cpu, instructions);
+    if (__builtin_expect(g_pd_probe.on, 0))
+        predecode_probe_enter(PD_FETCH_PC(cpu->pc), *instructions, 0);
     pd_block_t *blk = NULL; // the block of the page being executed (NULL: generic tier)
     bool pd_held = false; // the current uncached page was declined by the pool (stay generic until it changes)
     pd_entry_t *cur = NULL; // the entry to dispatch next
@@ -728,6 +746,15 @@ top:
             g_pd_stats.generic_declined++;
             (*instructions)++;
             cpu->pc = ipc;
+            goto t2_step;
+
+        case PD_PROBE:
+            // An instrument may fire here: probe at the boundary, the slot
+            // given back, then run the instruction on the generic tier.
+            (*instructions)++;
+            cpu->pc = ipc;
+            if (predecode_probe(ipc, instructions, 0))
+                goto probe_leave;
             goto t2_step;
 
         case PD_PAGE_END:
@@ -1208,7 +1235,21 @@ relookup:
 t2_loop:
     if (*instructions == 0)
         goto done;
+    if (__builtin_expect(g_pd_probe.on, 0)) {
+        cpu->pc = PD_FETCH_PC(cpu->pc); // (as the step does)
+        if (predecode_probe_unmarked(cpu->pc, instructions, 0))
+            goto probe_leave;
+    }
     goto t2_step;
+
+probe_leave:
+    // The probe ended the sprint before the instruction at cpu->pc.  Nothing
+    // the epilogue delivers is due: no instruction ran since the last
+    // boundary, and an interrupt waits for the next sprint's entry.
+    cpu->instruction_pc = ipc;
+    predecode_enter(NULL, *instructions);
+    g_trace_armed = false; // (armed again when the instruction runs)
+    return;
 
 done:
     // Materialize the architectural PC from the cursor (§3.4 step 7).

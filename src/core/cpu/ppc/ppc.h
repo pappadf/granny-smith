@@ -106,8 +106,9 @@ void ppc_run(ppc_t *restrict p, uint32_t *instructions);
 
 // The same sprint for a debugged machine: slot for slot what ppc_run does --
 // the same folds, interrupts and exceptions at the same instructions -- with
-// the debugger's probe (debug_break_and_trace) before every instruction,
-// folded branches and branch targets included.  `probed_pc` is the PC already
+// the debugger's probe (debug_break_and_trace) before every instruction an
+// instrument may fire at (debug_probe_site), folded branches and branch
+// targets included.  `probed_pc` is the PC already
 // probed, whose instruction runs without another probe.  The probe due when
 // the sprint runs out is the scheduler's: the return value says whether.
 sched_probe_t ppc_run_probed(ppc_t *restrict p, uint32_t *instructions, uint32_t probed_pc);

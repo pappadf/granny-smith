@@ -8,9 +8,11 @@
 #include "cpu.h"
 #include "cpu_internal.h"
 #include "cpu_pd_ids.h"
+#include "debug.h"
 #include "harness.h"
 #include "memory.h"
 #include "predecode.h"
+#include "scheduler.h"
 #include "test_assert.h"
 
 #include <stdarg.h>
@@ -447,6 +449,175 @@ TEST(test_generation_reset) {
 
 #include <time.h>
 
+// === Probed sprints (the debugger's instruments) ===
+
+extern int (*stub_debug_probe)(void); // stub_debugger.c
+extern bool (*stub_debug_site)(uint32_t pc);
+
+// The one or two sites, and what each probe there saw
+#define PROBES_MAX 64
+static uint32_t s_site[2];
+static uint32_t s_nprobes;
+static struct {
+    uint32_t pc, sr, d[8], a[8];
+} s_probes[PROBES_MAX], s_want[PROBES_MAX];
+static uint32_t s_stop_at; // the probe that stops, counted from 1 (0: none)
+static uint32_t s_add_site; // a site the first probe adds (0: none)
+
+static bool site_picked(uint32_t pc) {
+    return pc == s_site[0] || pc == s_site[1];
+}
+
+static int record_probe(void) {
+    if (s_nprobes < PROBES_MAX) {
+        s_probes[s_nprobes].pc = cpu_get_pc(CPU);
+        s_probes[s_nprobes].sr = cpu_get_sr(CPU);
+        memcpy(s_probes[s_nprobes].d, CPU->d, sizeof(CPU->d));
+        memcpy(s_probes[s_nprobes].a, CPU->a, sizeof(CPU->a));
+    }
+    s_nprobes++;
+    if (s_add_site) {
+        s_site[1] = s_add_site;
+        s_add_site = 0;
+        predecode_site_added(s_site[1]);
+    }
+    return s_nprobes == s_stop_at;
+}
+
+// Arm probes at `a` (and `b`, unless 0)
+static void sites_arm(uint32_t a, uint32_t b) {
+    s_site[0] = a;
+    s_site[1] = b ? b : a;
+    s_nprobes = 0;
+    s_stop_at = 0;
+    s_add_site = 0;
+    stub_debug_probe = record_probe;
+    stub_debug_site = site_picked;
+    g_debug_sites = true;
+    predecode_sites_changed();
+}
+
+static void sites_disarm(void) {
+    g_debug_sites = false;
+    stub_debug_probe = NULL;
+    stub_debug_site = NULL;
+    predecode_sites_changed();
+}
+
+// One probed sprint, as the scheduler runs it but for the probe after it
+static uint32_t probed_sprint(uint32_t slots) {
+    g_sprint_io.unrun_slots = 0;
+    predecode_probe_start(cpu_get_pc(CPU));
+    cpu_run_sprint(CPU, &slots);
+    ASSERT_EQ_INT(0, (int)slots);
+    return predecode_probe_finish(cpu_get_pc(CPU));
+}
+
+// A probe at any one instruction sees, each time it runs and before it does,
+// the state the switch core has there -- the condition codes included, which
+// the predecoded core does not keep for the next instruction to overwrite --
+// and the sprint around it is the one it would have been.  With and without
+// the pool.
+TEST(test_probe_state) {
+    emit_program();
+    for (uint32_t site = 0x1000; site < 0x1050; site += 2) {
+        for (int pool = 0; pool <= 1; pool++) {
+            uint32_t want = 0;
+            predecode_set_enabled(false);
+            reset_cpu(PROG_BASE);
+            for (int i = 0; i < PROG_INSTRUCTIONS; i++) {
+                if (i > 0 && cpu_get_pc(CPU) == site && want < PROBES_MAX) {
+                    s_want[want].pc = site;
+                    s_want[want].sr = cpu_get_sr(CPU);
+                    memcpy(s_want[want].d, CPU->d, sizeof(CPU->d));
+                    memcpy(s_want[want].a, CPU->a, sizeof(CPU->a));
+                    want++;
+                }
+                run(1, 1);
+            }
+            uint8_t ref[CPU_POD_SIZE];
+            memcpy(ref, CPU, CPU_POD_SIZE);
+
+            predecode_set_elide(2);
+            predecode_set_enabled(pool != 0);
+            predecode_reset();
+            sites_arm(site, 0);
+            reset_cpu(PROG_BASE);
+            ASSERT_EQ_INT(SCHED_PROBE_DUE, (int)probed_sprint(PROG_INSTRUCTIONS));
+            sites_disarm();
+            ASSERT_EQ_INT((int)want, (int)s_nprobes);
+            uint32_t n = want < PROBES_MAX ? want : PROBES_MAX;
+            ASSERT_TRUE(memcmp(s_want, s_probes, n * sizeof(s_probes[0])) == 0);
+            ASSERT_TRUE(memcmp(ref, CPU, CPU_POD_SIZE) == 0);
+            // Only the instructions at the site took the generic tier for it
+            ASSERT_TRUE(!pool || g_pd_stats.generic_steps <= want + 4);
+        }
+    }
+    predecode_set_elide(0);
+    predecode_set_enabled(false);
+}
+
+// A stop is before the instruction, gives the rest of the sprint back, and
+// the next sprint runs the instruction without another probe.
+TEST(test_probe_stop_and_resume) {
+    emit_program();
+    predecode_set_enabled(true);
+    predecode_reset();
+    sites_arm(0x100C, 0);
+    reset_cpu(PROG_BASE);
+    s_stop_at = 2; // the second time round the loop
+    ASSERT_EQ_INT(SCHED_PROBE_STOP, (int)probed_sprint(PROG_INSTRUCTIONS));
+    ASSERT_EQ_INT(0x100C, (int)cpu_get_pc(CPU));
+    ASSERT_EQ_INT(4, (int)cpu_get_dn(CPU, 1)); // one DBRA so far
+    uint32_t ran = PROG_INSTRUCTIONS - g_sprint_io.unrun_slots;
+    ASSERT_EQ_INT(4 + 7, (int)ran); // four before the loop, and one round of it
+    s_stop_at = 0;
+    ASSERT_EQ_INT(SCHED_PROBE_DUE, (int)probed_sprint(1));
+    ASSERT_EQ_INT(0x100E, (int)cpu_get_pc(CPU));
+    ASSERT_EQ_INT(2, (int)s_nprobes);
+    // Reached by a sprint that ends there, the scheduler's probe is due
+    ASSERT_EQ_INT(SCHED_PROBE_DUE, (int)probed_sprint(6));
+    ASSERT_EQ_INT(0x100C, (int)cpu_get_pc(CPU));
+    ASSERT_EQ_INT(2, (int)s_nprobes);
+    g_sprint_io.unrun_slots = 0;
+    sites_disarm();
+    predecode_set_enabled(false);
+}
+
+// A site in code that rewrites itself stays one, and the new instruction runs.
+TEST(test_probe_self_modifying) {
+    emit(0x1000, 3, 0x5279, 0x0000, 0x1006); // loop: ADDQ.W #1,$1006
+    emit(0x1006, 4, 0x7000, 0xD280, 0x51CA, 0xFFF4); // MOVEQ #n,D0; ADD.L D0,D1; DBRA D2,loop
+    emit(0x100E, 1, 0x60FE); // BRA.S self
+    predecode_set_thrash_ratio(0); // (the page would be demoted for its stores)
+    predecode_set_enabled(true);
+    predecode_reset();
+    sites_arm(0x1006, 0);
+    reset_cpu(0x1000);
+    cpu_set_dn(CPU, 2, 9);
+    probed_sprint(41);
+    sites_disarm();
+    ASSERT_EQ_INT(10, (int)s_nprobes);
+    ASSERT_EQ_INT(55, (int)cpu_get_dn(CPU, 1)); // 1 + 2 + ... + 10
+    predecode_set_thrash_ratio(64);
+    predecode_set_enabled(false);
+}
+
+// A site added by a probe (a call span's return address) holds from the next
+// instruction on, although the code there was decoded before.
+TEST(test_probe_site_added) {
+    emit_program();
+    predecode_set_enabled(true);
+    predecode_reset();
+    sites_arm(0x1010, 0);
+    reset_cpu(PROG_BASE);
+    s_add_site = 0x1016; // the CMP that follows
+    probed_sprint(PROG_INSTRUCTIONS);
+    sites_disarm();
+    ASSERT_EQ_INT(12, (int)s_nprobes); // six rounds, two sites
+    predecode_set_enabled(false);
+}
+
 static double now_s(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -508,6 +679,10 @@ int main(void) {
     RUN(test_lookup_clock_past_2_31);
     RUN(test_page_end);
     RUN(test_generation_reset);
+    RUN(test_probe_state);
+    RUN(test_probe_stop_and_resume);
+    RUN(test_probe_self_modifying);
+    RUN(test_probe_site_added);
     test_harness_destroy(CTX);
     printf("[PASS] All cpu_predecode tests passed\n");
     return 0;

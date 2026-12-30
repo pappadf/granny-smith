@@ -11,6 +11,7 @@
 // and helpers, so the T1 cases run ppc_ops.h's bodies and the branch
 // handlers use the same folding helpers as the switch loop.
 
+#include "debug.h"
 #include "ppc_jit.h"
 #include "ppc_pd_ids.h"
 #include "predecode.h"
@@ -23,6 +24,8 @@ static __attribute__((noinline)) void ppc_pd_decode(pd_block_t *blk, uint32_t id
     uint32_t iw = LOAD_BE32(blk->host + (idx << 2));
     pd_entry_t e;
     e.id = PPC_PD_CLASSIFY_NAME(iw, page_lo + (idx << 2), page_lo, &e);
+    if (__builtin_expect(g_debug_sites, 0) && debug_probe_site(page_lo + (idx << 2), blk->host + (idx << 2)))
+        e.id = PD_PROBE; // the generic tier runs it, after the debugger's probe
     blk->raw32[idx] = iw;
     blk->e[idx] = e;
     predecode_count_decode(PD_ARCH_PPC, e.id);
@@ -219,11 +222,11 @@ static __attribute__((noinline)) void ppc_pd_decode(pd_block_t *blk, uint32_t id
             blk = NULL;                                                                                                \
             page_lo = 1;                                                                                               \
             held_lo = 1;                                                                                               \
-            if (jexit_ == PPC_JIT_EXIT_DEOPT)                                                                          \
+            if (jexit_ == PPC_JIT_EXIT_DEOPT && !g_pd_probe.on)                                                        \
                 goto t2_step;                                                                                          \
-            if (*instructions == before_) {                                                                            \
+            if (*instructions == before_ || jexit_ == PPC_JIT_EXIT_DEOPT) {                                            \
                 jit_skip_pc = p->pc;                                                                                   \
-                jit_skip_budget = before_;                                                                             \
+                jit_skip_budget = *instructions;                                                                       \
             }                                                                                                          \
             goto relookup;                                                                                             \
         }                                                                                                              \
@@ -252,6 +255,8 @@ static void PPC_PD_RUN_NAME(ppc_t *restrict p, uint32_t *instructions) {
     // branches folding to each other must not spin a sprint forever).
     uint64_t folds_left = ppc_fold_allowance(*instructions);
     ppc_poll_interrupt(p);
+    if (__builtin_expect(g_pd_probe.on, 0))
+        predecode_probe_enter(p->pc, *instructions, folds_left);
     pd_block_t *blk = NULL; // block of the page being executed (NULL: generic tier)
     pd_entry_t *cur = NULL; // the entry to dispatch next
     uint32_t page_lo = 1; // guest address of that page (odd: none yet)
@@ -315,6 +320,18 @@ redispatch:
         g_pd_stats.generic_declined++;
         p->pc = ipc;
         goto t2_step;
+
+    case PD_PROBE: {
+        // An instrument may fire here: probe, then run the instruction on
+        // the generic tier.
+        uint32_t pc = page_lo + ((uint32_t)(cur - blk->e) << 2);
+        p->pc = pc;
+        if (predecode_probe(pc, instructions, folds_left)) {
+            p->instruction_pc = ipc;
+            goto probe_leave;
+        }
+        goto t2_step;
+    }
 
     case PD_PAGE_END:
         PPD_SET_IPC();
@@ -556,12 +573,20 @@ retire_relookup:
     ppc_retire(p, instructions, &folds_left);
     goto relookup;
 
+t2_unmarked:
+    // A generic step with no block to hold the debugger's marks
+    if (__builtin_expect(g_pd_probe.on, 0) && predecode_probe_unmarked(p->pc, instructions, folds_left)) {
+        p->instruction_pc = ipc;
+        goto probe_leave;
+    }
 t2_step:
     // Generic tier: the switch loop's iteration (ppc_step_generic).
     g_pd_stats.generic_steps++;
     ipc = p->pc;
-    if (!ppc_step_generic(p))
-        goto relookup; // ISI (pc at the vector), or a fetch fault (burndown zeroed)
+    if (!ppc_step_generic(p)) { // ISI (pc at the vector), or a fetch fault (burndown zeroed)
+        predecode_probe_redirected(*instructions, folds_left);
+        goto relookup;
+    }
     goto retire_relookup;
 
 relookup:
@@ -591,7 +616,7 @@ relookup:
                 goto done;
             if (ppc_irq_deliverable(p))
                 ppc_poll_interrupt(p);
-            goto t2_step;
+            goto t2_unmarked;
         }
         // Leaving the block: from here p->pc is authoritative (the exit
         // materializes from the cursor only while a block is current).
@@ -620,6 +645,7 @@ relookup:
                     if (!ppc_fetch_fill(p, pc, &iw)) {
                         // ISI (pc now at the vector), or a fetch fault: the burndown
                         // was zeroed, and the next relookup reaches the epilogue.
+                        predecode_probe_redirected(*instructions, folds_left);
                         ipc = pc;
                         goto relookup;
                     }
@@ -661,7 +687,13 @@ relookup:
     }
     if (ppc_irq_deliverable(p))
         ppc_poll_interrupt(p);
-    goto t2_step;
+    goto t2_unmarked;
+
+probe_leave:
+    // The probe ended the sprint before the instruction at p->pc, with no
+    // fault pending
+    predecode_enter(NULL, *instructions);
+    return;
 
 done:
     if (blk)

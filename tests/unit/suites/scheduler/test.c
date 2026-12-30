@@ -152,6 +152,10 @@ bool debug_active(debug_t *debug) {
     return g_host.debugger_on;
 }
 // A one-shot breakpoint "at" the instruction after the break_after'th one.
+void debug_sites_sync(debug_t *debug) {
+    (void)debug;
+}
+
 int debug_break_and_trace(void) {
     if (!g_host.debugger_on || g_host.break_after == 0 || g_host.cpu_executed != g_host.break_after)
         return 0;

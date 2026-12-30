@@ -545,9 +545,9 @@ instruction that can reach the slow path, and the PowerPC JIT leaves an access
 that misses the fast path to the predecoded loop with its state committed. So
 the sprints keep their length and the JIT stays on. A watchpoint ends the
 sprint once the accessing instruction completes (`memory_end_sprint_after`). An
-enabled breakpoint or a PC logpoint does need the probe
-(`debug_active`, `debug.c`; `scheduler.md` §3.4.5); a disabled entry costs
-nothing.
+enabled breakpoint or a PC logpoint does need the probe, at the instructions it
+covers (`debug_active`, `debug.c`; `scheduler.md` §3.4.5); a disabled entry
+costs nothing.
 
 Hooks and helpers:
 - `g_mem_active.logpoint_page_count` — per-page refcount (in `memory.h`)

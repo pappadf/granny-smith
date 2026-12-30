@@ -143,11 +143,11 @@ typedef struct sched_cpu_if {
     void (*run_sprint)(void *ctx, uint32_t *instructions); // burn-down sprint
     bool (*is_stopped)(void *ctx); // halted awaiting an interrupt
     void (*poll_interrupt)(void *ctx); // service a now-eligible interrupt
-    // The sprint while the debugger needs a probe before every instruction
-    // (debug_active): the same sprint as run_sprint, slot for slot, with the
-    // probe run inside it.  NULL for a core whose sprints may be cut to one
-    // instruction without changing what the guest does; the scheduler then
-    // cuts them and probes in between.
+    // The sprint while the debugger needs probes (debug_active): the same
+    // sprint as run_sprint, slot for slot, with a probe before each
+    // instruction an instrument may fire at (debug_probe_site).  Both main
+    // cores have it.  NULL for a core that cannot probe inside a sprint: the
+    // scheduler then cuts them to one instruction and probes in between.
     sched_probe_t (*run_sprint_probed)(void *ctx, uint32_t *instructions);
 } sched_cpu_if_t;
 

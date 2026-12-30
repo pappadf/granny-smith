@@ -21,6 +21,16 @@ int debug_break_and_trace(void) {
     return stub_debug_probe ? stub_debug_probe() : 0;
 }
 
+// Probe sites, while a suite sets g_debug_sites: those stub_debug_site picks
+// (NULL: every instruction)
+bool g_debug_sites = false;
+bool (*stub_debug_site)(uint32_t pc);
+
+bool debug_probe_site(uint32_t pc, const uint8_t *host) {
+    (void)host;
+    return g_debug_sites && (!stub_debug_site || stub_debug_site(pc));
+}
+
 void debug_note_pc(bool ran) {
     (void)ran;
 }

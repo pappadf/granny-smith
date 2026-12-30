@@ -699,7 +699,7 @@ event there fires on time while the CPU is still waiting on its bus cycle. The s
 past the end are owed (`io_stall_slots`, via the sprint-time alias `g_sprint_io.stall_owed`)
 and burned first in the next sprint, before the CPU runs anything. Clamping instead —
 dropping the overflow — made the total stall depend on where events happened to fall.
-Under a single-stepping debugger every sprint is one slot, so a stall of several slots becomes several
+In a debugged core without `run_sprint_probed` (§3.4.5) every sprint is one slot, so a stall of several slots becomes several
 sprints that run no instruction. The debugger probe skips those: it used to probe the
 instruction at the PC again after each one, running its breakpoint condition and PC
 logpoints once per stall slot instead of once per execution (#476).
@@ -783,20 +783,34 @@ the guest could see was what kept those freezes short.
 
 #### 3.4.5 Probing for the debugger
 
-While a breakpoint or a PC logpoint is enabled (`debug_active`), every
-instruction is probed before it runs. How depends on the core:
+While a breakpoint or a PC logpoint is enabled (`debug_active`), the
+scheduler runs the CPU through `run_sprint_probed` of its `sched_cpu_if_t`:
+sprints of the usual length, with the debugger's probe
+(`debug_break_and_trace`) inside them, before each instruction an instrument
+may fire at.  Which those are, `debug_probe_site` (`debug.c`) says: the
+instructions an enabled instrument covers by logical address, those in the
+physical memory one covers, and the return addresses of call spans.  The
+cores ask when they decode an instruction and keep the answer in the decoded
+page, so every other instruction runs exactly as without instruments
+([predecode.md](../cpu/predecode.md) §3.17).
 
-- **68K**: the scheduler cuts each sprint to one instruction and probes in
-  between.
-- **PowerPC**: where a sprint ends decides what the guest does, because the last
-  slot never folds a branch ([ppc.md](../cpu/ppc.md) §3.5). The core
-  therefore offers `run_sprint_probed` in its `sched_cpu_if_t`, and the
-  scheduler runs sprints of the usual length through it: the probe runs inside
-  them. An instrument that is never hit leaves the guest exactly where it would
-  have been without it. The return value (`sched_probe_t`) says whether the
-  instruction at the PC has been probed; the probe after a sprint's last
-  instruction stays the scheduler's, after the due events have fired. A
-  breakpoint gives the rest of the sprint back with `memory_end_sprint`.
+Sprints are not cut to one instruction because where a sprint ends decides
+what the guest does: on the PowerPC the last slot never folds a branch
+([ppc.md](../cpu/ppc.md) §3.5), and on the 68K the interrupt timing shifted.
+An instrument, hit or not, leaves the guest where it would have been
+without it (`tests/integration/debug-inert`).
+
+The return value (`sched_probe_t`) says whether the instruction at the PC has
+been probed; the probe after a sprint's last instruction stays the
+scheduler's, after the due events have fired, and asks no site.  A breakpoint
+gives the rest of the sprint back with `memory_end_sprint`.  A core without
+`run_sprint_probed` (none of the main CPUs) gets one-instruction sprints with
+the probe in between.
+
+When an instrument is added, removed, enabled or disabled, the next sprint
+starts by having the cores decode again (`debug_sites_sync`), once for any
+number of changes; a change made inside a sprint, by a condition or a
+template, takes effect at its next instruction.
 
 A probe inside a sprint charges the guest no bus time for a device its
 condition or template reads. Memory logpoints and watchpoints need no probe on

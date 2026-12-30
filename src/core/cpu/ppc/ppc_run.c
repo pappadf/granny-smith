@@ -637,9 +637,9 @@ static inline uint64_t ppc_fold_allowance(uint32_t instructions) {
 // there), keeping the opcode test off the every-instruction path.  The last
 // budget slot never folds — a folded branch there would run the branch AND
 // its target in one nominal instruction, which breaks single-step.  (The
-// debugger's probes need no such care: ppc_run_probed runs one before every
-// instruction, folded or not.)  The budget decrement
-// saturates (an I/O penalty may have zeroed it).
+// debugger's probes need no such care: they run inside the sprint, before
+// folded branches and their targets too.)  The budget decrement saturates (an
+// I/O penalty may have zeroed it).
 static inline __attribute__((always_inline)) void ppc_retire(ppc_t *restrict p, uint32_t *instructions,
                                                              uint64_t *folds_left) {
     if (__builtin_expect(p->fold != 0, 0)) {
@@ -772,69 +772,17 @@ void ppc_run(ppc_t *restrict p, uint32_t *instructions) {
     *instructions = 0;
 }
 
-// The debugger's probe of the instruction at p->pc, from inside a sprint.
-// Conditions and templates may read a device: that is an inspection, so it
-// charges the guest no bus time.
-static bool ppc_probe(void) {
-    uint32_t cpi_x256 = g_sprint_io.cpi_x256;
-    g_sprint_io.cpi_x256 = 0; // (memory_io_penalty: disabled)
-    bool stop = debug_break_and_trace();
-    g_sprint_io.cpi_x256 = cpi_x256;
-    return stop;
-}
-
-// ppc_run's switch loop with the probe before each instruction (see ppc.h).
-// It probes here rather than the scheduler cutting the sprint to one
-// instruction: the last slot of a sprint never folds a branch, so in
-// one-slot sprints none would, and a debugged guest would run on another
-// timeline.
+// The predecoded loop with the debugger's probes in it (see ppc.h); without
+// the pool it finds no blocks and runs the switch loop's steps one by one.
+// The probes are in the loop rather than the sprint cut to one instruction:
+// the last slot of a sprint never folds a branch, so in one-slot sprints none
+// would, and a debugged guest would run on another timeline.
 sched_probe_t ppc_run_probed(ppc_t *restrict p, uint32_t *instructions, uint32_t probed_pc) {
     if (g_ppc_fetch_cpu != p)
         ppc_fetch_activate(p);
-    g_bus_error_instr_ptr = instructions;
-    p->fold = 0;
-    uint64_t folds_left = ppc_fold_allowance(*instructions);
-    // What the instruction at the PC still needs: nothing at the start (the
-    // scheduler probed it), unless an exception moves the PC
-    sched_probe_t probe = SCHED_PROBE_DONE;
-    bool redirected = p->pc != probed_pc; // by a reset
-    bool ran = false; // an instruction completed since the last probe
-    while (*instructions > 0) {
-        if (ppc_irq_deliverable(p)) {
-            uint32_t pc = p->pc;
-            ppc_poll_interrupt(p);
-            redirected |= p->pc != pc;
-        }
-        if (redirected) {
-            // An exception moved the PC: the handler's first instruction is
-            // probed, the one it interrupted when control comes back to it
-            debug_note_pc(ran);
-            probe = SCHED_PROBE_DUE;
-            redirected = false;
-        }
-        if (probe == SCHED_PROBE_DUE) {
-            probe = SCHED_PROBE_DONE;
-            ran = false;
-            if (ppc_probe()) {
-                memory_end_sprint(instructions);
-                probe = SCHED_PROBE_STOP;
-            }
-            if (*instructions == 0)
-                break; // stopped by the breakpoint, or by what the probe ran
-        }
-        probe = SCHED_PROBE_DUE;
-        if (!ppc_step_generic(p)) {
-            redirected = *instructions > 0; // an ISI: on to its handler
-            continue;
-        }
-        ppc_retire(p, instructions, &folds_left);
-        ran = true;
-    }
-    if (g_bus_error_pending)
-        probe = SCHED_PROBE_DUE; // the epilogue's machine check moves the PC
-    ppc_sprint_epilogue(p);
-    *instructions = 0;
-    return probe;
+    predecode_probe_start(probed_pc);
+    ppc_pd_run(p, instructions);
+    return (sched_probe_t)predecode_probe_finish(p->pc);
 }
 
 // ============================================================================

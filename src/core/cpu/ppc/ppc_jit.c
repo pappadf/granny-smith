@@ -50,6 +50,7 @@
 
 #include "breadcrumb.h"
 #include "common.h"
+#include "debug.h"
 #include "memory.h"
 #include "object.h"
 #include "object_order.h"
@@ -121,7 +122,9 @@ LOG_USE_SHARED(ppc_cpu);
 
 static bool jit_unit_is601(void); // the unit being translated runs on a 601 (U)
 
-static uint16_t jit_classify(uint32_t iw, uint32_t ipc, uint32_t page_lo, pd_entry_t *e) {
+static uint16_t jit_classify(uint32_t iw, uint32_t ipc, uint32_t page_lo, const uint8_t *host, pd_entry_t *e) {
+    if (g_debug_sites && debug_probe_site(ipc, host))
+        return PD_PROBE; // the debugger probes it: not translated, the predecoded loop runs it
     return ppc_jit_classify(iw, ipc, page_lo, jit_unit_is601(), e);
 }
 
@@ -4270,7 +4273,7 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
             uint32_t w = LOAD_BE32(s->host + 4 * i);
             if (w != s->words[i] || !s->classified) {
                 s->words[i] = w;
-                s->ids[i] = jit_classify(w, s->lpage + 4 * i, s->lpage, &s->ents[i]);
+                s->ids[i] = jit_classify(w, s->lpage + 4 * i, s->lpage, s->host + 4 * i, &s->ents[i]);
             }
         }
         s->classified = true;
@@ -4747,7 +4750,7 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
     if ((msr & (PPC_MSR_LE | PPC_MSR_SE | PPC_MSR_BE)) ||
         ((msr & (PPC_MSR_DT | PPC_MSR_PR)) == PPC_MSR_DT && (!g_supervisor || g_active_read == g_supervisor_read)))
         return false;
-    if (ppc_irq_deliverable(p))
+    if (ppc_irq_deliverable(p) || !predecode_enabled()) // (without the pool only a probed sprint asks)
         return false;
     uint32_t budget = *instructions;
     // The page the last entry declined: what the predecoded loop ran there
@@ -5117,7 +5120,8 @@ uint32_t ppc_jit_test_translate(ppc_t *p, uint32_t lpage, const uint32_t *words,
         T.leader[i] = leader[i];
         T.reached[i] = 1;
         T.owner[i] = 0;
-        T.ids[i] = jit_classify(words[i], lpage + 4 * i, lpage, &T.ents[i]);
+        T.ids[i] = jit_classify(words[i], lpage + 4 * i, lpage,
+                                (const uint8_t *)(uintptr_t)(host_adjust + lpage + 4 * i), &T.ents[i]);
     }
     // churny: no block runs on through a branch into a copy (jit.inline)
     T.page = (jt_page_t){lpage, T.words, T.leader, T.map, T.cov, host_adjust, T.ids, T.ents, T.reached, T.owner, true};

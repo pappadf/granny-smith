@@ -134,9 +134,11 @@ LOG_CLASS(m68000);
 
 // The core's entry point: the predecoded executor when enabled and the
 // machine's MMU allows it (not one that owns the bus: the Lisa's), else the
-// switch core (kept for A/B from the shell: machine.cpu.predecode = 0).
+// switch core (kept for A/B from the shell: machine.cpu.predecode = 0).  A
+// probed sprint always runs in the predecoded loop, which then finds no blocks
+// and runs the switch core's steps one by one.
 void cpu_run_68000(cpu_t *restrict cpu, uint32_t *instructions) {
-    if (predecode_enabled() && memory_predecode_ok())
+    if ((predecode_enabled() && memory_predecode_ok()) || g_pd_probe.on)
         cpu_pd_run_68000(cpu, instructions);
     else
         cpu_run_68000_switch(cpu, instructions);
