@@ -132,12 +132,12 @@ end
 for _, rom in ipairs{"genuine", "substitute"} do
     machine.boot{model = "iicx", ram = 8192, slots = "9=824gc,mode=gc_13in_rgb_1bpp" .. (rom == "substitute" and ",rom=substitute" or ""),
                  rom = vars.ROM}
-    machine.floppy.drive[0].insert("../../data/systems/System_6_0_8.dsk")
-    mac.reach("gc-608-640x480x1.png", 150000000, 300000000, 10000000)
+    machine.floppy.drive[0].insert("../../data/systems/System_6_0_5.dsk")
+    mac.reach("gc-605-640x480x1.png", 150000000, 300000000, 10000000)
     local g = gdevice()
-    assert(g.base == 0xF9910000, F"6.0.8 (${rom}): the frame buffer is at $${g.base:08X}")
-    mac.check("gc-608-640x480x1.png")
-    mac.report_row("6.0.8", "824gc", F"fd-boot gc_13in_rgb_1bpp ${rom}")
+    assert(g.base == 0xF9910000, F"6.0.5 (${rom}): the frame buffer is at $${g.base:08X}")
+    mac.check("gc-605-640x480x1.png")
+    mac.report_row("6.0.5", "824gc", F"fd-boot gc_13in_rgb_1bpp ${rom}")
 end
 
 -- --- the depths only a 32-bit QuickDraw ROM starts in ------------------------
