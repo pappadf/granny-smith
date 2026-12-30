@@ -187,6 +187,19 @@ jobs:
             --output-sync=target 2>&1 | tee shard-out/it-shard.log
           exit "${PIPESTATUS[0]}"
 
+      # The recording decoder's vitest suite makes its recording with the
+      # headless build and a test ROM, which the ui job does not have.  In
+      # one shard, after its tests.
+      - name: Recording decoder tests (vitest)
+        if: always() && matrix.shard == 1 && steps.fetch-data.outputs.has_test_data == 'true'
+        env:
+          REQUIRE_RECORDING_FIXTURE: 1
+        run: |
+          make recdec-module
+          cd app/web2
+          npm ci
+          npx vitest run tests/unit/recdec.test.ts
+
       # The log carries the @@COV / @@PERF records the contracts job checks;
       # durations.jsonl is what scripts/gen-test-weights.py regenerates the
       # weights from.  Both go into ONE directory and are uploaded from
@@ -409,7 +422,8 @@ jobs:
       # After the WASM build: the printer test loads the interpreter module
       # `make` produced (build/platen-<version>.js) and skips without it; the
       # MP4 export's tests load build/recdec.js the same way, and also need
-      # the headless build, the test ROM and ffmpeg, skipping without them.
+      # the headless build, the test ROM and ffmpeg, skipping without them:
+      # recdec.test.ts runs in integration shard 1 instead.
       - name: Vitest
         working-directory: app/web2
         run: npm test

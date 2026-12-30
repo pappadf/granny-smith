@@ -310,8 +310,10 @@ browser through WebCodecs, in a worker apart from the emulator
   worker answers with synchronous slices of the OPFS `File`
   (`FileReaderSync`), so a recording of any size is read a cluster at a
   time and the emulator's own handle on the file is never contended.
-  `recdec_open` scans the packets once to count the frames (the dialog's
-  progress), then rewinds. A frame is handed over as RGBA, the palette
+  Such a read costs about as much for ten bytes as for 64 KB, so the stream
+  fetches a 64 KB window and answers small reads from it.
+  `recdec_open` walks the block headers once to count the frames (the
+  dialog's progress), skipping blocks larger than the window, then rewinds. A frame is handed over as RGBA, the palette
   applied (`codec_zmbv_dec_rgb24`), so it equals what
   `recorder.extract` writes.
 - **Picture.** The recording's own size by default; 2×, 3× or 4×

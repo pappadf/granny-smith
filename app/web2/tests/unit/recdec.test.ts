@@ -58,6 +58,19 @@ describe.skipIf(!!missing)('recording decoder module', () => {
     }
   });
 
+  // A read costs the page about the same for 10 bytes as for 64 KB, and
+  // opening counts the frames: a read per frame takes minutes in a long file
+  it('opens a recording in a few reads, however many frames it has', () => {
+    const src = fileSource(fx.mkv);
+    const rec = Recording.open(m, src);
+    try {
+      expect(rec.info.frames).toBe(fx.frames);
+    } finally {
+      rec.close();
+    }
+    expect(src.reads).toBeLessThan(10 + 2 * Math.ceil(src.size / 65536));
+  });
+
   it('decodes every frame and the sound exactly as recorder.extract does', () => {
     const src = fileSource(fx.mkv);
     const rec = Recording.open(m, src);
