@@ -1,8 +1,8 @@
 # Integration test: a checkpoint's media are their parameters.
 #
-#   stale      a quick restore refuses a delta committed since it was saved:
-#              snapshot A, the guest writes, snapshot B commits; A is
-#              refused (its commit generation is not the delta's), B loads.
+#   stale      a quick restore refuses a delta that no longer keeps the
+#              commit it was saved at: snapshots A, B and C, the guest
+#              writing in between; A is refused, C loads.
 #   read-only  a read-only disk (a CD-ROM of incompressible bytes) is carried
 #              once by a consolidated checkpoint, however many bays hold it,
 #              and not at all by a quick one: the files' sizes say so.

@@ -364,6 +364,10 @@ static bool s_quick_publish_failed = false;
 static void system_quick_checkpoint_written(bool ok, double ms, const char *error) {
     s_quick_publish_failed = !ok;
     if (ok) {
+        // The file names the commits its save made of the disks: what only
+        // the file before it needed may go.  (After a failure that one is
+        // still the machine's checkpoint, and the disks keep its commits.)
+        media_save_published();
         event_emitf(GS_EVENT_NOTIFY, "{\"event\":\"checkpoint_saved\",\"elapsed_ms\":%.2f}", ms);
         if (s_quick_verbose)
             out_printf("Checkpoint saved to %s (%.2f ms)\n", s_quick_final_path, ms);

@@ -1,0 +1,2 @@
+-- A quick save cut short leaves the last one (see config.mk).
+-- This test uses a custom runner (run.sh) - this file exists for auto-discovery

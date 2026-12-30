@@ -298,9 +298,12 @@ TEST(storage_rollback) {
     teardown_sandbox();
 }
 
-// A committed block keeps one preimage however often it is rewritten before
-// the next commit, and a commit forgets it: the next rewrite journals afresh.
-TEST(storage_journal_one_preimage_per_commit) {
+// A committed block is never overwritten where the commit has it: its first
+// rewrite after a commit moves its cluster to another slot, further ones go
+// there, and once a commit is published the slots only older ones named are
+// used again, so rewriting the same blocks over many saves does not grow the
+// delta.  The journal gets one record per commit and nothing between.
+TEST(storage_rewrites_reuse_slots) {
     setup_sandbox();
     create_base_image(BASE_FILE, TEST_BLOCKS, 0x21);
     storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, TEST_BLOCKS);
@@ -309,37 +312,93 @@ TEST(storage_journal_one_preimage_per_commit) {
     // A commit takes a checkpoint stream or goes through clear_rollback.
     ASSERT_ERR(storage_checkpoint(storage, NULL), STATUS_E_INVAL);
 
-    uint8_t block[STORAGE_BLOCK_SIZE];
-    fill_block(9, 0x01, block);
-    ASSERT_OK(storage_write_block(storage, 9 * STORAGE_BLOCK_SIZE, block));
-    ASSERT_OK(storage_clear_rollback(storage));
-
-    const off_t entry = 4 + STORAGE_BLOCK_SIZE;
+    uint8_t block[STORAGE_BLOCK_SIZE], verify[STORAGE_BLOCK_SIZE];
     struct stat st;
-    // The preimage is journaled when the held write run goes out (here
-    // forced by a write the run cannot join), not at each write.
-    uint8_t other[STORAGE_BLOCK_SIZE];
-    fill_block(40, 0x01, other);
-    for (uint8_t salt = 0x02; salt < 0x06; salt++) {
-        fill_block(9, salt, block);
-        ASSERT_OK(storage_write_block(storage, 9 * STORAGE_BLOCK_SIZE, block));
-        ASSERT_OK(storage_write_block(storage, 40 * STORAGE_BLOCK_SIZE, other));
+    off_t meta = 0;
+    ASSERT_TRUE(stat(DELTA_FILE, &st) == 0);
+    meta = st.st_size;
+    const off_t slot = 64 * STORAGE_BLOCK_SIZE;
+    for (uint32_t round = 0; round < 20; round++) {
+        off_t journal = 0;
+        ASSERT_TRUE(stat(JOURNAL_FILE, &st) == 0);
+        journal = st.st_size;
+        for (uint8_t again = 0; again < 3; again++) {
+            fill_block(9, (uint8_t)(round * 3 + again), block);
+            ASSERT_OK(storage_write_block(storage, 9 * STORAGE_BLOCK_SIZE, block));
+            fill_block(100, (uint8_t)(round * 3 + again), block); // the other cluster: the run goes out
+            ASSERT_OK(storage_write_block(storage, 100 * STORAGE_BLOCK_SIZE, block));
+        }
+        fill_block(10 + round, 0x77, block); // a neighbour, which the next move copies
+        ASSERT_OK(storage_write_block(storage, (10 + round) * STORAGE_BLOCK_SIZE, block));
+        ASSERT_TRUE(stat(JOURNAL_FILE, &st) == 0 && st.st_size == journal);
+        ASSERT_OK(storage_clear_rollback(storage));
+        ASSERT_TRUE(stat(JOURNAL_FILE, &st) == 0 && st.st_size > journal);
+        storage_published(storage);
+        // Two clusters: this commit's slots, the last one's, and the ones being written
+        ASSERT_TRUE(stat(DELTA_FILE, &st) == 0 && st.st_size <= meta + 6 * slot);
     }
-    ASSERT_TRUE(stat(JOURNAL_FILE, &st) == 0 && st.st_size == entry);
-
-    ASSERT_OK(storage_clear_rollback(storage));
-    ASSERT_TRUE(stat(JOURNAL_FILE, &st) == 0 && st.st_size == 0);
-    fill_block(9, 0x07, block);
+    // Uncommitted rewrites go away; the last commit is there
+    fill_block(9, 0xEE, block);
     ASSERT_OK(storage_write_block(storage, 9 * STORAGE_BLOCK_SIZE, block));
-    ASSERT_OK(storage_write_block(storage, 40 * STORAGE_BLOCK_SIZE, other));
-    ASSERT_TRUE(stat(JOURNAL_FILE, &st) == 0 && st.st_size == entry);
-
-    // The preimage is the last commit's data.
-    uint8_t verify[STORAGE_BLOCK_SIZE];
     ASSERT_OK(storage_apply_rollback(storage));
-    ASSERT_OK(storage_read_block(storage, 9 * STORAGE_BLOCK_SIZE, verify));
-    expect_block(9, 0x05, verify);
+    for (int reopened = 0; reopened < 2; reopened++) {
+        ASSERT_OK(storage_read_block(storage, 9 * STORAGE_BLOCK_SIZE, verify));
+        expect_block(9, 19 * 3 + 2, verify);
+        for (uint32_t round = 0; round < 20; round++) {
+            ASSERT_OK(storage_read_block(storage, (10 + round) * STORAGE_BLOCK_SIZE, verify));
+            expect_block(10 + round, 0x77, verify);
+        }
+        ASSERT_OK(storage_read_block(storage, 40 * STORAGE_BLOCK_SIZE, verify));
+        expect_block(40, 0x21, verify); // never written: the base
+        ASSERT_OK(storage_delete(storage));
+        ASSERT_OK(storage_new(&config, &storage));
+    }
+    ASSERT_OK(storage_delete(storage));
+    teardown_sandbox();
+}
 
+// Commits not yet published stay reachable by generation, the published one
+// is the oldest kept, and returning to one drops those after it.
+TEST(storage_rollback_to_a_kept_commit) {
+    setup_sandbox();
+    create_base_image(BASE_FILE, TEST_BLOCKS, 0x21);
+    storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, TEST_BLOCKS);
+    storage_t *storage = NULL;
+    ASSERT_OK(storage_new(&config, &storage));
+    uint8_t block[STORAGE_BLOCK_SIZE], verify[STORAGE_BLOCK_SIZE];
+    uint64_t last = 0;
+    for (uint8_t gen = 1; gen <= 6; gen++) {
+        fill_block(9, gen, block);
+        ASSERT_OK(storage_write_block(storage, 9 * STORAGE_BLOCK_SIZE, block));
+        ASSERT_OK(storage_clear_rollback(storage));
+        ASSERT_EQ_INT(gen, (int)storage_generation(storage));
+        if (gen == 3)
+            storage_published(storage); // 4, 5 and 6: saves whose files never landed
+    }
+    ASSERT_ERR(storage_has_commit(DELTA_FILE, JOURNAL_FILE, 2, &last), STATUS_E_INVAL);
+    ASSERT_EQ_INT(6, (int)last);
+    ASSERT_ERR(storage_has_commit(DELTA_FILE, JOURNAL_FILE, 7, &last), STATUS_E_INVAL);
+    for (uint64_t gen = 3; gen <= 6; gen++)
+        ASSERT_OK(storage_has_commit(DELTA_FILE, JOURNAL_FILE, gen, &last));
+    ASSERT_ERR(storage_rollback_to(storage, 2), STATUS_E_INVAL);
+    ASSERT_OK(storage_read_block(storage, 9 * STORAGE_BLOCK_SIZE, verify));
+    expect_block(9, 6, verify);
+    ASSERT_OK(storage_delete(storage));
+
+    ASSERT_OK(storage_new(&config, &storage)); // the last one, and back to 3
+    ASSERT_EQ_INT(6, (int)storage_generation(storage));
+    ASSERT_OK(storage_rollback_to(storage, 3));
+    ASSERT_OK(storage_read_block(storage, 9 * STORAGE_BLOCK_SIZE, verify));
+    expect_block(9, 3, verify);
+    ASSERT_ERR(storage_has_commit(DELTA_FILE, JOURNAL_FILE, 4, &last), STATUS_E_INVAL);
+    fill_block(9, 0x44, block); // generation 4 again, another one
+    ASSERT_OK(storage_write_block(storage, 9 * STORAGE_BLOCK_SIZE, block));
+    ASSERT_OK(storage_clear_rollback(storage));
+    ASSERT_OK(storage_delete(storage));
+    ASSERT_OK(storage_new(&config, &storage));
+    ASSERT_EQ_INT(4, (int)storage_generation(storage));
+    ASSERT_OK(storage_read_block(storage, 9 * STORAGE_BLOCK_SIZE, verify));
+    expect_block(9, 0x44, verify);
     ASSERT_OK(storage_delete(storage));
     teardown_sandbox();
 }
@@ -347,8 +406,8 @@ TEST(storage_journal_one_preimage_per_commit) {
 // --- Variable block size -------------------------------------------------
 // The engine is block-size-agnostic: 512 (flat disks), 532 (Lisa ProFile:
 // 512 data + 20 inline tag), or any multiple of 4 in [512, STORAGE_MAX_BLOCK_SIZE].
-// The journal stride and delta data area follow the runtime block_size, and the
-// size is recorded in the delta header so a reopen self-describes its geometry.
+// The delta's data area follows the runtime block_size, and the size is recorded in the delta header so a reopen
+// self-describes its geometry.
 
 // Create a base image of `blocks` blocks of `bsize` bytes; byte[i] = salt+lba+i.
 static void create_base_image_bs(const char *path, uint64_t blocks, uint32_t bsize, uint8_t salt) {
@@ -398,8 +457,7 @@ static void run_block_size_roundtrip(uint32_t bsize) {
     ASSERT_OK(storage_read_block(storage, (size_t)4 * bsize, verify));
     expect_block_bs(4, bsize, 0x11, verify);
 
-    // Commit, overwrite (journals a preimage), then roll back to the committed
-    // value — exercises the variable-stride journal path.
+    // Commit, overwrite, then roll back to the committed value.
     ASSERT_OK(storage_clear_rollback(storage));
     fill_block_bs(4, bsize, 0x99, buffer);
     ASSERT_OK(storage_write_block(storage, (size_t)4 * bsize, buffer));
@@ -751,98 +809,134 @@ TEST(storage_block_past_2gib) {
     teardown_sandbox();
 }
 
-// Leave a journal holding `good` valid preimage entries (for blocks 5, 6, ...)
-// and the storage closed.  Block 20 is committed too but never overwritten,
-// so a later write to it appends a fresh preimage.  Returns the size of one
-// journal entry.
-static long make_journal(int good) {
-    create_base_image(BASE_FILE, TEST_BLOCKS, 0xBB);
-    storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, TEST_BLOCKS);
-    storage_t *storage = NULL;
-    ASSERT_OK(storage_new(&config, &storage));
-    uint8_t block[STORAGE_BLOCK_SIZE];
-    for (int i = 0; i < good; i++) {
-        fill_block(5 + i, 0x10, block);
-        ASSERT_OK(storage_write_block(storage, (5 + i) * STORAGE_BLOCK_SIZE, block));
-    }
-    fill_block(20, 0x10, block);
-    ASSERT_OK(storage_write_block(storage, 20 * STORAGE_BLOCK_SIZE, block));
-    ASSERT_OK(storage_clear_rollback(storage)); // commit
-    for (int i = 0; i < good; i++) {
-        fill_block(5 + i, 0x40, block); // overwrite: preimages go to the journal
-        ASSERT_OK(storage_write_block(storage, (5 + i) * STORAGE_BLOCK_SIZE, block));
-    }
-    ASSERT_OK(storage_delete(storage));
-    return 4 + STORAGE_BLOCK_SIZE;
-}
-
 static long file_size(const char *path) {
     struct stat st;
     ASSERT_TRUE(stat(path, &st) == 0);
     return (long)st.st_size;
 }
 
-// A journal entry naming a block the device does not have -- a damaged
-// journal, the crash-recovery case the file exists for -- ends the journal:
-// the entries before it still roll back, and it is cut off rather than
-// replayed at data_offset + lba * block_size, wherever that lands.
-TEST(storage_journal_entry_out_of_range_is_dropped) {
-    setup_sandbox();
-    long entry = make_journal(2);
-    ASSERT_EQ_INT(2 * entry, file_size(JOURNAL_FILE));
-    FILE *j = fopen(JOURNAL_FILE, "ab");
+// A version-2 delta as earlier builds wrote it: no log mark, tables rewritten
+// in place, preimages in the journal.  Two 64-block clusters.  At commit
+// `gen` blocks 0..7 (slot 1) held salt 0x10 and block 3 has been overwritten
+// since; the commit after it, whose data (blocks 8..15 with salt 0x20, and
+// blocks 70..79 in slot 2) is all in the file, was cut short with its first
+// `cut` metadata writes done: the current bitmap, the committed bitmap, the
+// current table, the committed table, the header.
+static void write_legacy_delta(int cut) {
+    const size_t bm = TEST_BLOCKS / 8, data = 512;
+    uint8_t *f = calloc(1, data + 2 * 32768);
+    ASSERT_TRUE(f != NULL);
+    memcpy(f, "GSDL\2", 5);
+    f[8] = TEST_BLOCKS;
+    f[17] = 2; // 512
+    f[20] = 64;
+    f[24] = 2; // clusters
+    f[32] = f[48] = 1; // slots
+    f[56] = 7; // generation
+    uint8_t *bits[2] = {f + 64, f + 64 + bm};
+    uint32_t *table[2] = {(uint32_t *)(void *)(f + 64 + 2 * bm), (uint32_t *)(void *)(f + 64 + 2 * bm + 8)};
+    for (int i = 0; i < 2; i++) {
+        bits[i][0] = 0xFF;
+        table[i][0] = 1;
+    }
+    for (size_t lba = 0; lba < 16; lba++)
+        fill_block(lba, lba == 3 || lba >= 8 ? 0x20 : 0x10, f + data + lba * STORAGE_BLOCK_SIZE);
+    for (size_t lba = 70; lba < 80; lba++)
+        fill_block(lba, 0x20, f + data + 32768 + (lba - 64) * STORAGE_BLOCK_SIZE);
+    for (int i = 0; i < 2; i++) {
+        if (cut > i)
+            bits[i][1] = 0xFF, bits[i][8] = 0xC0, bits[i][9] = 0xFF;
+        if (cut > 2 + i)
+            table[i][1] = 2;
+    }
+    if (cut > 4) {
+        f[32] = f[48] = 2;
+        f[56] = 8;
+    }
+    FILE *d = fopen(DELTA_FILE, "wb");
+    ASSERT_TRUE(d != NULL && fwrite(f, data + 32768 + 16 * STORAGE_BLOCK_SIZE, 1, d) == 1);
+    fclose(d);
+    free(f);
+    uint8_t entry[4 + STORAGE_BLOCK_SIZE] = {3};
+    fill_block(3, 0x10, entry + 4);
+    FILE *j = fopen(JOURNAL_FILE, "wb");
     ASSERT_TRUE(j != NULL);
-    uint32_t lba = TEST_BLOCKS + 1000;
-    uint8_t data[STORAGE_BLOCK_SIZE] = {0};
-    ASSERT_TRUE(fwrite(&lba, sizeof(lba), 1, j) == 1 && fwrite(data, sizeof(data), 1, j) == 1);
+    ASSERT_TRUE(cut > 4 || fwrite(entry, sizeof entry, 1, j) == 1);
     fclose(j);
-    long delta_before = file_size(DELTA_FILE);
+}
 
+// Open the legacy delta twice and check it is at the old commit or the new.
+static void expect_legacy(bool new_state) {
+    storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, TEST_BLOCKS);
+    uint8_t v[STORAGE_BLOCK_SIZE];
+    for (int round = 0; round < 2; round++) {
+        storage_t *storage = NULL;
+        ASSERT_OK(storage_new(&config, &storage));
+        ASSERT_EQ_INT(new_state ? 8 : 7, (int)storage_generation(storage));
+        ASSERT_EQ_INT(0, file_size(JOURNAL_FILE));
+        for (size_t lba = 0; lba < TEST_BLOCKS; lba++) {
+            ASSERT_OK(storage_read_block(storage, lba * STORAGE_BLOCK_SIZE, v));
+            bool now = new_state && (lba == 3 || (lba >= 8 && lba < 16) || (lba >= 70 && lba < 80));
+            expect_block(lba, now ? 0x20 : lba < 8 ? 0x10 : 0xBB, v);
+        }
+        ASSERT_OK(storage_delete(storage));
+    }
+}
+
+// An earlier build's delta opens at its last commit, the blocks overwritten
+// since put back from the journal's preimages; one whose commit was cut short
+// opens too: at the new commit when the current tables were already written,
+// whose data is all there.  (With the committed bitmap written and the
+// current table not, only blocks in clusters the old commit had no slot for
+// can be told from the old commit's.)
+TEST(storage_legacy_delta_recovers) {
+    setup_sandbox();
+    create_base_image(BASE_FILE, TEST_BLOCKS, 0xBB);
+    static const struct {
+        int cut;
+        bool new_state;
+    } cases[] = {
+        {0, false},
+        {1, false},
+        {3, true },
+        {4, true },
+        {5, true }
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        write_legacy_delta(cases[i].cut);
+        expect_legacy(cases[i].new_state);
+    }
+    // The committed bitmap alone: opens, the old commit's blocks right
+    write_legacy_delta(2);
     storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, TEST_BLOCKS);
     storage_t *storage = NULL;
+    uint8_t v[STORAGE_BLOCK_SIZE];
     ASSERT_OK(storage_new(&config, &storage));
-    ASSERT_EQ_INT(2 * entry, file_size(JOURNAL_FILE)); // cut at the bad entry
-    ASSERT_OK(storage_apply_rollback(storage));
-    ASSERT_EQ_INT(delta_before, file_size(DELTA_FILE)); // nothing written past the data
-    uint8_t verify[STORAGE_BLOCK_SIZE];
-    for (int i = 0; i < 2; i++) {
-        ASSERT_OK(storage_read_block(storage, (5 + i) * STORAGE_BLOCK_SIZE, verify));
-        expect_block(5 + i, 0x10, verify); // the good entries rolled back
+    for (size_t lba = 0; lba < 80; lba += lba == 7 ? 63 : 1) {
+        ASSERT_OK(storage_read_block(storage, lba * STORAGE_BLOCK_SIZE, v));
+        expect_block(lba, lba < 8 ? 0x10 : 0xBB, v);
     }
     ASSERT_OK(storage_delete(storage));
     teardown_sandbox();
 }
 
-// A journal cut off mid-entry (a crash during an append) keeps its whole
-// entries, and loses the fragment: the file is opened for appending, so a
-// fragment left in place would misalign every entry written after it.
-TEST(storage_journal_partial_tail_is_dropped) {
+// A journal entry naming a block the device does not have, or cut off
+// mid-entry, ends an earlier build's journal: the entries before it still
+// roll back.
+TEST(storage_legacy_journal_damaged_tail_is_dropped) {
     setup_sandbox();
-    long entry = make_journal(1);
-    FILE *j = fopen(JOURNAL_FILE, "ab");
-    ASSERT_TRUE(j != NULL);
-    uint32_t lba = 7;
-    ASSERT_TRUE(fwrite(&lba, sizeof(lba), 1, j) == 1 && fwrite("frag", 4, 1, j) == 1);
-    fclose(j);
-
-    storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, TEST_BLOCKS);
-    storage_t *storage = NULL;
-    ASSERT_OK(storage_new(&config, &storage));
-    ASSERT_EQ_INT(entry, file_size(JOURNAL_FILE));
-
-    // A new preimage lands on an entry boundary and rolls back with the rest.
-    uint8_t block[STORAGE_BLOCK_SIZE];
-    fill_block(20, 0x40, block);
-    ASSERT_OK(storage_write_block(storage, 20 * STORAGE_BLOCK_SIZE, block));
-    ASSERT_OK(storage_write_block(storage, 100 * STORAGE_BLOCK_SIZE, block)); // the run goes out
-    ASSERT_EQ_INT(2 * entry, file_size(JOURNAL_FILE));
-    ASSERT_OK(storage_apply_rollback(storage));
-    uint8_t verify[STORAGE_BLOCK_SIZE];
-    ASSERT_OK(storage_read_block(storage, 5 * STORAGE_BLOCK_SIZE, verify));
-    expect_block(5, 0x10, verify);
-    ASSERT_OK(storage_read_block(storage, 20 * STORAGE_BLOCK_SIZE, verify));
-    expect_block(20, 0x10, verify);
-    ASSERT_OK(storage_delete(storage));
+    create_base_image(BASE_FILE, TEST_BLOCKS, 0xBB);
+    for (int partial = 0; partial < 2; partial++) {
+        write_legacy_delta(0);
+        long delta_before = file_size(DELTA_FILE);
+        FILE *j = fopen(JOURNAL_FILE, "ab");
+        ASSERT_TRUE(j != NULL);
+        uint8_t entry[4 + STORAGE_BLOCK_SIZE] = {partial ? 5 : 0, partial ? 0 : 4};
+        ASSERT_TRUE(fwrite(entry, partial ? 10 : sizeof entry, 1, j) == 1);
+        fclose(j);
+        expect_legacy(false);
+        ASSERT_TRUE(file_size(DELTA_FILE) <= delta_before);
+    }
     teardown_sandbox();
 }
 
@@ -915,7 +1009,7 @@ TEST(storage_v2_rollback_truncates_new_slots) {
     ASSERT_TRUE(file_size(DELTA_FILE) <= committed + 32 * 1024);
     ASSERT_TRUE(file_size(DELTA_FILE) < grown);
     ASSERT_OK(storage_read_block(storage, 10 * STORAGE_BLOCK_SIZE, verify));
-    expect_block(10, 0x10, verify); // journal replayed into the committed slot
+    expect_block(10, 0x10, verify); // the committed slot was not written
     ASSERT_OK(storage_read_block(storage, 50100 * STORAGE_BLOCK_SIZE, verify));
     expect_block(50100, 0x21, verify); // the base again
 
@@ -1023,7 +1117,7 @@ TEST(storage_v2_clean_close_resumes_current_state) {
 }
 
 // A version-1 delta (LBA-positioned, written by earlier builds) still opens,
-// reads and takes writes in place.
+// reads and takes writes.
 TEST(storage_v1_delta_still_opens) {
     setup_sandbox();
     const uint64_t blocks = TEST_BLOCKS;
@@ -1056,7 +1150,7 @@ TEST(storage_v1_delta_still_opens) {
     expect_block(9, 0x99, verify);
     ASSERT_OK(storage_read_block(storage, 8 * STORAGE_BLOCK_SIZE, verify));
     expect_block(8, 0x41, verify);
-    fill_block(9, 0x12, block); // committed: journaled, then rolled back
+    fill_block(9, 0x12, block); // committed: then rolled back
     ASSERT_OK(storage_write_block(storage, 9 * STORAGE_BLOCK_SIZE, block));
     fill_block(100, 0x13, block);
     ASSERT_OK(storage_write_block(storage, 100 * STORAGE_BLOCK_SIZE, block));
@@ -1477,11 +1571,9 @@ TEST(storage_write_run_failure_is_reported_and_kept) {
 #if !defined(__EMSCRIPTEN__)
 #include <sys/wait.h>
 #include <time.h>
-// Write-ahead under a kill: a process rewrites committed blocks until it is
-// SIGKILLed at a random moment -- with preimages buffered, mid-journal-append,
-// between the journal's flush and the run's write, or after.  Whatever
-// reached the files, reopening and rolling back to the commit gives the
-// committed image back, byte for byte.
+// A process rewrites committed blocks until it is SIGKILLed at a random
+// moment.  Whatever reached the files, reopening gives the committed image
+// back, byte for byte.
 TEST(storage_kill_during_rewrite_rolls_back_to_the_commit) {
     const uint64_t blocks = 256;
     srand((unsigned)time(NULL));
@@ -1528,7 +1620,7 @@ TEST(storage_kill_during_rewrite_rolls_back_to_the_commit) {
         storage_config_t config = make_config(NULL, DELTA_FILE, JOURNAL_FILE, blocks);
         storage_t *st = NULL;
         ASSERT_OK(storage_new(&config, &st));
-        ASSERT_OK(storage_rollback_to_commit(st));
+        ASSERT_EQ_INT(1, (int)storage_generation(st));
         uint8_t v[STORAGE_BLOCK_SIZE];
         for (uint64_t lba = 0; lba < blocks; lba++) {
             ASSERT_OK(storage_read_block(st, lba * STORAGE_BLOCK_SIZE, v));
@@ -1578,13 +1670,56 @@ TEST(storage_read_view_sees_the_delta_without_locking) {
     teardown_sandbox();
 }
 
+// A read view follows its blocks while the guest rewrites them and their old
+// slots are used for others: it reads each block as it is now, never another.
+TEST(storage_read_view_follows_moved_blocks) {
+    setup_sandbox();
+    const uint32_t blocks = 64 * 16;
+    storage_config_t config = make_config(NULL, DELTA_FILE, JOURNAL_FILE, blocks);
+    storage_t *storage = NULL;
+    ASSERT_OK(storage_new(&config, &storage));
+    uint8_t b[STORAGE_BLOCK_SIZE];
+    for (uint32_t lba = 0; lba < blocks; lba += 8) {
+        fill_block(lba, 0x11, b);
+        ASSERT_OK(storage_write_block(storage, (uint64_t)lba * STORAGE_BLOCK_SIZE, b));
+    }
+    ASSERT_OK(storage_clear_rollback(storage));
+    storage_published(storage);
+    storage_export_view_t *v = storage_read_view_begin(storage);
+    ASSERT_TRUE(v != NULL);
+    for (uint8_t salt = 0x12; salt < 0x20; salt++) {
+        for (uint32_t c = salt % 3; c < 16; c += 3) { // other clusters each time
+            fill_block(c * 64, salt, b);
+            ASSERT_OK(storage_write_block(storage, (uint64_t)c * 64 * STORAGE_BLOCK_SIZE, b));
+        }
+        for (int committed = 0; committed < 2; committed++) {
+            for (uint32_t lba = 0; lba < blocks; lba += 8) {
+                ASSERT_OK(storage_view_read_blocks(v, lba, b, 1));
+                // As written now, or -- held, not yet in the file -- before
+                uint8_t is = (uint8_t)(b[0] - lba);
+                expect_block(lba, is, b);
+                ASSERT_TRUE(is >= 0x11 && is <= salt && (lba % 64 == 0 || is == 0x11));
+                if (committed && lba % 64 == 0 && (lba / 64) % 3 == salt % 3)
+                    ASSERT_EQ_INT(salt, is);
+            }
+            ASSERT_OK(storage_clear_rollback(storage));
+        }
+        storage_published(storage);
+    }
+    ASSERT_TRUE(file_size(DELTA_FILE) < 1024 * 1024 + 16 * 32768); // the old slots were used
+    ASSERT_OK(storage_delete(storage));
+    storage_export_view_end(v); // the view outlives the storage
+    teardown_sandbox();
+}
+
 int main(void) {
     RUN(storage_invalid_arguments);
     RUN(storage_basic_read_write);
     RUN(storage_state_roundtrip);
     RUN(storage_delta_persistence);
     RUN(storage_rollback);
-    RUN(storage_journal_one_preimage_per_commit);
+    RUN(storage_rewrites_reuse_slots);
+    RUN(storage_rollback_to_a_kept_commit);
     RUN(storage_block_size_532);
     RUN(storage_block_size_other);
     RUN(storage_block_size_validation);
@@ -1595,8 +1730,8 @@ int main(void) {
     RUN(storage_load_state_runs);
     RUN(storage_load_state_writes_only_changes);
     RUN(storage_block_past_2gib);
-    RUN(storage_journal_entry_out_of_range_is_dropped);
-    RUN(storage_journal_partial_tail_is_dropped);
+    RUN(storage_legacy_delta_recovers);
+    RUN(storage_legacy_journal_damaged_tail_is_dropped);
     RUN(storage_v2_last_block_is_one_slot);
     RUN(storage_v2_rollback_truncates_new_slots);
     RUN(storage_v2_reopen_after_crash_is_committed_state);
@@ -1610,6 +1745,7 @@ int main(void) {
     RUN(storage_save_state_unreadable_base_fails);
     RUN(storage_write_runs_read_back);
     RUN(storage_read_view_sees_the_delta_without_locking);
+    RUN(storage_read_view_follows_moved_blocks);
 #if defined(RLIMIT_FSIZE) && !defined(__EMSCRIPTEN__)
     RUN(storage_write_run_failure_is_reported_and_kept);
 #endif

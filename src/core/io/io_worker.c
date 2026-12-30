@@ -5,6 +5,7 @@
 
 #include "io_worker.h"
 
+#include "host_file.h" // host_file_sync
 #include "platform.h" // host_time_ms
 #include "work_queue.h"
 
@@ -91,6 +92,17 @@ static work_queue_t s_wq = WORK_QUEUE_INIT(io_run, NULL);
 static uint32_t s_next_id = 1;
 static void (*s_waker)(void);
 
+// Chunks of a published file between syncs.
+#define PUBLISH_SYNC_CHUNKS 4
+
+// What was written to `f` on the disk.  0 or a negative errno, said in `err`.
+static int publish_sync(FILE *f, char *err, size_t err_cap) {
+    int rc = fflush(f) != 0 ? (errno ? -errno : -EIO) : host_file_sync(fileno(f));
+    if (rc != 0 && err)
+        snprintf(err, err_cap, "sync failed: %s", strerror(-rc));
+    return rc;
+}
+
 int io_write_publish(const uint8_t *buf, size_t len, const char *tmp_path, const char *final_path, char *err,
                      size_t err_cap) {
     if (err && err_cap)
@@ -104,6 +116,7 @@ int io_write_publish(const uint8_t *buf, size_t len, const char *tmp_path, const
         return -e;
     }
     size_t chunk = (size_t)GS_IO_CHUNK_KB * 1024u;
+    int sync_rc = 0;
     for (size_t off = 0; off < len;) {
         size_t n = len - off < chunk ? len - off : chunk;
         if (fwrite(buf + off, 1, n, f) != n) {
@@ -115,9 +128,23 @@ int io_write_publish(const uint8_t *buf, size_t len, const char *tmp_path, const
             return -e;
         }
         off += n;
+        // On the disk before the rename below can be.  A few chunks at a
+        // time, so that in the browser, where one thread does every file
+        // call, nobody else's waits behind a sync of the whole file.
+        if (off < len && off % ((size_t)PUBLISH_SYNC_CHUNKS * chunk) == 0 &&
+            (sync_rc = publish_sync(f, err, err_cap)) != 0) {
+            fclose(f);
+            unlink(tmp_path);
+            return sync_rc;
+        }
         // Let the filesystem's proxy serve someone else between chunks.
         if (off < len)
             sched_yield();
+    }
+    if ((sync_rc = publish_sync(f, err, err_cap)) != 0) {
+        fclose(f);
+        unlink(tmp_path);
+        return sync_rc;
     }
     if (fclose(f) != 0) {
         int e = errno ? errno : EIO;
@@ -132,6 +159,14 @@ int io_write_publish(const uint8_t *buf, size_t len, const char *tmp_path, const
             snprintf(err, err_cap, "rename to '%s' failed: %s", final_path, strerror(e));
         unlink(tmp_path);
         return -e;
+    }
+    // The rename itself: what the caller releases on the strength of it
+    // (storage_published) must not reach the disk before it.
+    int prc = host_file_sync_parent(final_path);
+    if (prc != 0) {
+        if (err)
+            snprintf(err, err_cap, "cannot sync the directory of '%s': %s", final_path, strerror(-prc));
+        return prc;
     }
     return 0;
 }

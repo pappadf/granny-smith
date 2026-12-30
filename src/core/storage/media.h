@@ -39,11 +39,14 @@
 typedef struct media_save media_save_t;
 media_save_t *media_save_begin(config_t *cfg, checkpoint_t *cp);
 void media_save_end(media_save_t *ms, checkpoint_t *cp);
+// The machine's quick checkpoint is published: each attached disk may let go
+// of the commits only the one before it named (storage_published).
+void media_save_published(void);
 
 // Before a restore touches anything: every medium the description names is
 // there to be restored.  A quick checkpoint's base must open and be the same
 // source and geometry it was saved with, and a reused delta must exist and
-// be at the commit generation the checkpoint recorded; nothing is opened
+// keep the commit generation the checkpoint recorded; nothing is opened
 // writable.  False (the checkpoint flagged, the reason printed) when one is
 // not.
 bool media_probe(checkpoint_t *cp, const machine_desc_t *d);
