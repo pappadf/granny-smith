@@ -15,7 +15,9 @@
 // the reader's stream is a cookie FILE whose reads call back into the page
 // (Module.recdecRead(source, at, len) -> Uint8Array), which the worker
 // serves from the OPFS file and the vitest suite from a Node file.  So a
-// recording of any size is read a cluster at a time.
+// recording of any size is read a cluster at a time.  A read costs the page
+// about the same whether it is for 10 bytes or 64 KB, so the stream asks for
+// a window of the file and serves small reads from it.
 
 // ============================================================================
 // Includes
@@ -35,15 +37,29 @@
 #include <sys/types.h>
 
 // ============================================================================
+// Constants
+// ============================================================================
+
+// The least the stream asks the page for.  Counting a recording's frames
+// reads a few bytes of every block: one page read each took minutes for a
+// long recording, and a window holds the headers of many small blocks while
+// blocks larger than it are still skipped unread.
+#define RECDEC_WINDOW (64u << 10)
+
+// ============================================================================
 // Type definitions
 // ============================================================================
 
 // One stream over the page's file: which file (the page's number for it),
-// its size, and the position the next read starts at.
+// its size, the position the next read starts at, and the window: the
+// win_len bytes of the file from win_at.
 typedef struct {
     int source;
     double size;
     double pos;
+    double win_at;
+    size_t win_len;
+    uint8_t win[RECDEC_WINDOW];
 } recdec_stream_t;
 
 // An open recording: the reader, its tracks, the decoders, what the last
@@ -89,12 +105,31 @@ EM_JS(int, recdec_js_read, (int source, double at, uint8_t *dst, int len), {
     return n;
 });
 
-// The cookie stream's read.
+// The cookie stream's read: from the window where it holds s->pos (fewer
+// bytes than asked for at its end: stdio asks again), a large read past it
+// straight into `buf`, a small one through a new window.
 static ssize_t stream_read(void *cookie, char *buf, size_t size) {
     recdec_stream_t *s = cookie;
     double left = s->size - s->pos;
     if (left <= 0 || size == 0)
         return 0;
+    bool held = s->pos >= s->win_at && s->pos < s->win_at + s->win_len;
+    if (!held && size < RECDEC_WINDOW) {
+        int n = recdec_js_read(s->source, s->pos, s->win, left < RECDEC_WINDOW ? (int)left : (int)RECDEC_WINDOW);
+        s->win_at = s->pos;
+        s->win_len = n > 0 ? (size_t)n : 0;
+        if (n <= 0)
+            return n < 0 ? -1 : 0; // lint-ok: return-status: a fopencookie hook: POSIX -1 with errno
+        held = true;
+    }
+    if (held) {
+        size_t off = (size_t)(s->pos - s->win_at);
+        size_t have = s->win_len - off;
+        size_t n = size < have ? size : have;
+        memcpy(buf, s->win + off, n);
+        s->pos += n;
+        return (ssize_t)n;
+    }
     // Reads stay below 2 GB a call; the reader asks for a cluster at most
     size_t want = size < (size_t)left ? size : (size_t)left;
     if (want > (1u << 30))

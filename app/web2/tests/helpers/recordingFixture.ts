@@ -28,8 +28,17 @@ const headless = join(repoRoot, 'build/headless/gs-headless');
 const rom = join(repoRoot, 'tests/data/roms/plus-v3-4d1f8172.rom');
 export const recdecJs = join(repoRoot, 'build/recdec.js');
 
-// What is missing to make a recording here, or '' when nothing is.
+// What is missing to make a recording here, or '' when nothing is.  With
+// REQUIRE_RECORDING_FIXTURE set (the CI job that has it all) that is a
+// failure, not a reason to skip.
 export function fixtureMissing(): string {
+  const what = missingPart();
+  if (what && process.env.REQUIRE_RECORDING_FIXTURE)
+    throw new Error(`REQUIRE_RECORDING_FIXTURE is set, and ${what} is missing`);
+  return what;
+}
+
+function missingPart(): string {
   if (!existsSync(recdecJs)) return 'build/recdec.js (run `make recdec-module`)';
   if (!existsSync(headless)) return 'build/headless/gs-headless (run `make -f Makefile.headless`)';
   if (!existsSync(rom)) return 'tests/data/roms/plus-v3-4d1f8172.rom (scripts/fetch-test-data.sh)';
