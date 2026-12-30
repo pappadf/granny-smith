@@ -116,6 +116,11 @@ the line when *either* latch is pending, and the two acks are independent:
 `VDCClk` is also the camera lifecycle signal: transitions call
 `platform_video_in_state`, which the browser turns into attaching or stopping the
 `MediaStreamTrack`, so the camera light is on only while the guest captures.
+A track that ends by itself (unplugged, permission revoked) disconnects the
+camera, as the toolbar button does, and either raises a notice while the guest
+captures; one that is only `muted` stays connected. A guest that starts to
+capture without a camera raises none: Video Monitor captures whenever its
+window is open.
 
 ## 4. Object-model / shell surface
 

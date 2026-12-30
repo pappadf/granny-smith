@@ -13,6 +13,7 @@ import { camera, onVideoInState, setCameraEnabled } from '@/state/camera.svelte'
 interface FakeTrack {
   stopped: boolean;
   stop(): void;
+  addEventListener(): void;
 }
 let tracks: FakeTrack[] = [];
 let pending: ((s: unknown) => void)[] = [];
@@ -24,9 +25,10 @@ function fakeStream() {
     stop() {
       this.stopped = true;
     },
+    addEventListener() {},
   };
   tracks.push(t);
-  return { getTracks: () => [t] };
+  return { getTracks: () => [t], getVideoTracks: () => [t] };
 }
 
 beforeEach(async () => {

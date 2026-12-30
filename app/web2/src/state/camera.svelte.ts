@@ -32,7 +32,7 @@ import {
 } from '@/bus/shmLayout';
 import { coalesced } from '@/lib/serialize';
 import { machine } from './machine.svelte';
-import { showNotification } from './toasts.svelte';
+import { showNotification, toastShown } from './toasts.svelte';
 import { findClass } from '@/lib/objectFind';
 
 // The machine's video digitizer node (an AV model's; where the model puts it), for its
@@ -227,7 +227,7 @@ async function syncStreamInner(): Promise<void> {
     if (!s) {
       if (camera.enabled) {
         showNotification('Camera unavailable — permission denied or no device', 'warning');
-        await setCameraEnabled(false);
+        await disconnectCamera();
       }
       return;
     }
@@ -236,6 +236,13 @@ async function syncStreamInner(): Promise<void> {
       return;
     }
     stream = s;
+    // The host took the camera away: unplugged, permission revoked, or claimed
+    // by another program. Our own stop() does not fire this. A `mute` is
+    // deliberately not treated as a loss: the track is still ours, and the
+    // browser unmutes it by itself when the source delivers again.
+    s.getVideoTracks()[0]?.addEventListener('ended', () => {
+      if (stream === s) void loseCamera();
+    });
     const video = document.createElement('video');
     videoEl = video;
     video.muted = true;
@@ -264,8 +271,8 @@ async function syncStreamInner(): Promise<void> {
 // reports signal lock); the physical camera attaches only while the guest
 // captures (syncStream).
 export async function setCameraEnabled(on: boolean): Promise<void> {
-  camera.enabled = on;
   if (on) {
+    camera.enabled = true;
     // `connected` goes true on the toggle, not on the first frame: the guest
     // reads it (as the DMSD's signal-lock bit) to decide whether to START
     // capturing, and frames only flow once capture is running — gating it on
@@ -283,14 +290,38 @@ export async function setCameraEnabled(on: boolean): Promise<void> {
         for (const t of s.getTracks()) t.stop();
       } else {
         showNotification('Camera unavailable — permission denied or no device', 'warning');
-        await setCameraEnabled(false);
+        await disconnectCamera();
       }
     }
   } else {
-    setConnected(false);
-    stopStream();
-    await gsEval(`${await videoInPath()}.source`, ['none']);
+    await loseCamera();
   }
+}
+
+// Disconnect the camera from the guest's video input, saying nothing: the
+// caller has said why, or there is no guest left to care.
+async function disconnectCamera(): Promise<void> {
+  camera.enabled = false;
+  setConnected(false);
+  stopStream();
+  await gsEval(`${await videoInPath()}.source`, ['none']);
+}
+
+// The "camera disconnected" notice last shown (its toast id), 0 for none.
+let lostNotice = 0;
+
+// A connected camera goes away, by the toolbar button or because its host
+// track ended. A guest that is capturing carries on without a video signal,
+// so say so, once at a time. (A guest that starts capturing with no camera
+// raises no notice: Video Monitor captures whenever its window is open.)
+async function loseCamera(): Promise<void> {
+  if (camera.enabled && camera.guestActive && machine.videoIn && !toastShown(lostNotice)) {
+    lostNotice = showNotification(
+      'The camera was disconnected while the Mac is capturing video — click the camera button to reconnect',
+      'warning',
+    );
+  }
+  await disconnectCamera();
 }
 
 // Re-apply the user's camera intent after a (re)boot: machine.cuda.i2c.digitizer
@@ -299,7 +330,7 @@ export async function setCameraEnabled(on: boolean): Promise<void> {
 export async function reapplyCameraSource(restored = false): Promise<void> {
   if (!machine.videoIn) {
     // The new machine has no digitizer: drop the stream and the intent.
-    if (camera.enabled) await setCameraEnabled(false);
+    if (camera.enabled) await disconnectCamera();
     camera.guestActive = false;
     return;
   }

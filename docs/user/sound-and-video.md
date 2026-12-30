@@ -44,6 +44,10 @@ connect your camera, and click it again to disconnect. The Mac sees it as
 a video source (for example in the Apple Video Player); the picture is
 about 640 × 480.
 
+If the camera goes away while the Mac is capturing, because you disconnect
+it, unplug it or take back the permission, a notice says so: the button
+shows it as disconnected, and a click connects again.
+
 ### 2.3 Speech recognition
 
 With the microphone connected, the AV Macs' own PlainTalk speech
