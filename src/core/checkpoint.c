@@ -24,6 +24,7 @@
 
 #include "checkpoint.h"
 #include "codec.h"
+#include "host_file.h" // host_file_sync
 #include "out.h"
 
 #include "build_id.h"
@@ -1581,6 +1582,13 @@ bool checkpoint_close(checkpoint_t *checkpoint) {
 
     bool ok = !checkpoint->error;
     if (checkpoint->file) {
+        // On the disk before the rename below can be, so that a power cut
+        // leaves the old file or the whole new one
+        if (ok && checkpoint->tmp_path &&
+            (fflush(checkpoint->file) != 0 || host_file_sync(fileno(checkpoint->file)) != 0)) {
+            LOG(0, "Error: cannot sync %s", checkpoint->tmp_path);
+            ok = false;
+        }
         bool closed = fclose(checkpoint->file) == 0;
         ok = ok && closed;
         if (checkpoint->tmp_path) {
@@ -1592,6 +1600,8 @@ bool checkpoint_close(checkpoint_t *checkpoint) {
             }
             if (!ok)
                 remove(checkpoint->tmp_path);
+            else if (checkpoint->final_path && host_file_sync_parent(checkpoint->final_path) != 0)
+                ok = false;
         }
         // A streamed quick save's publish has ended: tell whoever named it,
         // as a buffered one's completion would

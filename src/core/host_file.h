@@ -46,6 +46,18 @@ int file_replace_commit(file_replace_t *a, bool ok); // 0 or a negative errno
 // The whole of `data` to `path`, replaced atomically.  0 or a negative errno.
 int file_write_atomic(const char *path, const void *data, size_t len);
 
+// Everything written to the open file `fd` is on the disk after this, not only
+// with the host's file cache: what a power cut leaves.  0, also where the
+// file system has no sync to offer, or a negative errno.  In the browser this
+// is the OPFS access handle's flush(), run on WasmFS's file thread while the
+// caller waits.
+int host_file_sync(int fd);
+
+// The same for the directory entry of `path`: a file created, renamed or
+// removed there stays so.  In the browser there is no such call, and this
+// does nothing: OPFS makes no promise about when a move reaches the disk.
+int host_file_sync_parent(const char *path);
+
 // The one host-file opener for reading, under source_host, the host VFS
 // backend and read_file: a read-only, close-on-exec descriptor on a regular
 // file, or a negative errno (-EISDIR for a directory, -EINVAL for a FIFO,
