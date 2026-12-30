@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **PlainTalk measures loudness correctly (Quadra 840AV / 660AV)** — an undocumented DSP3210 operand form, which reads through the pointer the instruction's other operand uses, was read as an accumulator. The speech front end's logarithm of the signal energy came out wrong, and the output meter that holds the recognizer off while the Macintosh makes sound could never trigger.
 - **A script run through `shell.run` in the browser waits for its runs** — `shell.run("for i = 1, 5 do machine.scheduler.run(2e7) end")` asked for by the page (`gsEval`, not the Terminal, which already waited) started the first run and went straight on, so the five budgets ran as one short burst. `shell.run`, `shell.eval`, `shell.lua` and `shell.script_run` now run as jobs there too, and answer when the script has ended, as headless.
 - **A notice when the microphone goes away while the Mac is recording** — disconnected with the toolbar button, unplugged, or its permission taken back: the Mac then records only noise, and nothing said why. A microphone the browser has lost also shows as disconnected, where it still looked connected.
+- **A notice when the camera goes away while the Mac is capturing video** — disconnected with the toolbar button, unplugged, or its permission taken back. A camera the browser has lost now shows as disconnected, in the toolbar and to the Mac; it used to stay connected without a picture. (#566)
 
 ## [v0.10.1] — 2026-10-24
 
