@@ -21,7 +21,7 @@ import {
   setPerfStats,
   type SchedulerMode,
 } from '@/state/machine.svelte';
-import { onFloppyDriveChange } from '@/state/images.svelte';
+import { onFloppyDriveChange, onScsiMediaChange } from '@/state/images.svelte';
 import { onVideoInReady, onVideoInState } from '@/state/camera.svelte';
 import { onAudioInReady, onAudioInState, onAudioInInjected } from '@/state/microphone.svelte';
 import { showNotification } from '@/state/toasts.svelte';
@@ -953,6 +953,9 @@ function routeCoreEvent(ev: CoreEvent): void {
       break;
     case 'notify:floppy':
       onFloppyDriveChange(num(d.drive), d.present === true);
+      break;
+    case 'notify:media':
+      onScsiMediaChange(typeof d.path === 'string' ? d.path : '', num(d.id), d.present === true);
       break;
     case 'notify:drive_activity':
       setDriveActivity(num(d.kind), num(d.state));

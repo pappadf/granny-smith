@@ -1,7 +1,7 @@
 // Per-category collapsed state for the Images panel view, plus the mount-state
 // mirror that drives each row's badge. The view's own insert/eject actions set
-// it; a guest-initiated floppy eject clears it via the core's floppy event
-// event (onFloppyDriveChange below), so no polling is needed.
+// it; an eject by the guest clears it via the core's drive events
+// (onFloppyDriveChange and onScsiMediaChange below), so no polling is needed.
 
 import type { ImageCategory } from '@/bus/types';
 
@@ -19,8 +19,8 @@ interface ImagesState {
   collapsed: Record<ImageCategory, boolean>;
   /** OPFS path → where it is mounted. Set by the Images-section insert/eject
    *  (and the upload auto-insert), and read back from the machine's drives
-   *  after a checkpoint restore; onFloppyDriveChange() removes floppy entries
-   *  the guest has ejected on its own. */
+   *  after a checkpoint restore; onFloppyDriveChange() and
+   *  onScsiMediaChange() remove the entries the guest has ejected. */
   mounted: Record<string, MountInfo>;
   /** OPFS path → what an operation is doing to the file ("Compacting · 40 %"):
    *  the source and the unfinished result of a Compact.  Nothing renames,
@@ -91,6 +91,16 @@ export function onFloppyDriveChange(drive: number, present: boolean): void {
   if (present) return; // insertions set their own badge via the mount action
   for (const [path, info] of Object.entries(images.mounted)) {
     if (info.kind === 'fd' && info.drive === drive) delete images.mounted[path];
+  }
+}
+
+// The same for a device on a SCSI bus (a CD the Mac ejects): `bus` is the
+// bus's object path, `id` the device's SCSI ID.
+export function onScsiMediaChange(bus: string, id: number, present: boolean): void {
+  if (present) return;
+  const bay = `${bus}.device[${id}]`;
+  for (const [path, info] of Object.entries(images.mounted)) {
+    if (info.bay === bay) delete images.mounted[path];
   }
 }
 
