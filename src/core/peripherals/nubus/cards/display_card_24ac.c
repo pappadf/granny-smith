@@ -12,8 +12,8 @@
 //     presents a linear framebuffer + CLUT + VBL slot IRQ.  The card's own
 //     System 7 video driver (in the vrom) programs the standard video
 //     registers; we model the ones it touches (CLUT, depth/mode latch,
-//     VBL mask/ACK, monitor sense) and accept-and-log the rest (CRTC
-//     timing file, RAMDAC command, serial PLL).  Register offsets and
+//     VBL mask/ACK, monitor sense, the CRTC's raster size) and
+//     accept-and-log the rest (RAMDAC command, serial PLL).  Register offsets and
 //     semantics were reverse-engineered from the vrom driver (see
 //     display_card_24ac.h).
 //   * Engine: STATUS/CONFIG/CONTROL registers, the operand aperture
@@ -88,6 +88,9 @@ struct display_card_24ac_priv {
     uint8_t vidctl; // 0xD00403 shadow (VBL mask / commit / depth bits)
     uint8_t mode_reg; // 0xD80001 shadow (bits 7-5 depth code)
     uint8_t depth_reg; // 0xD80005 shadow (low nibble depth/clock)
+    // CRTC timing file (raster_size): all zero, unwritten, is the connected
+    // monitor's own raster
+    uint8_t crtc[DISPLAY_CARD_24AC_CRTC_REGS];
     // Monitor sense (0xD8000D).  The vrom driver does an Apple 3-line + extended
     // sense: it drives the sense lines (writes here) and reads them back; the
     // primary code (bits 7-5, inverted) plus a 6-bit extended code disambiguate
@@ -144,6 +147,7 @@ struct display_card_24ac_priv {
     nubus_card_t *card; // back-pointer for IRQ helpers
     const nubus_monitor_t *monitor; // the connected monitor's row (NULL: none), fixed at card_init
     uint8_t *vram; // DISPLAY_CARD_24AC_VRAM_SIZE
+    rgba8_t pixel_clut[256]; // the palette by pixel value, derived from clut[] (update_pixel_clut)
     uint32_t slot_base; // physical bus base (== nubus_slot_base(slot))
 
     // Region contexts (one per registered register/engine region).
@@ -193,6 +197,29 @@ static void apply_scanout(display_card_24ac_priv_t *p, uint32_t width, uint32_t 
     display_set_scanout(&p->display, p->vram, DISPLAY_CARD_24AC_VRAM_SIZE, 0, stride, width, height, NULL, 0);
 }
 
+// The raster's size: what the CRTC is programmed for, which the driver changes
+// with the resolution picked on a multiple-scan monitor; the connected
+// monitor's own until the CRTC is written (the substitute ROM leaves it alone).
+// The file holds the active width in 8-pixel characters and the active height
+// in lines, each less one.
+static void raster_size(const display_card_24ac_priv_t *p, uint32_t *width, uint32_t *height) {
+    const uint8_t *c = p->crtc;
+    const bool programmed = c[CRTC_H_ACTIVE] && (c[CRTC_V_ACTIVE_LO] || c[CRTC_V_ACTIVE_HI]);
+    *width = programmed ? (c[CRTC_H_ACTIVE] + 1u) * 8u : p->mon_width;
+    *height = programmed ? (((uint32_t)c[CRTC_V_ACTIVE_HI] << 8 | c[CRTC_V_ACTIVE_LO]) + 1u) : p->mon_height;
+}
+
+// The raster's lines including the blanked ones (0: not known).  The file
+// holds the front porch, the sync and the back porch, each less one.
+static uint32_t raster_vtotal(const display_card_24ac_priv_t *p) {
+    const uint8_t *c = p->crtc;
+    uint32_t width, height;
+    raster_size(p, &width, &height);
+    if (!c[CRTC_H_ACTIVE])
+        return card_monitor_vtotal(p->monitor);
+    return height + c[CRTC_V_FRONT] + c[CRTC_V_SYNC] + c[CRTC_V_BACK] + 3u;
+}
+
 // The end of the scanned raster, as a VRAM offset: where the driver may put
 // its engine operand aperture (the aperture always lies above the picture).
 // Never below DISPLAY_CARD_24AC_APERTURE_FLOOR, so the engine's ordinary
@@ -204,7 +231,20 @@ static uint32_t raster_end(const display_card_24ac_priv_t *p) {
     return end > DISPLAY_CARD_24AC_APERTURE_FLOOR ? (uint32_t)end : DISPLAY_CARD_24AC_APERTURE_FLOOR;
 }
 
-// Apply the depth selected by the MODE register's top three bits.  The depth
+// A pixel of less than 8 bits addresses the RAMDAC with its bits at the top
+// and zeros below: the driver loads the colour of a 4 bpp pixel n at n << 4
+// and of a 1 bpp one at n << 7 (vrom shift table, chip 0x2230: 07 04 00).
+// The display is handed the palette by pixel value.
+static void update_pixel_clut(display_card_24ac_priv_t *p) {
+    const uint32_t bpp = display_bpp(p->display.format);
+    const uint32_t shift = bpp < 8 ? 8 - bpp : 0;
+    for (uint32_t i = 0; i < 256; i++)
+        p->pixel_clut[i] = p->clut[(i << shift) & 0xFFu];
+    p->display.clut_dirty = true;
+}
+
+// Apply the raster size in the CRTC file, which the driver writes before MODE,
+// and the depth selected by the MODE register's top three bits.  The depth
 // ladder is the cscSetMode table the vrom video driver writes from (chip
 // 0x1F88; verified against the per-mode VPBlocks and the CountTbl 0x2A28):
 //   MODE[7:5]  0x00  0x20  0x40  0xA0  0xC0
@@ -234,11 +274,15 @@ static void apply_mode_depth(display_card_24ac_priv_t *p, uint8_t mode_byte) {
         break; // unlisted timing-only write — leave format unchanged
     }
     p->status_depth_code = depth_code_for_format(f);
-    if (f != p->display.format) {
+    uint32_t width, height;
+    raster_size(p, &width, &height);
+    if (f != p->display.format || width != p->display.width || height != p->display.height) {
         p->display.format = f;
-        apply_scanout(p, p->mon_width, p->mon_height);
+        apply_scanout(p, width, height);
+        update_pixel_clut(p);
         p->display.shape_dirty = true;
-        LOG_OBJ(p->card->object, 2, "24AC: MODE depth → %u bpp (stride %u)", display_bpp(f), p->display.stride);
+        LOG_OBJ(p->card->object, 2, "24AC: MODE → %ux%u at %u bpp (stride %u)", width, height, display_bpp(f),
+                p->display.stride);
     }
 }
 
@@ -257,8 +301,8 @@ static void apply_mode_depth(display_card_24ac_priv_t *p, uint8_t mode_byte) {
 // (Without it, white/black still round-trip — they're complementary in both
 // index AND colour, so the two missing inversions cancel — but every other
 // entry lands at the wrong index with inverted components, scrambling the
-// palette.)  At 8 bpp the driver's index pack-shift is 0 (shift table 0x2230
-// = `07 04 00 …`), so the staged index byte is a clean ~N.
+// palette.)  The index is the pixel's address in the RAMDAC, not its value,
+// below 8 bpp: see update_pixel_clut.
 static void clut_set_index(display_card_24ac_priv_t *p, uint8_t idx) {
     ramdac_seq_set_waddr(&p->clut_seq, (uint8_t)~idx);
 }
@@ -271,7 +315,7 @@ static void clut_write_data(display_card_24ac_priv_t *p, uint8_t comp) {
     if (ramdac_seq_write(&p->clut_seq, (uint8_t)~comp, &idx)) {
         const uint8_t *c = p->clut_seq.pending;
         p->clut[idx] = (rgba8_t){c[0], c[1], c[2], 255};
-        p->display.clut_dirty = true;
+        update_pixel_clut(p);
     }
 }
 
@@ -432,7 +476,7 @@ static uint32_t reg_read(display_card_24ac_priv_t *p, uint32_t off, unsigned wid
         // which the driver's CLUT-safe / VBL-sync poll waits on: it follows
         // the raster (nubus_card_beam), so the wait takes frame time.
         (void)peek;
-        bool blank = nubus_card_beam(p->card, p->mon_height, card_monitor_vtotal(p->monitor), NULL);
+        bool blank = nubus_card_beam(p->card, p->display.height, raster_vtotal(p), NULL);
         return (uint32_t)((p->status_depth_code & 7u) | (p->status_class_bit ? 0x08u : 0x00u) |
                           (blank ? DISPLAY_CARD_24AC_STATUS_BUSY : 0u));
     }
@@ -541,9 +585,12 @@ static void reg_write(display_card_24ac_priv_t *p, uint32_t off, uint32_t val, u
     default:
         break;
     }
-    // CRTC timing register file (write-only) — accept-and-log.
+    // CRTC timing register file (write-only): the raster size, taken at the
+    // MODE write that follows
     if (off >= DISPLAY_CARD_24AC_CRTC_LO && off <= DISPLAY_CARD_24AC_CRTC_HI) {
-        LOG_OBJ(p->card->object, 4, "24AC: CRTC[$%06x] = $%02x (accept-and-log)", off, (uint8_t)val);
+        if (!((DISPLAY_CARD_24AC_CRTC_HI - off) & 3u))
+            p->crtc[(DISPLAY_CARD_24AC_CRTC_HI - off) / 4u] = (uint8_t)val;
+        LOG_OBJ(p->card->object, 4, "24AC: CRTC[$%06x] = $%02x", off, (uint8_t)val);
         return;
     }
     // Top-of-bank carve-out [VRAM_VISIBLE .. active alias): the operand
@@ -741,6 +788,7 @@ static void set_poweron_defaults(display_card_24ac_priv_t *p, bool cold) {
     p->vbl_enabled = false;
     p->mode_reg = 0x40u; // 8 bpp depth code in bits 7-5 (0x40 = code 2, vrom RE)
     p->depth_reg = 0;
+    memset(p->crtc, 0, sizeof p->crtc);
     // Monitor sense reflects the CONNECTED monitor (p->mon_*, set at
     // card_init — default 640×480 multisync, ext code $03, or the slot's
     // video mode).  A warm /RESET must not "unplug" the display:
@@ -780,13 +828,14 @@ static void set_poweron_defaults(display_card_24ac_priv_t *p, bool cold) {
     // COLD ONLY: on a warm /RESET the DRAM keeps the previous frame.
     if (cold)
         display_blank_raster(&p->display);
-    p->display.clut = p->clut;
+    p->display.clut = p->pixel_clut;
     p->display.clut_len = 256;
     display_mark_all_dirty(&p->display);
 
     // Initial CLUT — grayscale ramp so the canvas isn't blank before the OS
     // programs a palette; the driver's first cscSetEntries overwrites it.
     display_seed_gray_ramp(p->clut);
+    update_pixel_clut(p);
 }
 
 static bool video_mode_lookup(const char *id, const nubus_monitor_t **out_monitor, int *out_depth_bpp);
@@ -895,6 +944,7 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
         p->mode_reg = modebits_for_format(f);
         p->status_depth_code = depth_code_for_format(f);
         apply_scanout(p, p->mon_width, p->mon_height);
+        update_pixel_clut(p);
     }
 
     card->priv = p;
@@ -952,10 +1002,19 @@ static display_t *card_display(nubus_card_t *card) {
     return p ? &p->display : NULL;
 }
 
-// The frame period of the connected monitor's raster: its VBL rate.
+// The frame period of the scanned raster, its VBL rate: that of the monitor
+// row of the raster's size (the pixel clock's PLL program is not modelled),
+// or the connected monitor's.
 static uint64_t card_frame_ns(nubus_card_t *card) {
     display_card_24ac_priv_t *p = card->priv;
-    return p ? card_monitor_frame_ns(p->monitor) : 0;
+    if (!p)
+        return 0;
+    const nubus_monitor_t *row = p->monitor;
+    if (row && (p->display.width != row->width || p->display.height != row->height))
+        for (const nubus_monitor_t *m = display_card_24ac_kind.monitors; m->id; m++)
+            if (m->width == p->display.width && m->height == p->display.height)
+                row = m;
+    return card_monitor_frame_ns(row);
 }
 
 // The guest physical address of the first displayed byte: the VRAM sits at
@@ -1008,6 +1067,7 @@ static void card_checkpoint_restore(nubus_card_t *card, checkpoint_t *cp) {
     // stride follows from the restored width and format, and the geometry
     // is decided against the VRAM like any mode change's.
     apply_scanout(p, p->display.width, p->display.height);
+    update_pixel_clut(p);
 
     // Everything the frontend caches is now stale.
     display_mark_all_dirty(&p->display);

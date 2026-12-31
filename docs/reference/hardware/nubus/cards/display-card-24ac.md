@@ -251,6 +251,21 @@ The MODE register's timing-index field is what links a mode switch to the CRTC: 
 programmer preserves the depth bits, ORs in the new timing index, and the nine CRTC bytes
 plus a PLL divisor word follow from the same table [1] (chip $2714).
 
+The nine CRTC bytes, in the order the programmer loads them, are counts less one
+(*decoded* from the values of three rasters, whose totals come out as the 864 × 525,
+1152 × 667 and 1456 × 915 of Apple's 13-, 16- and 21-inch timings):
+
+| Offset | Meaning | 640 × 480 | 832 × 624 | 1152 × 870 |
+|---|---|---|---|---|
+| $D80035 | active width, 8-pixel characters | $4F | $67 | $8F |
+| $D80031 | horizontal front porch, characters | $07 | $03 | $03 |
+| $D8002D | horizontal sync, characters | $07 | $07 | $0F |
+| $D80029 | horizontal back porch, characters | $0B | $1B | $11 |
+| $D80025, $D80021 | active height, lines: low byte, high byte | $DF $01 | $6F $02 | $65 $03 |
+| $D8001D | vertical front porch, lines | $02 | $01 | $02 |
+| $D80019 | vertical sync, lines | $02 | $02 | $02 |
+| $D80015 | vertical back porch, lines | $26 | $25 | $26 |
+
 ### 2.6 The board-configuration block (BOARDCFG, $FFFD8)
 
 A 16-byte block at slot offset $FFFD8, stamped by PrimaryInit (§4.2) and consumed by the
@@ -426,7 +441,8 @@ MOVE.B  (A1)+,$C8001A      ; write inverted R, then G, then B
 ```
 
 The index's per-depth pack shift is `{7, 4, 0, 3}` for depth codes 0–3 [1] (chip $2230):
-1-bpp entries pack eight palette indices per byte, 4-bpp packs two, 8-bpp is a clean `~N`,
+the RAMDAC looks a pixel up with its bits at the top of the 8-bit address, so the colour
+of a 1-bpp pixel `n` is entry `n << 7` and of a 4-bpp one `n << 4`; 8-bpp is a clean `~N`,
 and 16-bpp packs the index into 5-bit fields. Each index write resets the port's R/G/B
 sub-counter, so entries are always written as index-then-three-components [1] (chip
 $1F14). Loads are bracketed by a poll of STATUS bit 4 (the CLUT-safe window) and

@@ -24,8 +24,12 @@ Two halves:
 - **Display** — loads the genuine vROM and presents a linear framebuffer + CLUT
   + VBL slot IRQ. The card's own vROM video driver programs the standard video
   registers; we model the ones it touches (CLUT, depth/mode latch, VBL mask/ACK,
-  monitor sense) and **accept-and-log** the rest (CRTC timing file, RAMDAC
-  command, serial PLL) so an OS write that should be a no-op never bus-errors.
+  monitor sense, the CRTC file's raster size) and **accept-and-log** the rest
+  (RAMDAC command, serial PLL) so an OS write that should be a no-op never
+  bus-errors. The raster is the one the CRTC is programmed for, taken at the
+  MODE write that ends a mode switch: every monitor here answers the sense code
+  of a multiple-scan one, so Mac OS 7.5 on offers other sizes than its own. An
+  unwritten CRTC (the substitute ROM's) means the connected monitor's size.
 - **Engine** — STATUS/CONFIG/CONTROL registers, the operand aperture (+ commit
   alias), and the `+0x400000` active-bank alias that transforms writes into
   run-length pattern fills / block copies. Implemented as a synchronous
@@ -64,12 +68,13 @@ All display registers are byte-wide on lane 3. Offsets are slot-relative
 | `$s00000`, 1 MB | **24-bit window** | VRAM mirrored at the card's minor-slot offset (`nubus_minor_slot_base`; `$900000` in slot `$9`), where 24-bit-mode boot drawing lands; the register pages keep precedence over it in slots `$C`/`$D` |
 | `0xC8000A` / `0xC8000E` | CLUT init data / index | |
 | `0xC80016` | CLUT end-of-load strobe | accept-and-log |
-| `0xC8001A` / `0xC8001E` | CLUT runtime data / index | index write resets the R/G/B sub-counter; 3 data writes load R,G,B |
+| `0xC8001A` / `0xC8001E` | CLUT runtime data / index | index write resets the R/G/B sub-counter; 3 data writes load R,G,B. A pixel of `b` < 8 bits looks up entry `n << (8 - b)` (`update_pixel_clut`) |
 | `0xD00402` | **STATUS** (read) | `[2:0]` depth code, `[3]` class, `[4]` vertical blanking, from the raster (`nubus_card_beam`) |
 | `0xD00403` | **VIDCTL** (r/w) | bit 7 VBL mask, bit 5 commit strobe, bit 3 direct/"magic"; bits 2–0 always read 2, which PrimaryInit requires each time it runs |
 | `0xD40402` | **CONFIG** (read) | `[0]` geometry variant |
 | `0xD40403` | **CONTROL** (write) | latches the engine op mode (§3.2) |
 | `0xD80001` | **MODE** | bits 7-5 depth code, bits 4-0 timing (= CRTC[9]) |
+| `0xD80015`–`0xD80035` | **CRTC file** | nine timing bytes: the raster size and its blanked lines (`raster_size`, `raster_vtotal`) |
 | `0xD80005` | **DEPTH** | low nibble depth/clock |
 | `0xD8000D` | **SENSE / PLL** | sense read (bits 7-5, inverted) + serial-PLL bit-bang |
 
@@ -228,13 +233,14 @@ from the restored width and format and the whole display is marked dirty.
 | `tests/integration/suite-iicx` (rows `iicx-24ac` / `iicx-24ac-restart`) | end-to-end 32-bit SCSI boot → 8-bpp colour Finder; Apple-menu fill (E8); Control-Panels list scroll (E9/E10) — all pixel-exact |
 | `tests/integration/iicx-24ac-sysinfo` | the same boot, launching the Symantec "System Info" application (its benchmark window reads back "Apple Macintosh 24AC (8 bit)") |
 | `tests/integration/iicx-display-card-24ac` | engine decode + engine-vs-CPU-fallback oracle; 16- and 32-byte pattern rows with a split run off the row's phase; copy-handshake Part A; object-model nodes |
-| `tests/integration/iicx-24ac-direct-depths` | System 7.1, Monitors → Millions, then Thousands: each screen pixel-exact (the expanded-pattern fills at 32 and 16 bpp) |
+| `tests/integration/iicx-24ac-direct-depths` | System 7.1, Monitors → Millions, then Thousands: each screen pixel-exact (the expanded-pattern fills at 32 and 16 bpp), and a restart at Thousands; on Apple's ROM and on the substitute |
+| `tests/integration/iici-24ac-modes` | Mac OS 7.6's Control Strip: 16 colours, 832×624, and a restart that comes back at both |
 | `tests/integration/vrom-identify` | CRC identity + `card_id` / `compatible` |
 
 ## 7. Known debts
 
-- The CRTC timing file, the RAMDAC command register and the serial PLL are
-  accepted and logged, not modelled.
+- The RAMDAC command register and the serial PLL are accepted and logged, not
+  modelled: the frame rate is the monitor row's of the raster's size.
 
 ## 8. See also
 

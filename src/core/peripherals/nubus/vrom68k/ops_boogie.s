@@ -61,6 +61,10 @@
 | MODE_REG depth ladder (bits 7-5), indexed by depth code.
 \pfx&ModeTab:
 	dc.b	0x00,0x20,0x40,0xA0,0xC0
+| RAMDAC address bits below a pixel's, per depth code: a 1 bpp pixel n
+| looks up entry n << 7, a 4 bpp one n << 4.
+\pfx&ShiftTab:
+	dc.b	7,4,0,0,0
 	.balign	2
 	.endm
 
@@ -166,8 +170,16 @@
 | ClutWrite: in D0.W = index, D1/D2/D3.B = R/G/B.  The 24AC RAMDAC is
 | ACTIVE-LOW: the genuine driver NOT.Bs the index and every component,
 | and the HLE undoes exactly that (display_card_24ac.c clut_set_index).
+| The index goes to the top bits of the address the pixels look up.
 \pfx&ClutWrite:
-	movem.l	d0-d3,-(sp)
+	movem.l	d0-d4/a0,-(sp)
+	.ifc	\pfx,DR
+	moveq	#7,d4
+	and.w	pvMode(a5),d4           | depth code
+	lea	\pfx&ShiftTab(pc),a0
+	move.b	(a0,d4.w),d4
+	lsl.b	d4,d0
+	.endif
 	not.b	d0
 	move.b	d0,BREG_CLUT_ADDR(a4)
 	not.b	d1
@@ -176,7 +188,7 @@
 	move.b	d2,BREG_CLUT_DATA(a4)
 	not.b	d3
 	move.b	d3,BREG_CLUT_DATA(a4)
-	movem.l	(sp)+,d0-d3
+	movem.l	(sp)+,d0-d4/a0
 	rts
 
 | VblEnable / VblDisable / VblAck: VIDCTL bit 7 is the VBL mask;
