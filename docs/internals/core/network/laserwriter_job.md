@@ -222,7 +222,8 @@ and a capture (`appletalk.printer.capture`) to `printer_sink_capture` as
 - **wasm**: `em_main.c` overrides the sink (the ImageWriter uses it), but
   the LaserWriter never reaches it with bytes: the ring result carries no
   PDF — the interpreter worker posts the PDF to the page, which offers it in
-  the viewer dialog (a "Printed:" notice)
+  the viewer dialog (a "Printed:" notice; "Printed only in part" or "Not
+  printed", with the error, when one ended the job)
   ("The browser path" below). The document count still moves.
 - the default (no platform override) logs and drops the document.
 

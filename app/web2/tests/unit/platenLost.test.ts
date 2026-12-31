@@ -63,4 +63,23 @@ describe('the interpreter worker', () => {
     expect(toastText()).toEqual([]);
     expect(status()).toBe(0);
   });
+
+  it('says when an error ended the job, and offers what there is', () => {
+    URL.createObjectURL = () => 'blob:doc';
+    URL.revokeObjectURL = () => {};
+    onPrinterAttach(CTRL, '1.0');
+    const EMPTY = new Uint8Array(0);
+    const say = (doc: object) =>
+      FakeWorker.all[0].onmessage!({
+        data: { type: 'document', jobId: 1, title: 'Two', name: '1-Two.pdf', pdf: EMPTY, ...doc },
+      });
+    const error = 'PostScript error: undefined in nosuchoperator';
+    say({ pages: 0, error });
+    expect(toastText()).toEqual([`Not printed: Two — ${error}`]);
+    say({ pages: 2, error });
+    expect(toastText()[1]).toBe(`Printed only in part: Two — ${error}`);
+    expect(toasts.active[1].actions?.map((a) => a.label)).toEqual(['Open', 'Save']);
+    say({ pages: 2 });
+    expect(toastText()).toContain('Printed: Two');
+  });
 });

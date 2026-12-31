@@ -64,7 +64,9 @@ When AppleTalk is active, the network has a PostScript printer named
 A finished job does not interrupt what you are doing on the Mac: a notice,
 **Printed:** and the document's name, offers **Open**, which shows the
 document in the print viewer, and **Save**, which downloads the PDF. The
-mouse stays captured until you release it (Esc) to click them.
+mouse stays captured until you release it (Esc) to click them. When a
+PostScript error ends a LaserWriter job, the notice says so (**Printed only
+in part:** or **Not printed:**) and names the error.
 
 The viewer is titled with the printer, the document name and the number of
 pages. The file name starts with the printer

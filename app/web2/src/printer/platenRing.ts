@@ -104,6 +104,7 @@ export interface DocumentMsg {
   name: string; // the download's file name
   pages: number;
   pdf: Uint8Array;
+  error?: string; // why the job ended early; absent when it ran to its end
 }
 
 // Where the loop hands a document: the worker's postMessage, or a test's
@@ -419,7 +420,22 @@ export class PlatenRing {
       const pdf = this.lib.pdf(job);
       if (pdf.length)
         this.host.post(
-          { type: 'document', jobId, title, name: documentName(jobId, title), pages, pdf },
+          {
+            type: 'document',
+            jobId,
+            title,
+            name: documentName(jobId, title),
+            pages,
+            pdf,
+            ...(outcome === OUTCOME_OK
+              ? {}
+              : {
+                  error:
+                    outcome === OUTCOME_BUDGET
+                      ? 'the job ran for too long'
+                      : `PostScript error: ${decoder.decode(errName)} in ${decoder.decode(offending)}`,
+                }),
+          },
           [pdf.buffer],
         );
     }

@@ -90,8 +90,13 @@ function attach(ctrl: number): void {
 // (navigator.pdfViewerEnabled; a browser that predates the property is
 // taken to have one), else the download.  Opening a tab here is no option:
 // the document arrives long after the user's last click, so a popup
-// blocker would stop it.
+// blocker would stop it.  A job an error ended before its first page has
+// nothing to show.
 function deliver(doc: DocumentMsg): void {
+  if (doc.error && doc.pages === 0) {
+    showNotification(`Not printed: ${doc.title || doc.name} — ${doc.error}`, 'error');
+    return;
+  }
   if (navigator.pdfViewerEnabled === false) {
     download(doc);
     return;
@@ -108,7 +113,9 @@ function deliver(doc: DocumentMsg): void {
 function download(doc: DocumentMsg): void {
   const blob = new Blob([doc.pdf as BlobPart], { type: 'application/pdf' });
   if (saveBlob(blob, doc.name)) {
-    showNotification(`LaserWriter: ${doc.name} (${doc.pages} page${doc.pages === 1 ? '' : 's'})`);
+    const made = `LaserWriter: ${doc.name} (${doc.pages} page${doc.pages === 1 ? '' : 's'})`;
+    if (doc.error) showNotification(`${made}, cut short — ${doc.error}`, 'error');
+    else showNotification(made);
   } else {
     showNotification(`LaserWriter: could not save ${doc.name}`, 'error');
   }
