@@ -45,12 +45,13 @@ import json
 import re
 import struct
 import sys
+import zlib
 
 MAGIC = b"GSCHKPT4"
 BUILD_ID_LEN = 20
 # magic, build id, kind u8, flags u8 + 2 reserved, five u64 (description offset and
 # size, files offset and size, index offset), index count u32, 4 reserved.
-HEADER_FMT = "<B3xQQQQQI4x"
+HEADER_FMT = "<B3xQQQQQII"
 HEADER_LEN = 8 + BUILD_ID_LEN + struct.calcsize(HEADER_FMT)
 # name (64, NUL-padded), offset u64, size u64, flags u32, 4 reserved.
 INDEX_FMT = "<64sQQI4x"
@@ -113,7 +114,7 @@ def rle_decode(comp):
 def read_sections(d, name="checkpoint"):
     """(description bytes, {file id: bytes}) of the checkpoint in `d`."""
     read_index(d, name)  # validates the header
-    kind, doff, dsz, foff, fsz, ioff, count = struct.unpack_from(HEADER_FMT, d, 8 + BUILD_ID_LEN)
+    kind, doff, dsz, foff, fsz, ioff, count, _crc = struct.unpack_from(HEADER_FMT, d, 8 + BUILD_ID_LEN)
     files = {}
     i = foff
     try:
@@ -138,7 +139,7 @@ def read_index(d, name="checkpoint"):
         raise CheckpointFormatError("%s: not a checkpoint this reader walks (%r)" % (name, d[:8]))
     if len(d) < HEADER_LEN:
         raise CheckpointFormatError("%s: too short for a header" % name)
-    kind, doff, dsz, foff, fsz, ioff, count = struct.unpack_from(HEADER_FMT, d, 8 + BUILD_ID_LEN)
+    kind, doff, dsz, foff, fsz, ioff, count, _crc = struct.unpack_from(HEADER_FMT, d, 8 + BUILD_ID_LEN)
     if ioff + count * INDEX_LEN != len(d) or foff + fsz > ioff or doff + dsz > foff or doff < HEADER_LEN:
         raise CheckpointFormatError("%s: sections out of order or outside the file" % name)
     parts = []
@@ -309,9 +310,10 @@ def _image(parts, desc=b"", files=()):
         index += struct.pack(INDEX_FMT, pname.encode(), blocks_off + len(body), len(data), 0)
         body += data
     ioff = blocks_off + len(body)
+    rest = bytes(desc + sect + body + index)
     head = MAGIC + b"\0" * BUILD_ID_LEN + struct.pack(
-        HEADER_FMT, 1, HEADER_LEN, len(desc), HEADER_LEN + len(desc), len(sect), ioff, len(parts))
-    return bytes(head + desc + sect + body + index)
+        HEADER_FMT, 1, HEADER_LEN, len(desc), HEADER_LEN + len(desc), len(sect), ioff, len(parts), zlib.crc32(rest))
+    return head + rest
 
 
 def selftest():
