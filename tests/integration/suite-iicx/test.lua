@@ -194,9 +194,10 @@ local function row_iicx_gc_beep()
     -- beep, and it moves whenever anything shifts where the guest is when the
     -- window opens (a device answering selection, a timer period, ADB
     -- traffic): a few frames either way, the waveform unchanged but for the
-    -- window edges.  The I/O wait-state remainder is the machine's own, so the
+    -- window edges and the odd sample where the table is re-rendered (every
+    -- ~450 frames), read just before the update or just after.  The I/O wait-state remainder is the machine's own, so the
     -- row captures the same beep alone or in the suite.
-    mac.check_sound("goldens/iicx-gc-beep.wav", 5423)
+    mac.check_sound("goldens/iicx-gc-beep.wav", 5427)
 
     -- Sample-exact compare against the golden (fails the test on any divergence).
     -- Loudness appears in the capture: the slider level lands in the ASC
@@ -224,7 +225,7 @@ local function row_iicx_gc_beep()
     machine.input.mouse.click(false)
     machine.scheduler.run(40000000)
 
-    mac.check_sound("goldens/iicx-gc-beep2.wav", 5427)
+    mac.check_sound("goldens/iicx-gc-beep2.wav", 5426)
     -- The waveform is the first beep's scaled from 5/7 to 6/7 (up to the
     -- timing-phase effect below): the Sound Manager re-renders the same table
     -- and no state leaks between beeps.  The second beep is LOUDER through
