@@ -7,6 +7,7 @@
 --   m512k-20-fd     Macintosh 512K, System 2.0.1 off the 400K disk
 --   m512k-40-fd     Macintosh 512K, System 4.0 off the 400K disk
 --   m512ke-32-fd    Macintosh 512K enhanced, System 3.2 off an 800K disk
+--   m512ke-32-rev1  the same with revision 1 of the Plus ROM
 --   m512ke-42-fd    Macintosh 512K enhanced, System 4.2 off an 800K disk
 --   se-608-fd       Macintosh SE, System 6.0.8 off the 800K disk
 --   se-71-hd        Macintosh SE, System 7.1 off a SCSI hard disk
@@ -120,6 +121,10 @@ row{label = "m512k-40-fd", finder = "goldens/m512k-40-fd-finder.png", about = "g
 
 row{label = "m512ke-32-fd", finder = "goldens/m512ke-32-fd-finder.png", about = "goldens/m512ke-32-fd-about.png",
     model = "mac512ke", rom = rom_plus, rom_id = "4d1f8172", ram = 512, fd = sys_32,
+    system = "3.2", feature = "fd-boot iwm 800k-gcr no-scsi"}
+
+row{label = "m512ke-32-rev1", finder = "goldens/m512ke-32-fd-finder.png", about = "goldens/m512ke-32-fd-about.png",
+    model = "mac512ke", rom = roms .. "plus-v1-4d1eeee1.rom", rom_id = "4d1eeee1", ram = 512, fd = sys_32,
     system = "3.2", feature = "fd-boot iwm 800k-gcr no-scsi"}
 
 row{label = "m512ke-42-fd", finder = "goldens/m512ke-42-fd-finder.png", about = "goldens/m512ke-42-fd-about.png",

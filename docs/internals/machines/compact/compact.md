@@ -86,6 +86,10 @@ alias) and the floppy controller (`$D80000`, A12..A9).  A 16/32-bit cycle to
 the SCC, the 5380 or the floppy controller reads open bus, as their own
 handlers do.
 
+Without a 5380 (128K, 512K, 512K enhanced) the board answers `$580000`
+itself, reading zeros: revision 1 of the Plus ROM tests the 5380's IRQ bit
+there at every VIA interrupt, on the 512K enhanced too, and must find it clear.
+
 ## 2. Key types & files
 
 - `compact_board_t` — the per-model data above.

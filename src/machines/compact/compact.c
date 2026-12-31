@@ -681,6 +681,16 @@ static void *compact_board_construct(struct object *self, const void *params, co
                                                .wide_open_bus = true};
         memory_map_add(cfg->memory_map, COMPACT_SCSI_BASE, COMPACT_SCSI_SIZE, "scsi", &board_io_row_iface,
                        &st->scsi_decode);
+    } else {
+        // No 5380, so nothing drives the data bus there: it holds the word the
+        // 68000 fetched last.  The one reader is the Plus ROM's revision 1,
+        // whose VIA interrupt handler tests the 5380's IRQ bit (bit 4) on the
+        // 512K enhanced too; the word is its next instruction, BEQ.S ($67xx),
+        // bit 4 clear: no SCSI interrupt.  Read here as zeros.
+        static const board_io_range_t empty_rows[] = {{0}};
+        st->scsi_decode = (board_io_row_dev_t){.rows = empty_rows, .mirror = ~0u, .unmapped_read = 0};
+        memory_map_add(cfg->memory_map, COMPACT_SCSI_BASE, COMPACT_SCSI_SIZE, "no scsi", &board_io_row_iface,
+                       &st->scsi_decode);
     }
 
     // Either floppy chip answers in the same window, through the same A12..A9
