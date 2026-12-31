@@ -146,6 +146,7 @@ struct lisa_fdc {
     struct scheduler *sched;
     sched_event_t ev_complete; // its event types (scheduler handles)
     bool fdir; // current FDIR (VIA1 PB4) state
+    pulse_t disk_changed; // a diskette in or out (lisa_fdc_disk_changed)
     line_t fdir_line; // FDIR out (lisa_fdc_fdir): a computed line, `fdir`, its receiver told on every set
 
     image_t *image; // attached floppy (NULL if none)
@@ -557,6 +558,7 @@ void lisa_fdc_insert(lisa_fdc_t *fdc, image_t *image) {
             fdc->ram[FDC_DRVSTAT] |= DRVSTAT_DISKIN2;
             fdc_update_int(fdc);
         }
+        pulse_fire(&fdc->disk_changed, 1);
     }
 }
 void lisa_fdc_eject(lisa_fdc_t *fdc) {
@@ -569,6 +571,7 @@ void lisa_fdc_eject(lisa_fdc_t *fdc) {
     fdc_update_disktype(fdc);
     fdc->ram[FDC_DRVSTAT] = 0; // no media → no pending drive events
     fdc_update_int(fdc);
+    pulse_fire(&fdc->disk_changed, 0);
 }
 bool lisa_fdc_disk_present(const lisa_fdc_t *fdc) {
     return fdc && fdc->image != NULL;
@@ -769,6 +772,10 @@ lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler) {
 
 line_t *lisa_fdc_fdir(lisa_fdc_t *fdc) {
     return &fdc->fdir_line;
+}
+
+pulse_t *lisa_fdc_disk_changed(lisa_fdc_t *fdc) {
+    return &fdc->disk_changed;
 }
 
 // A restore's diskette (the drive's image node hands it over before the

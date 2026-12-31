@@ -840,6 +840,7 @@ static void lisa_profile_eject(config_t *cfg) {
 // machine.floppy's state: the controller and the nodes below it.
 typedef struct lisa_floppy {
     lisa_fdc_t *fdc;
+    struct object *floppy_obj; // machine.floppy
     struct object *drives_obj; // machine.floppy.drive (the collection)
     struct object *drive_obj; // machine.floppy.drive[0] (returned by the indexed get)
     image_node_t image_node; // the drive as a bay (image_class.h)
@@ -873,6 +874,16 @@ static image_t *lisa_fd_node_image(void *dev, unsigned slot) {
     (void)slot;
     lisa_floppy_t *fd = dev;
     return (fd && fd->fdc && lisa_fdc_disk_present(fd->fdc)) ? lisa_fdc_image(fd->fdc) : NULL;
+}
+
+// A diskette went in or came out: the frontend is told, as the Macintosh
+// drives' changes are (floppy.c), so an eject by the guest shows there.
+static void lisa_fd_disk_changed(void *ctx, uint32_t present) {
+    lisa_floppy_t *fd = ctx;
+    char path[OBJ_PATH_MAX];
+    object_compute_path(fd->floppy_obj, path, sizeof path);
+    event_emitf(GS_EVENT_NOTIFY, "{\"event\":\"floppy\",\"drive\":0,\"present\":%s,\"path\":\"%s\"}",
+                present ? "true" : "false", path);
 }
 
 // A restore's diskette (image_node_ops_t.hold): the FDC's block holds the rest.
@@ -1026,6 +1037,8 @@ static void *lisa_fd_build_construct(struct object *self, const void *params, co
         lisa_fdc_set_diskrom(fd->fdc, p->diskrom);
     if (p->boot_profile)
         lisa_fdc_pram_init(fd->fdc, 2, false, false); // the configuration's record (a load replaces it)
+    fd->floppy_obj = self;
+    pulse_connect(lisa_fdc_disk_changed(fd->fdc), lisa_fd_disk_changed, fd);
     scheduler_set_source_object(cfg->scheduler, fd->fdc, self); // the FDC's events are the floppy's
     object_set_label(self, "Floppy");
     object_set_order(self, OBJ_ORDER_FLOPPY);
