@@ -96,6 +96,9 @@ collection is divided into folders by the first letter of each title.
 Connect to it in the Chooser as in §1.1. The volumes are read-only, and
 they are filled in as you open them: a folder takes a moment the first time
 it opens, and a file is downloaded the first time it is opened or copied.
+The Mac waits meanwhile; when archive.org cannot be reached, or sends nothing
+for 30 seconds, a notice says so. The Mac may then show the folder as empty:
+close it and open it again later.
 Archives and disk images (StuffIt, Compact Pro, zip, BinHex, MacBinary,
 disk images) up to 64 MB appear as folders of the files inside them, with
 their resource forks, so an application can be dragged to the Mac's disk

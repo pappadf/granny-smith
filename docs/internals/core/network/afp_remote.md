@@ -95,8 +95,12 @@ every 30 seconds of guest time (`asp_tickle_sessions`).  Guest time can run
 much faster than the host's in turbo mode, so a few seconds of downloading
 was enough to lose the session before both.
 
-Requests time out after ten minutes of host time; host-side work (a
-`dir://` read, an unpacking) does not.
+While a command waits, so does the Finder that sent it, and with it the
+whole Mac.  So the page gives up a request archive.org has sent no byte for
+in 30 seconds (`SILENCE_MS`, `bus/remoteAfp.ts`); a download whose data keeps
+coming may take longer.  The core's own limit, ten minutes of host time, is
+for a page that went away; host-side work (a `dir://` read, an unpacking) has
+none.
 
 #### 3.1.2 Listings
 
@@ -164,7 +168,8 @@ mirror).  Every other request is the event
 (`notify:afp_remote_request` on the web), answered with
 `appletalk.remote.complete(id, status, [message])` once `dest` holds the
 listing or the file.  `appletalk.remote.requests` lists the pending ones,
-for a page that missed an event.
+for a page that missed an event.  A request that failed is also a notice on
+the page: a Finder may show the folder it was refused as an empty one.
 
 On the web the page answers them (`app/web2/src/bus/remoteAfp.ts`).  At
 startup it adds one server:

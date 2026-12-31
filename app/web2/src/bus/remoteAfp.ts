@@ -29,6 +29,7 @@ import {
 } from '@/lib/remoteAfp';
 import { slug } from '@/lib/fileName';
 import { KEYS, readLS } from '@/lib/storage';
+import { showNotification, toastShown } from '@/state/toasts.svelte';
 
 interface VolumeSpec {
   name: string; // as the Chooser lists it (max 27 characters)
@@ -141,13 +142,73 @@ async function serve(id: number, op: 'list' | 'fetch', uri: string, dest: string
     message = err instanceof Error ? err.message : String(err);
     console.warn(`remote AFP: ${op} ${uri} failed: ${message}`);
   }
+  if (status) notifyFailure(op, message);
   await gsEval('appletalk.remote.complete', [id, status, message]);
 }
 
-async function getOk(url: string): Promise<Response> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText} from ${new URL(url).host}`);
-  return res;
+// The Finder may show a folder it was refused as an empty one, so the page
+// says why.  One notice at a time: a Mac that tries again fails again.
+let lastNotice = -1;
+function notifyFailure(op: 'list' | 'fetch', message: string): void {
+  if (toastShown(lastNotice)) return;
+  const what = op === 'list' ? 'a folder' : 'a file';
+  lastNotice = showNotification(
+    `Internet Archive: ${what} could not be opened — ${message}`,
+    'error',
+  );
+}
+
+// How long archive.org may stay silent.  The Mac's command waits for the answer
+// and the Finder with it, so a request that is not being answered is given up;
+// one whose data keeps coming may take as long as it needs.
+export const SILENCE_MS = 30_000;
+
+// Fetch `url` and hand the response to `read`, giving up after SILENCE_MS
+// without a byte.  Throws why it failed, in words for the user.
+async function request<T>(url: string, read: (res: Response) => Promise<T>): Promise<T> {
+  const host = new URL(url).host;
+  const ac = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let broken = false; // the connection failed, or was given up
+  const heard = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => ac.abort(), SILENCE_MS);
+  };
+  heard();
+  try {
+    const res = await fetch(url, { signal: ac.signal }).catch((err: unknown) => {
+      broken = true;
+      throw err;
+    });
+    if (!res.ok) throw new Error(`${res.status} ${res.statusText} from ${host}`);
+    heard();
+    const reader = res.body?.getReader();
+    if (!reader) return await read(res);
+    const body = new ReadableStream<Uint8Array<ArrayBuffer>>({
+      async pull(out) {
+        try {
+          const { done, value } = await reader.read();
+          heard();
+          if (done) out.close();
+          else out.enqueue(value);
+        } catch (err) {
+          broken = true;
+          out.error(err);
+        }
+      },
+      cancel: (reason) => reader.cancel(reason),
+    });
+    const result = await read(new Response(body));
+    if (broken) throw new Error('the connection broke'); // a reader that swallowed it
+    return result;
+  } catch (err) {
+    if (ac.signal.aborted)
+      throw new Error(`${host} did not answer for ${SILENCE_MS / 1000} seconds`, { cause: err });
+    if (broken) throw new Error(`${host} cannot be reached`, { cause: err });
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 // What has been read this session, for the folders below it: a collection's
@@ -175,7 +236,7 @@ async function list(uri: string): Promise<RemoteEntry[]> {
   switch (u.kind) {
     case 'collection': {
       const docs = await once(docsCache, u.collection, async () => {
-        const json = (await (await getOk(iaSearchUrl(u.collection, MAX_ITEMS))).json()) as {
+        const json = (await request(iaSearchUrl(u.collection, MAX_ITEMS), (res) => res.json())) as {
           response?: { docs?: IaDoc[] };
         };
         return json.response?.docs ?? [];
@@ -184,7 +245,9 @@ async function list(uri: string): Promise<RemoteEntry[]> {
     }
     case 'item': {
       const files = await once(filesCache, u.item, async () => {
-        const json = (await (await getOk(iaFilesUrl(u.item))).json()) as { result?: IaFile[] };
+        const json = (await request(iaFilesUrl(u.item), (res) => res.json())) as {
+          result?: IaFile[];
+        };
         return json.result ?? [];
       });
       return itemListing(u.item, files, u.folder, unpackLimit);
@@ -192,7 +255,7 @@ async function list(uri: string): Promise<RemoteEntry[]> {
     case 'zip': {
       const key = `${u.item}/${u.zip}`;
       const members = await once(zipCache, key, async () =>
-        parseZipView(await (await getOk(iaZipViewUrl(u.item, u.zip))).text()),
+        parseZipView(await request(iaZipViewUrl(u.item, u.zip), (res) => res.text())),
       );
       return zipListing(u.item, u.zip, members, u.folder);
     }
@@ -204,8 +267,9 @@ async function list(uri: string): Promise<RemoteEntry[]> {
 async function fetchTo(uri: string, dest: string): Promise<boolean> {
   const url = iaFetchUrlOf(uri);
   if (!url) throw new Error(`not a file URI: ${uri}`);
-  const res = await getOk(url);
-  return streamToOpfs(dest, res.body ?? new Uint8Array(await res.arrayBuffer()));
+  return request(url, async (res) =>
+    streamToOpfs(dest, res.body ?? new Uint8Array(await res.arrayBuffer())),
+  );
 }
 
 function iaFetchUrlOf(uri: string): string | null {
