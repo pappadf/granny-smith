@@ -23,6 +23,7 @@
 #include "out.h"
 #include "value.h"
 #include "vbuf.h"
+#include "vfs.h"
 #include "watch.h"
 #include "event/event.h"
 
@@ -191,8 +192,17 @@ static DEF_METHOD(log_method_set) {
         s.level = (int)v;
     }
     s.to_stdout = arg_tri(&argv[4]);
-    if (argv[5].kind == VK_STRING && argv[5].s)
+    // A relative file starts at the current directory; "off" is no file
+    char file[VFS_PATH_MAX];
+    if (argv[5].kind == VK_STRING && argv[5].s) {
+        char *abs = *argv[5].s && strcmp(argv[5].s, "off") != 0 ? vfs_path_from_moved_cwd(argv[5].s) : NULL;
         s.file = argv[5].s;
+        if (abs) {
+            snprintf(file, sizeof file, "%s", abs);
+            s.file = file;
+            free(abs);
+        }
+    }
     if (argv[6].kind == VK_ENUM && argv[6].enm.table)
         s.jsonl = argv[6].enm.idx == 1;
     s.timestamp = arg_tri(&argv[7]);
@@ -267,7 +277,7 @@ static const arg_decl_t log_set_args[] = {
     {.name = "file",
      .kind = VK_STRING,
      .presentation_flags = VFLAG_PATH,
-     .validation_flags = OBJ_ARG_OPTIONAL,
+     .validation_flags = OBJ_ARG_OPTIONAL | OBJ_ARG_OWN_PATH, // "off" is no path
      .doc = "Append to this path (truncate=true empties it first); \"off\" closes it"},
     {.name = "format",
      .kind = VK_ENUM,

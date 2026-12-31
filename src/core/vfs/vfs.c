@@ -30,6 +30,9 @@
 // keeps its in-image part, which the resolver re-walks on each use.
 static char s_cwd[VFS_PATH_MAX] = "";
 
+// Whether vfs_set_cwd made s_cwd another directory than the process's.
+static bool s_cwd_moved;
+
 // The VFS lock (vfs.h, "Threading"): recursive, made once.
 static pthread_mutex_t s_vfs_mu;
 static pthread_once_t s_vfs_mu_once = PTHREAD_ONCE_INIT;
@@ -711,6 +714,8 @@ static int vfs_set_cwd_unlocked(const char *path) {
     if (!(st.mode & VFS_MODE_DIR))
         return -ENOTDIR;
     memcpy(s_cwd, abs, strlen(abs) + 1); // fits: both are VFS_PATH_MAX
+    char host[VFS_PATH_MAX];
+    s_cwd_moved = !getcwd(host, sizeof(host)) || strcmp(host, s_cwd) != 0;
     return 0;
 }
 
@@ -795,6 +800,14 @@ bool vfs_is_expandable(const char *path) {
     bool r = vfs_is_expandable_unlocked(path);
     vfs_unlock();
     return r;
+}
+
+char *vfs_path_from_moved_cwd(const char *path) {
+    vfs_lock();
+    char abs[VFS_PATH_MAX];
+    bool moved = s_cwd_moved && vfs_normalise_path(path, abs, sizeof(abs)) == 0;
+    vfs_unlock();
+    return moved ? strdup(abs) : NULL;
 }
 
 int vfs_set_cwd(const char *path) {

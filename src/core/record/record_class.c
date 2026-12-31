@@ -671,7 +671,7 @@ static const arg_decl_t rec_start_args[] = {
     {.name = "path",
      .kind = VK_STRING,
      .presentation_flags = VFLAG_PATH,
-     .validation_flags = OBJ_ARG_OPTIONAL,
+     .validation_flags = OBJ_ARG_OPTIONAL | OBJ_ARG_OWN_PATH, // relative: the default folder
      .doc = "The .mkv to write",
      .default_doc = "the platform's default name (the browser's /opfs/recordings/<machine>-<time>.mkv)"},
 };

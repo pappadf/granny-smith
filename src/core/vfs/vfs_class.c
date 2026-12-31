@@ -1659,4 +1659,5 @@ void files_init(void) {
     archive_init(s_files_object);
     files_cache_attach(s_files_object);
     vfs_init(); // namespace formats, and the VFS as the path opener
+    object_set_path_resolver(vfs_path_from_moved_cwd); // relative path arguments follow files.cd
 }

@@ -1952,8 +1952,8 @@ typedef enum {
 } validate_status_t;
 
 // Project an arg_decl onto a slot view. Only validation_flags drive
-// the engine; presentation_flags are documentation/formatting metadata
-// that do not affect call-time behaviour on method-arg slots.
+// the validator; presentation_flags are documentation/formatting metadata
+// (VFLAG_PATH is acted on after validation, by resolve_path_args).
 static void slot_from_arg(typed_slot_t *out, const arg_decl_t *a) {
     out->name = a->name ? a->name : "";
     out->kind = a->kind;
@@ -2563,6 +2563,40 @@ value_t node_set(node_t n, value_t v) {
 }
 
 // Call method n with positional arguments, validated against its declaration
+// What resolves a relative path argument (object_set_path_resolver), or NULL.
+static object_path_resolver_fn s_path_resolver;
+
+void object_set_path_resolver(object_path_resolver_fn fn) {
+    s_path_resolver = fn;
+}
+
+// Replace each relative path among a call's validated arguments by what the
+// path resolver makes of it.  A replaced slot lands in scratch[] and holds a
+// string of its own, its bit set in the returned mask: the caller frees those
+// after the call.
+static uint32_t resolve_path_args(const member_t *m, int argc, const value_t **argv, value_t *scratch) {
+    _Static_assert(OBJ_VALIDATE_MAX_ARGS <= 32, "the mask holds every argument");
+    uint32_t owned = 0;
+    for (int i = 0; s_path_resolver && m->method.args && i < argc && i < m->method.nargs; i++) {
+        const arg_decl_t *a = &m->method.args[i];
+        const value_t *v = &(*argv)[i];
+        if (!(a->presentation_flags & VFLAG_PATH) || (a->validation_flags & (OBJ_ARG_OWN_PATH | OBJ_ARG_REST)) ||
+            v->kind != VK_STRING || !v->s || !*v->s || *v->s == '/')
+            continue;
+        char *abs = s_path_resolver(v->s);
+        if (!abs)
+            continue;
+        if (*argv != scratch) {
+            memcpy(scratch, *argv, (size_t)argc * sizeof *scratch);
+            *argv = scratch;
+        }
+        scratch[i] = val_str(abs);
+        free(abs);
+        owned |= 1u << i;
+    }
+    return owned;
+}
+
 value_t node_call(node_t n, int argc, const value_t *argv) {
     if (!node_valid(n))
         return val_err("invalid node");
@@ -2578,7 +2612,11 @@ value_t node_call(node_t n, int argc, const value_t *argv) {
     if (err.kind == VK_ERROR)
         return err;
 
+    uint32_t owned = resolve_path_args(n.member, eff_argc, &eff_argv, scratch);
     value_t out = n.member->method.fn(n.obj, n.member, eff_argc, eff_argv);
+    for (int i = 0; owned; i++, owned >>= 1)
+        if (owned & 1u)
+            value_free(&scratch[i]);
 #ifndef NDEBUG
     value_kind_t want = n.member->method.result;
     if (want == VK_ANY) {

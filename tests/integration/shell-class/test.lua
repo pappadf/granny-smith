@@ -97,6 +97,17 @@ assert(shell.expand("$foo") == "", "removed alias no longer resolves")
 -- run: dispatches a free-form line. Returns the new prompt text.
 shell.run("machine.cpu.pc")
 
+-- A relative path given to any method starts at the current directory
+local home = files.pwd()
+files.cd(vars.WORK_DIR)
+files.create("cwd.img", "floppy", "800k")
+files.convert("cwd.img", "cwd.dmg")
+checkpoint.save("cwd.checkpoint")
+for _, f in ipairs({"cwd.img", "cwd.dmg", "cwd.checkpoint"}) do
+    assert(files.path_exists(F"${vars.WORK_DIR}/${f}"), F"${f} is in the current directory")
+end
+files.cd(home)
+
 -- interrupt is a no-op while the scheduler is stopped, but it must
 -- resolve and dispatch cleanly.
 shell.interrupt()
