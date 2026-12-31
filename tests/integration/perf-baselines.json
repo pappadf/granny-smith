@@ -13,11 +13,11 @@
       "tolerance": 0.2
     },
     "ans-nt-installed-boot/desktop": {
-      "instr": 8366450000,
+      "instr": 5966950000,
       "tolerance": 0.2
     },
     "ans-nt-stock-boot/desktop": {
-      "instr": 6936450000,
+      "instr": 4592950000,
       "tolerance": 0.2
     },
     "ans-rom-catalog/ans500-962f6c13-50348b3d0126096b": {
@@ -225,7 +225,7 @@
       "tolerance": 0.2
     },
     "pdm-afp-copy-motion/copy": {
-      "instr": 6373983600,
+      "instr": 7908983600,
       "tolerance": 0.2
     },
     "perf-pdm/rom-boot": {
@@ -417,6 +417,10 @@
       "tolerance": 0.2
     },
     "suite-compact/m128k-32-fd": {
+      "instr": 113500000,
+      "tolerance": 0.2
+    },
+    "suite-compact/m512ke-32-rev1": {
       "instr": 113500000,
       "tolerance": 0.2
     },
