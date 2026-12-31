@@ -42,7 +42,8 @@ a hard disk (a CD's drivers are for a CD-ROM drive), so when it is
 attached as one, Granny Smith puts a partition map and its own driver in
 front of the disc's HFS volume, as it does for any HFS volume without a
 driver: the Mac mounts it, and can start up from it. The image file is not
-changed.
+changed. That driver cannot reach a volume over 4 GB: a partitioned disk with
+one is attached as it is, for Mac OS X, and a message says so.
 
 ### 1.2 Damaged images
 

@@ -418,9 +418,11 @@ integration tests cover the missing-file case.
   it (the RTC's `pram.boot_device`, `find{role = 'rtc'}[1].pram.boot_device`:
   `machine.board.amic.rtc` on the PDM boards).
 - The volume must be < 4 GB (the driver computes byte positions in 32 bits,
-  as the Device Manager does). `image_wrap_volume` and `image_wrap_apply`
-  refuse a larger one (`IMAGE_WRAP_MAX_VOLUME_BLOCKS`), and the attach fails
-  with a message saying so.
+  as the Device Manager does; `IMAGE_WRAP_MAX_VOLUME_BLOCKS`). A larger bare
+  volume is refused, and the attach fails with a message saying so. A
+  partitioned disk with a larger volume and no driver (Mac OS X installs one
+  on request only) is attached as it is, with a notice that Mac OS 9 and
+  earlier cannot use it.
 - Up to 4 `Apple_HFS` partitions per disk; a driverless disk with more is
   not wrapped.
 - An ATAPI CD-ROM drive (the beige G3's, when one is configured) needs another
