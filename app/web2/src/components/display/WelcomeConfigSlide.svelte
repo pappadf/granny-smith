@@ -119,7 +119,8 @@
   let docFor = $state('');
   // The defaults `doc` was seeded from, serialised: an untouched document
   // follows the model's defaults when they change under it (a card ROM
-  // uploaded while the dialog is open seats the factory card).
+  // uploaded while the dialog is open seats the factory card), but a card
+  // already seated keeps its video ROM (mc.refreshedDefaults).
   let docSeed = '';
   // Images, by floppy position and by storage position, each by its bay's
   // path ("machine.floppy.drive[0]", "machine.scsi.bus.device[0]").
@@ -145,9 +146,11 @@
     }
     // Same model, fresh profile: re-seed only a document nobody has edited
     // (the images chosen for its positions stay).
-    const fresh = mc.defaultDocument(profile);
+    const shown = untrack(() => doc);
+    if (!shown || JSON.stringify(shown) !== docSeed) return;
+    const fresh = mc.refreshedDefaults(profile, shown);
     const seed = JSON.stringify(fresh);
-    if (seed !== docSeed && untrack(() => JSON.stringify(doc)) === docSeed) {
+    if (seed !== docSeed) {
       doc = fresh;
       docSeed = seed;
     }

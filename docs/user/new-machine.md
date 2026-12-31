@@ -104,7 +104,9 @@ listed once per ROM: **… (generic video ROM)**, on Granny Smith's ROM,
 always; and **… (real video ROM)**, on Apple's, once you have loaded that
 ROM. On the SE/30 the same choice is the
 **Video ROM** option (§1): **Real video ROM** (once its ROM is loaded) or
-**Generic video ROM**.
+**Generic video ROM**. The choice is yours: if you load Apple's ROM while the
+form is open, the card already in it keeps the ROM it has. To change it,
+remove the card and add the other one.
 
 Some cards have options on their row. Where your browser supports WebGPU,
 the 3dfx Voodoo2 and the ATI Rage 128 have a **Rendering** menu,

@@ -233,6 +233,55 @@ describe('orderedHardDisks', () => {
   });
 });
 
+describe('refreshedDefaults: a card ROM is stored while the form is open', () => {
+  // The IIx's tree with the 8•24 listed once per ROM: its generic entry
+  // always, the real one (then the default) once Apple's ROM is offered.
+  function iix(realOffered: boolean) {
+    const p = profile('iix');
+    const real = p.cards.find((c) => c.id === 'mdc_8_24')!;
+    p.cards = p.cards.filter((c) => c !== real || realOffered);
+    p.cards.push({ ...real, id: 'mdc_8_24_generic', variant_of: 'mdc_8_24' });
+    p.defaults.cards[0].card = realOffered ? 'mdc_8_24' : 'mdc_8_24_generic';
+    return p;
+  }
+
+  it('the generic card stays, and so does the real one', () => {
+    const generic = mc.defaultDocument(iix(false));
+    expect(mc.refreshedDefaults(iix(true), generic)).toEqual(generic);
+    const real = mc.defaultDocument(iix(true));
+    expect(mc.refreshedDefaults(iix(true), real)).toEqual(real);
+  });
+
+  it('a card no longer offered gives way to the default', () => {
+    const real = mc.defaultDocument(iix(true));
+    expect(mc.refreshedDefaults(iix(false), real).cards[0].card).toBe('mdc_8_24_generic');
+  });
+
+  it("an option's value stays while it is offered", () => {
+    const p = profile('iix');
+    const rom = (values: string[]) => ({
+      id: 'video_rom',
+      label: 'Video ROM',
+      kind: 'choice' as const,
+      values: values.map((id) => ({ id, label: id })),
+      default: values[0],
+    });
+    p.options.push(rom(['real', 'generic']));
+    p.defaults.options.video_rom = 'real';
+    const doc = mc.defaultDocument(p);
+    doc.options.video_rom = 'generic';
+    expect(mc.refreshedDefaults(p, doc).options.video_rom).toBe('generic');
+  });
+
+  it('a factory card that has got its ROM is seated', () => {
+    const p = profile('pm9500');
+    const doc = mc.defaultDocument(p);
+    expect(doc.cards).toEqual([]);
+    p.defaults.cards = [{ slot: 'pci_1', card: 'mach64_gx', options: {} }];
+    expect(mc.refreshedDefaults(p, doc).cards).toEqual(p.defaults.cards);
+  });
+});
+
 describe('cards and displays', () => {
   it('a slot excluded by an occupied one is not free', () => {
     const p = profile('iici');

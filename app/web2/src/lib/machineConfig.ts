@@ -34,6 +34,28 @@ export function defaultDocument(profile: MachineProfile): ConfigDocument {
   return cloneDocument(profile.defaults);
 }
 
+// The model's defaults for an unedited document `doc` whose profile has
+// changed under it (a card ROM was stored or deleted).  A card on Apple's ROM
+// and the same card on the generic one are two cards, and so are the values
+// of an option: what `doc` shows stays chosen while it is still offered, and
+// only the user changes it.
+export function refreshedDefaults(profile: MachineProfile, doc: ConfigDocument): ConfigDocument {
+  const next = defaultDocument(profile);
+  const base = (id: string) => card(profile, id)?.variant_of ?? id;
+  for (const c of next.cards) {
+    const shown = doc.cards.find((x) => x.slot === c.slot);
+    if (!shown || shown.card === c.card) continue;
+    if (!card(profile, shown.card) || base(shown.card) !== base(c.card)) continue;
+    c.card = shown.card;
+    if (doc.displays[c.slot]) next.displays[c.slot] = { ...doc.displays[c.slot] };
+  }
+  for (const o of profile.options) {
+    const shown = doc.options[o.id];
+    if (shown !== undefined && o.values.some((v) => v.id === shown)) next.options[o.id] = shown;
+  }
+  return next;
+}
+
 // --- Options --------------------------------------------------------------
 
 // The options worth a row: those with a choice to make.
