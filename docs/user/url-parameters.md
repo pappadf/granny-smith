@@ -57,8 +57,10 @@ system software on:
 - A hard disk takes an Apple drive model (`HD20SC` … `HD1000SC`), a size in
   MB or GB rounded up to the next model (`40mb`, `1gb`; a size past the
   largest model, about 1 GB, is refused), or an exact size (`100m`,
-  `512k`, `2048m`), up to 2 GB. On a Lisa: `blank:5mb` or `blank:10mb`
-  (ProFile and Widget sizes).
+  `512k`, `2048m`), up to 2 GB. Apple HD SC Setup before 7.3.5 can't
+  initialise a disk larger than 1024 MB, which `1gb` and `HD1000SC` are
+  (1034 MB): use `1024m` with it. On a Lisa: `blank:5mb` or `blank:10mb`
+  (the two ProFile sizes).
 - The disk is unformatted, like a new drive: initialise it from the
   installer or with the disk setup utility.
 - Reloading the same link attaches the *same* blank disk again rather than

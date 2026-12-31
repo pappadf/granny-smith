@@ -384,10 +384,10 @@
           "ext": ".dmg"
         },
         {
-          "label": "1034 MB (HD1000SC)",
+          "label": "1024 MB (HD1000SC)",
           "kind": "hd",
-          "size": 1084489728,
-          "name": "blank_1034MB",
+          "size": 1073741824,
+          "name": "blank_1024MB",
           "ext": ".dmg"
         }
       ]

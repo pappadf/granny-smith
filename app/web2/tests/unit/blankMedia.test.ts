@@ -35,9 +35,9 @@ const PROFILE: BlankDisk[] = [
     ext: '.image',
   },
   {
-    label: '10 MB Widget (19448 blocks)',
+    label: '10 MB ProFile (19456 blocks)',
     kind: 'profile',
-    size: 9957376,
+    size: 9961472,
     name: 'blank_profile_10MB',
     ext: '.image',
   },
@@ -161,7 +161,7 @@ describe('hardDiskBlankPlan', () => {
       size: 9728 * 512,
       ext: '.image',
     });
-    expect(hardDiskBlankPlan('10MB', PROFILE)).toMatchObject({ ok: true, size: 19448 * 512 });
+    expect(hardDiskBlankPlan('10MB', PROFILE)).toMatchObject({ ok: true, size: 19456 * 512 });
     expect(hardDiskBlankPlan('20mb', PROFILE)).toMatchObject({
       ok: false,
       reason: expect.stringMatching(/5mb or 10mb/),

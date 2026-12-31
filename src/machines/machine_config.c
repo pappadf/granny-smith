@@ -650,10 +650,16 @@ static value_t blank_disk(const char *label, const char *kind, uint64_t size, co
     return val_map_finish(m);
 }
 
+// The largest hard disk offered: what a six-byte READ(6)'s 21-bit block
+// address reaches.  Apple HD SC Setup verifies a disk with READ(6), and can't
+// initialise a larger one.
+#define BLANK_HD_MAX_BYTES ((uint64_t)(1u << 21) * 512u)
+
 // The blank hard disks the bus's drives take: the ProFile port's raw
-// 532-byte-block images (the 5 MB ProFile and the 10 MB Widget, their
-// capacities per the Lisa OS installer); every other bus a 512-byte-block
-// image of a catalogue drive (the largest of each label), stored as UDIF.
+// 532-byte-block images of the drives the port reports itself as (the 5 MB
+// and the 10 MB ProFile); every other bus a 512-byte-block image of a
+// catalogue drive (the largest of each label, no larger than
+// BLANK_HD_MAX_BYTES), stored as UDIF.
 static value_t blank_disks_value(const storage_bus_decl_t *b) {
     vlist_t l = {0};
     if (!(b->accepts & STORAGE_DEV_HD))
@@ -661,7 +667,7 @@ static value_t blank_disks_value(const storage_bus_decl_t *b) {
     if (b->kind == STORAGE_KIND_PROFILE) {
         vl_push(&l, blank_disk("5 MB ProFile (9728 blocks)", "profile", 9728u * 512u, "blank_profile_5MB", ".image"));
         vl_push(&l,
-                blank_disk("10 MB Widget (19448 blocks)", "profile", 19448u * 512u, "blank_profile_10MB", ".image"));
+                blank_disk("10 MB ProFile (19456 blocks)", "profile", 19456u * 512u, "blank_profile_10MB", ".image"));
         return vl_finish(&l);
     }
     int n = drive_catalog_count();
@@ -675,11 +681,12 @@ static value_t blank_disks_value(const storage_bus_decl_t *b) {
         }
         if (superseded)
             continue;
-        unsigned mb = (unsigned)((md->size + 512u * 1024u) / (1024u * 1024u));
+        uint64_t size = md->size < BLANK_HD_MAX_BYTES ? md->size : BLANK_HD_MAX_BYTES;
+        unsigned mb = (unsigned)((size + 512u * 1024u) / (1024u * 1024u));
         char label[64], name[32];
         snprintf(label, sizeof label, "%u MB (%s)", mb, md->label);
         snprintf(name, sizeof name, "blank_%uMB", mb);
-        vl_push(&l, blank_disk(label, "hd", md->size, name, ".dmg"));
+        vl_push(&l, blank_disk(label, "hd", size, name, ".dmg"));
     }
     return vl_finish(&l);
 }

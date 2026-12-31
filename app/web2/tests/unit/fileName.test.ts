@@ -32,7 +32,7 @@ describe('lib/fileName', () => {
 
   it("offers a blank disk's default name by its size", () => {
     expect(blankDiskDefaultName(21411840, '20 MB (HD20SC)')).toBe('Untitled 20 MB');
-    expect(blankDiskDefaultName(19448 * 512, '10 MB Widget (19448 blocks)')).toBe('Untitled 10 MB');
+    expect(blankDiskDefaultName(19456 * 512, '10 MB ProFile (19456 blocks)')).toBe('Untitled 10 MB');
     expect(blankDiskDefaultName(40061952)).toBe('Untitled 38 MB');
     expect(blankDiskDefaultName(800 * 1024)).toBe('Untitled 800 KB');
     expect(blankDiskDefaultName(1440 * 1024)).toBe('Untitled 1.4 MB');
