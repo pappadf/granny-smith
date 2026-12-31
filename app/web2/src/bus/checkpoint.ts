@@ -10,7 +10,9 @@
 //      stopped, and reconcileUiWithMachine runs it and updates
 //      machine.status from scheduler.running.
 
-import { scratchPath } from '@/lib/opfsPaths';
+import { CHECKPOINT_DIR, scratchPath } from '@/lib/opfsPaths';
+import { getOrCreateMachine } from '@/lib/machineId';
+import { opfs } from './opfs';
 import { gsEval, gsEvalOutput, gsErrorText, gsOk, gsReason, printedError } from './emulator';
 import { plainCoreError } from '@/lib/gsResult';
 import { rmPath } from './vfs';
@@ -159,11 +161,21 @@ export async function loadCheckpointFile(file: string): Promise<true | string> {
 // the notice's, not "the operation reported failure"; with none
 // printed, the notice points at the Terminal, where the core's lines are.
 export async function loadCheckpoint(file?: string): Promise<true | string> {
+  // The core writes this machine's manifest anew on a load, without the name
+  // the user gave its autosave (Rename in the Checkpoints tab): kept here.
+  const me = getOrCreateMachine();
+  const manifest = `${CHECKPOINT_DIR}/${me.id}-${me.created}/manifest.json`;
+  const label = (await opfs.readJson<{ label?: unknown }>(manifest))?.label;
   const { result, output } = await gsEvalOutput(
     'checkpoint.load',
     file === undefined ? undefined : [file],
   );
-  if (result === true) return true;
+  if (result === true) {
+    const written =
+      typeof label === 'string' ? await opfs.readJson<Record<string, unknown>>(manifest) : null;
+    if (written) await opfs.writeJson(manifest, { ...written, label });
+    return true;
+  }
   if (result === false) return printedError(output) ?? 'the Terminal tab says why';
   return plainCoreError(gsErrorText(result));
 }
