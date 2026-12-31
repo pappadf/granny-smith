@@ -229,6 +229,11 @@ Extra options: **keyswitch** (unlocked, service, locked) and, on the 700,
 the number of **power supplies**. Which operating system the server runs is
 decided by the ROM you choose (Mac OS, AIX or Windows NT).
 
+The **2.0 prototype** ROM, which was never sold, is the only one for Mac OS,
+and Mac OS doesn't get as far as the Finder with it: Mac OS 8.1 stops at
+"Starting Up…", System 7.6 and 7.5.3 don't start from the hard disk. To run
+Mac OS, choose a Power Macintosh.
+
 ## 7. System software known to run
 
 Combinations the project tests regularly. Others may well work too.
