@@ -126,7 +126,7 @@ own.
 ## 6. Testing
 
 Unit `tnt_gc`: the interrupt block in both modes, NVRAM banking, BoxID,
-island DBDMA routing. Integration: every TNT row; `tnt-nvram-lifetime`;
+island DBDMA routing. Integration: every TNT row; `tnt-nvram-lifetime`; `tnt-imagewriter`;
 `pm7500-76-8bpp-restart` (the depth record and a formatted store across a
 power cycle).
 

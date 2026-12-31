@@ -366,6 +366,26 @@ TEST(test_flush_idle_input_reports_status) {
     ASSERT_TRUE(dbdma_active(s_d, 0)); // still waiting for data
 }
 
+// Clearing RUN on an INPUT command that has received nothing writes the final
+// status (ACTIVE, FLUSH clear, full residual), over a flush's partial one:
+// Mac OS 8.1's serial driver retires the command on it.
+TEST(test_stop_idle_input_reports_final_status) {
+    fixture();
+    desc(0x1000, op(INPUT_MORE, NEVER, NEVER, NEVER, 768), 0x2000, 0);
+    start(0, 0x1000);
+    control(0, ((uint32_t)DBDMA_FLUSH << 16) | DBDMA_FLUSH);
+    control(0, (uint32_t)DBDMA_RUN << 16);
+    uint32_t result = peek32(0x100C);
+    ASSERT_EQ_INT((int)(result & 0xFFFF), 768);
+    ASSERT_EQ_INT((int)((result >> 16) & (DBDMA_ACTIVE | DBDMA_FLUSH)), DBDMA_ACTIVE);
+    ASSERT_EQ_INT((int)(status(0) & DBDMA_ACTIVE), 0);
+    // A channel already parked on its STOP has no command to report
+    desc(0x1100, op(STOP_CMD, NEVER, NEVER, NEVER, 0), 0, 0);
+    start(0, 0x1100);
+    control(0, (uint32_t)DBDMA_RUN << 16);
+    ASSERT_EQ_INT((int)peek32(0x110C), 0);
+}
+
 // Frame devices (BMAC): `in_end` ends an INPUT command short at a frame's
 // last byte, its residual the unused remainder; a frame ending exactly on
 // a descriptor's last byte ends that descriptor only.  `out_last` fires
@@ -746,6 +766,7 @@ int main(void) {
     RUN(test_pause_clears_active_and_resumes);
     RUN(test_stall_and_kick);
     RUN(test_flush_idle_input_reports_status);
+    RUN(test_stop_idle_input_reports_final_status);
     RUN(test_frame_boundaries);
     RUN(test_port_burst_yields_mid_command_and_resumes);
     RUN(test_zero_burst_still_runs_a_command_to_completion);

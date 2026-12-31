@@ -455,33 +455,25 @@ static void run_channel_loop(dbdma_t *d, int n) {
 // Register file
 // ============================================================
 
-// Flush/stop rundown: a partial data command's residual becomes guest-
-// visible (MESH/53C94 short transfers read resCount after stopping the
-// channel).  Needs a refetch for reqCount — descriptors are never cached.
-static void partial_writeback(dbdma_t *d, int n) {
+// Publish the in-flight data command's result word on a FLUSH or a stop
+// (MESH/53C94 short transfers read resCount after stopping the channel).
+// It is written even with no bytes moved: serial receive drivers flush and
+// poll the descriptor for ACTIVE|FLUSH, the partial-status mark, then stop
+// the channel and retire the command only on its final status, ACTIVE with
+// FLUSH clear (CHRP I/O Device Reference §15.4.3).  `was` is the channel
+// status the control write found.  Needs a refetch for the command and
+// reqCount — descriptors are never cached.
+static void inflight_writeback(dbdma_t *d, int n, uint32_t was, bool input_only) {
     dbdma_chan_t *c = &d->chan[n];
-    if (c->cursor == 0 || !dma_mem_port_bound(&d->mem))
+    if (!dma_mem_port_bound(&d->mem) || (c->cursor == 0 && !(was & DBDMA_ACTIVE)))
         return;
-    uint32_t w[4];
-    desc_fetch(d, c->cmdptr, w);
-    result_writeback(d, n, c->cmdptr, w[0] & 0xFFFFu);
-}
-
-// Flush status update: an executing INPUT command reports its progress
-// even with no bytes received yet (xferStatus carries ACTIVE|FLUSH, the
-// partial-status mark) — serial receive drivers flush and poll the
-// descriptor's result word for it (CHRP I/O Device Reference §15.4.3).
-static void flush_writeback(dbdma_t *d, int n) {
-    dbdma_chan_t *c = &d->chan[n];
-    if (c->cursor != 0 || !(c->status & DBDMA_ACTIVE) || !dma_mem_port_bound(&d->mem)) {
-        partial_writeback(d, n);
-        return;
-    }
     uint32_t w[4];
     desc_fetch(d, c->cmdptr, w);
     uint32_t cmd = (w[0] >> 28) & 0xFu;
-    if (cmd == CMD_INPUT_MORE || cmd == CMD_INPUT_LAST)
-        result_writeback(d, n, c->cmdptr, w[0] & 0xFFFFu);
+    // An unstarted command reports only where the action applies to it
+    if (c->cursor == 0 && (cmd > CMD_INPUT_LAST || (input_only && cmd < CMD_INPUT_MORE)))
+        return;
+    result_writeback(d, n, c->cmdptr, w[0] & 0xFFFFu);
 }
 
 uint32_t dbdma_reg_read(dbdma_t *d, int chan, uint32_t offset) {
@@ -535,7 +527,7 @@ void dbdma_reg_write(dbdma_t *d, int chan, uint32_t offset, uint32_t value) {
         LOG(3, "ch%d control $%08X: status $%04X -> $%04X", chan, value, was, c->status);
 
         // RUN transitions own ACTIVE: setting RUN arms the program at
-        // cmdptr; clearing RUN halts it (residual made visible first) —
+        // cmdptr; clearing RUN halts it (final status made visible first) —
         // both synchronously, so the canonical poll loops terminate.
         if ((c->status & DBDMA_RUN) && !(was & DBDMA_RUN)) {
             c->status &= ~(uint32_t)DBDMA_DEAD;
@@ -543,7 +535,7 @@ void dbdma_reg_write(dbdma_t *d, int chan, uint32_t offset, uint32_t value) {
             c->cursor = 0;
             c->waiting = 0;
         } else if (!(c->status & DBDMA_RUN) && (was & DBDMA_RUN)) {
-            partial_writeback(d, chan);
+            inflight_writeback(d, chan, was, false);
             c->status &= ~(DBDMA_ACTIVE | DBDMA_DEAD);
             c->cursor = 0;
             c->waiting = 0;
@@ -573,7 +565,7 @@ void dbdma_reg_write(dbdma_t *d, int chan, uint32_t offset, uint32_t value) {
         // — there is no buffered data in this model, so it is complete
         // synchronously.
         if (c->status & DBDMA_FLUSH) {
-            flush_writeback(d, chan);
+            inflight_writeback(d, chan, c->status, true);
             c->status &= ~(uint32_t)DBDMA_FLUSH;
         }
         run_channel(d, chan);
