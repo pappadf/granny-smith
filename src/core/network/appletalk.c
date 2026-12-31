@@ -174,12 +174,17 @@ static void atalk_timers_forget(atalk_conn_t *c) {
 // restarted at 0x2000 would reuse TIDs the guest's responder may still hold
 // in its exactly-once cache, and take a new request for a retransmission --
 // and a replay from the checkpoint numbers its requests as the original did.
+// The open LaserWriter connection is named, not kept: the restored connection
+// has no session for it, and closes it when the guest next uses it, so the
+// guest does not wait on a printer that knows nothing of the job.
 typedef struct {
     bool enabled;
     uint8_t next_sess_id;
     uint16_t next_sess_ref;
     uint32_t next_tid; // ATP TID cursor (atalk_conn.next_tid)
-    uint32_t reserved[2]; // zero; keeps stats 8-byte aligned
+    atalk_socket_addr_t pap_client; // the workstation's end of the open PAP connection
+    uint8_t pap_conn_id; // 0: none open
+    uint8_t reserved[3]; // zero; keeps stats 8-byte aligned
     atalk_stats_t stats;
 } atalk_persist_t;
 
@@ -1251,6 +1256,7 @@ void atalk_conn_load(atalk_conn_t *c, checkpoint_t *checkpoint) {
         c->stats = saved.stats;
         c->next_tid = saved.next_tid & 0xFFFFu;
         asp_link_set_numbering(c->asp, saved.next_sess_ref, saved.next_sess_id);
+        atalk_printer_link_set_stale(c->pap, saved.pap_conn_id, &saved.pap_client);
         LOG(1, "atalk: connection restored from checkpoint (%s)", c->enabled ? "enabled" : "disabled");
     }
 }
@@ -1276,6 +1282,7 @@ void atalk_conn_checkpoint(const atalk_conn_t *c, checkpoint_t *checkpoint) {
     out.enabled = c->enabled;
     out.next_tid = c->next_tid;
     asp_link_numbering(c->asp, &out.next_sess_ref, &out.next_sess_id);
+    out.pap_conn_id = atalk_printer_link_connection(c->pap, &out.pap_client);
     out.stats = c->stats;
     system_write_checkpoint_data(checkpoint, &out, sizeof(out), "appletalk");
 }

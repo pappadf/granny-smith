@@ -433,7 +433,8 @@ A machine checkpoint therefore carries the connection's block only: the
 link's enabled flag and counters, the session numbering (the next
 session reference and wire session id) and the ATP transaction-id cursor,
 so a restored connection does not reuse a TID the guest's exactly-once
-cache may still hold. A restored connection has no
+cache may still hold, and the address of an open LaserWriter connection, so
+that the printer can close it ([laserwriter_job.md](laserwriter_job.md) §5). A restored connection has no
 sessions, which to the guest is a **server restart**: its next request on
 the session it held is answered `SessClosed` -- never dropped, which would
 leave it waiting out a timeout -- the AppleShare client sees the connection

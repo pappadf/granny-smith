@@ -509,7 +509,12 @@ build.
 Nothing of the job is saved. The printer and its interpreter belong to the
 network, which no machine checkpoints, and a restored connection has no
 PAP sessions ([appletalk_server.md](appletalk_server.md) §5), so a job in
-flight at a save does not go on after a load.
+flight at a save does not go on after a load. The connection's block does
+name the PAP connection that was open (`atalk_printer_link_connection`): at
+the workstation's first Tickle or SendData on it after the load, the printer
+sends it a CloseConn (`pap_close_stale`). Without that the driver, which
+tickles a socket that is still there, would show its last status and wait
+without end.
 
 ## 6. Testing
 

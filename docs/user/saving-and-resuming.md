@@ -67,6 +67,10 @@ the Mac removes the volume the first time it is used. Connect it again
 from the Chooser ([Sharing files](sharing-files.md) §1.4). The same goes
 for a checkpoint you load (§4) or a saved-state file you open (§5).
 
+**Printing.** A page that was on its way to the LaserWriter is not printed
+after a resume: the Mac says that the connection or the printing failed.
+Print it again.
+
 **Camera and microphone.** When a machine saved with the camera or the
 microphone connected (an AV Macintosh) is resumed, the emulator connects
 them again if the browser already lets the page use them; otherwise a

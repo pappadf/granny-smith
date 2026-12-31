@@ -124,6 +124,10 @@ struct pap_link {
     pap_session_t s; // the session, its connection and timers (pap_server.h)
     lw_session_t session;
     pap_completion_stream_t completion;
+    // The connection the workstation held when the checkpoint this link was
+    // restored from was saved; conn_id 0: none, or already closed.
+    uint8_t stale_conn_id;
+    atalk_socket_addr_t stale_client;
 };
 
 #define PAP_OF(session) ((pap_link_t *)(void *)((char *)(session) - offsetof(pap_link_t, s)))
@@ -780,6 +784,21 @@ static bool lw_request_is_session(pap_link_t *pap, const ddp_header_t *ddp, cons
     return pap_request_is_session(pap->s.active, pap->s.conn_id, &pap->s.client, ddp, atp);
 }
 
+// A request on the connection a checkpoint was saved with
+// (atalk_printer_link_set_stale): this printer never saw its job, and the
+// workstation would tickle it, and wait for its next read, for ever.  Close
+// it, and its driver reports the connection lost.  Done on the workstation's
+// own request, not at the load, because that shows its driver is up and
+// which port it is on.
+static void pap_close_stale(pap_link_t *pap, const ddp_header_t *ddp, const atp_packet_t *atp) {
+    if (!pap_request_is_session(pap->stale_conn_id != 0, pap->stale_conn_id, &pap->stale_client, ddp, atp))
+        return;
+    LOG(2, "pap: conn=%u was open when the checkpoint was saved; closing it", (unsigned)pap->stale_conn_id);
+    uint8_t conn_id = pap->stale_conn_id;
+    pap->stale_conn_id = 0;
+    pap_issue_close_conn(pap, conn_id, &pap->stale_client);
+}
+
 // Handles PAP CloseConn requests: always acknowledged, and the job ends when
 // the request is its session's.
 static void pap_handle_close_conn(pap_link_t *pap, const ddp_header_t *ddp, atp_packet_t *atp) {
@@ -885,8 +904,11 @@ static void pap_socket_request_handler(const ddp_header_t *ddp, atp_packet_t *re
         log_hex(log_local_gate(), NULL, 10, "PAP <- Mac data", request->data, (size_t)request->data_len, 16);
 
     LOG_INDENT(4);
+    if (func == PAP_FUNC_SENDDATA || func == PAP_FUNC_TICKLE)
+        pap_close_stale(pap, ddp, request);
     switch (func) {
     case PAP_FUNC_OPEN:
+        pap->stale_conn_id = 0; // the workstation has moved on
         pap_handle_open(pap, ddp, request);
         break;
     case PAP_FUNC_SEND_STATUS:
@@ -1216,6 +1238,26 @@ void atalk_printer_link_unplug(pap_link_t *pap) {
     s_printer->client = NULL;
     pap_job_new_printer();
     pap_printer_set_status_resting();
+}
+
+uint8_t atalk_printer_link_connection(const pap_link_t *pap, atalk_socket_addr_t *client) {
+    memset(client, 0, sizeof(*client));
+    if (!pap)
+        return 0;
+    // One a restored link has not closed yet is still open to the workstation
+    if (!pap->s.active) {
+        *client = pap->stale_client;
+        return pap->stale_conn_id;
+    }
+    *client = pap->s.client;
+    return pap->s.conn_id;
+}
+
+void atalk_printer_link_set_stale(pap_link_t *pap, uint8_t conn_id, const atalk_socket_addr_t *client) {
+    if (!pap)
+        return;
+    pap->stale_conn_id = conn_id;
+    pap->stale_client = *client;
 }
 
 void atalk_printer_link_down(pap_link_t *pap) {
