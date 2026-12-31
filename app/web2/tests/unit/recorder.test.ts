@@ -103,6 +103,9 @@ describe('the recorder store', () => {
     expect(t.msg).toBe(
       'Recording saved: demo.mkv (in memory only: download it before closing the page)',
     );
+    // What reads the browser's storage cannot find it
+    expect(t.actions?.map((a) => a.disabled ?? false)).toEqual([false, true, true]);
+    expect(t.actions?.[2].title).toMatch(/in memory only/);
     bridge.reply('files.download', true);
     t.actions?.[0].action();
     await vi.waitFor(() => expect(bridge.paths()).toContain('files.download'));
@@ -132,7 +135,9 @@ describe('the recorder store', () => {
     applyRecorderEvent(ev('error', { message: 'open: I/O error', segment: 0 }));
     applyRecorderEvent(ev('stopped', { segment: 0 }));
     expect(toasts.active).toHaveLength(1);
-    expect(toasts.active[0].msg).toMatch(/^Recording failed to start: the browser's storage is full/);
+    expect(toasts.active[0].msg).toMatch(
+      /^Recording failed to start: the browser's storage is full/,
+    );
   });
 
   it('says that a GPU-presented screen is recorded at half rate', () => {

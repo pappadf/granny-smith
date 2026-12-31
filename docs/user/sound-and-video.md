@@ -155,6 +155,8 @@ Good to know:
   file at once, so it is complete even if the browser then closes the
   tab. When you come back, the recording carries on in a new file named
   with **-2**, **-3** and so on; **Download** saves all of them.
+- **Reloading the page** can cut off the last second or so of the
+  recording; the rest of the file is there and plays.
 - **A new screen size** the recording cannot hold (a larger resolution,
   or thousands of colours after a recording started in 256), and starting
   a different machine, also carry on in a new file.

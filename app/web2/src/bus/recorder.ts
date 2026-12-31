@@ -73,9 +73,12 @@ export function setRecorderAudio(on: boolean): void {
 // The actions on a finished recording's files, in the order the toast
 // shows them: Download, Export MP4 (a WebCodecs export of the .mkv, read
 // from OPFS by a worker: recorder/mp4Export.ts; disabled with the reason
-// where this browser cannot encode H.264), Show in Files.
+// where this browser cannot encode H.264), Show in Files.  The last two read
+// the browser's storage, where a file kept in memory is not.
 export function recordingActions(paths: string[]): ToastAction[] {
-  const exp = exportActionState();
+  const stored = paths.every(inOpfs);
+  const memory = { disabled: true, title: 'This file is in memory only: download it' };
+  const exp = stored ? exportActionState() : memory;
   return [
     {
       label: paths.length > 1 ? `Download (${paths.length} files)` : 'Download',
@@ -87,7 +90,11 @@ export function recordingActions(paths: string[]): ToastAction[] {
       disabled: exp.disabled,
       title: exp.title,
     },
-    { label: 'Show in Files', action: () => revealInFilesystem(paths[paths.length - 1]) },
+    {
+      label: 'Show in Files',
+      action: () => revealInFilesystem(paths[paths.length - 1]),
+      ...(stored ? {} : memory),
+    },
   ];
 }
 
