@@ -1000,8 +1000,8 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
     // build's CPI is the power-on value, a parameter; the block's is the
     // current one, an override included).
     const char *bad = NULL;
-    if (s->saved.io_penalty_remainder >= (s->saved.cpi << 8))
-        bad = "I/O penalty remainder out of range"; // always under one CPI
+    if (s->saved.io_penalty_remainder >= cpi_eff_x256_max(s->saved.cpi))
+        bad = "I/O penalty remainder out of range"; // under one effective CPI, at whatever speed the machine ran
     else if (s->saved.frame_cycles_left > (uint64_t)(MAC_VBL_PERIOD * (double)s->frequency) + 2)
         bad = "VBL frame remainder out of range"; // at most one frame's cycles (scheduler_run_frame)
     if (bad) {

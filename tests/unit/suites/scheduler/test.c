@@ -1828,6 +1828,23 @@ TEST(test_restore_runs_under_the_host_pacing) {
     scheduler_delete(b);
 }
 
+// The I/O penalty remainder is under one *effective* CPI, which the governor
+// raises up to four times on a host that cannot keep up: a remainder of three
+// CPIs is a machine saved at 0.25x, four is no machine's.
+TEST(test_restore_takes_the_io_remainder_of_a_slowed_machine) {
+    for (uint32_t cpis = 3; cpis <= 4; cpis++) {
+        cp_save_valid(173);
+        size_t remainder = cp_find_unique_u32(173) + 4; // the field after cpi
+        cp_poke_u32(remainder, (173u << 8) * cpis);
+        g_cp_errors = 0;
+        scheduler_t *b = test_scheduler_new();
+        scheduler_set_source_key(b, machine_source_key, NULL);
+        scheduler_load(b, (checkpoint_t *)1);
+        ASSERT_EQ_INT(g_cp_errors, cpis == 4);
+        scheduler_delete(b);
+    }
+}
+
 TEST(test_restore_refuses_absurd_event_count) {
     cp_save_valid(173);
     // The save writes the prefix and then the event block's num_events; with
@@ -2293,6 +2310,7 @@ int main(void) {
     RUN(test_checkpoint_carries_no_host_timing);
     RUN(test_restore_refuses_zero_cpi);
     RUN(test_restore_runs_under_the_host_pacing);
+    RUN(test_restore_takes_the_io_remainder_of_a_slowed_machine);
     RUN(test_restore_refuses_absurd_event_count);
     RUN(test_restore_resolves_a_registered_event);
     RUN(test_restore_refuses_an_event_whose_type_is_not_registered);
