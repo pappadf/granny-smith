@@ -56,6 +56,7 @@ import { setMounted, clearMounts, bumpImagesRevision } from '@/state/images.svel
 import { startActivity, endActivity } from '@/state/activity.svelte';
 import { sanitizeName } from '@/lib/fileName';
 import { interleaveHalves } from '@/lib/mediaUrl';
+import { storageReason } from '@/lib/storageFull';
 import { fileHasCheckpointSignature, scratchPath, ROMS_DIR, HD_DIR, CD_DIR } from '@/lib/opfsPaths';
 import {
   MEDIA_TYPES,
@@ -90,57 +91,62 @@ import { formatSize } from '@/lib/format';
 // window, not per packet.  Nothing buffers the whole file, so any size works.
 // `onProgress` hears the bytes taken from the source so far: per network
 // chunk for a stream (a download's progress bar), per window otherwise.
-// Returns true on success.
-export async function streamToOpfs(
+// Throws the core's reason when a write fails.
+export async function writeToOpfs(
   opfsPath: string,
   source: Blob | ReadableStream<Uint8Array> | Uint8Array,
   onProgress?: (bytesWritten: number) => void,
-): Promise<boolean> {
-  try {
-    const size = await xferChunkBytes();
-    let pos = 0;
-    let wrote = false;
-    const put = async (chunk: Uint8Array) => {
-      await xferWrite(opfsPath, pos, chunk);
-      pos += chunk.length;
-      wrote = true;
-    };
-    if (source instanceof Uint8Array) {
-      for (let at = 0; at < source.length; at += size) {
-        await put(source.subarray(at, Math.min(at + size, source.length)));
-        onProgress?.(pos);
-      }
-    } else if (source instanceof Blob) {
-      for (let at = 0; at < source.size; at += size) {
-        await put(
-          new Uint8Array(await source.slice(at, Math.min(at + size, source.size)).arrayBuffer()),
-        );
-        onProgress?.(pos);
-      }
-    } else {
-      const reader = source.getReader();
-      const pending = new Uint8Array(size);
-      let fill = 0;
-      let seen = 0;
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        seen += value?.length ?? 0;
-        onProgress?.(seen);
-        for (let at = 0; value && at < value.length;) {
-          const n = Math.min(size - fill, value.length - at);
-          pending.set(value.subarray(at, at + n), fill);
-          fill += n;
-          at += n;
-          if (fill === size) {
-            await put(pending);
-            fill = 0;
-          }
+): Promise<void> {
+  const size = await xferChunkBytes();
+  let pos = 0;
+  let wrote = false;
+  const put = async (chunk: Uint8Array) => {
+    await xferWrite(opfsPath, pos, chunk);
+    pos += chunk.length;
+    wrote = true;
+  };
+  if (source instanceof Uint8Array) {
+    for (let at = 0; at < source.length; at += size) {
+      await put(source.subarray(at, Math.min(at + size, source.length)));
+      onProgress?.(pos);
+    }
+  } else if (source instanceof Blob) {
+    for (let at = 0; at < source.size; at += size) {
+      await put(
+        new Uint8Array(await source.slice(at, Math.min(at + size, source.size)).arrayBuffer()),
+      );
+      onProgress?.(pos);
+    }
+  } else {
+    const reader = source.getReader();
+    const pending = new Uint8Array(size);
+    let fill = 0;
+    let seen = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      seen += value?.length ?? 0;
+      onProgress?.(seen);
+      for (let at = 0; value && at < value.length;) {
+        const n = Math.min(size - fill, value.length - at);
+        pending.set(value.subarray(at, at + n), fill);
+        fill += n;
+        at += n;
+        if (fill === size) {
+          await put(pending);
+          fill = 0;
         }
       }
-      if (fill) await put(pending.subarray(0, fill));
     }
-    if (!wrote) await put(new Uint8Array(0)); // an empty file still exists
+    if (fill) await put(pending.subarray(0, fill));
+  }
+  if (!wrote) await put(new Uint8Array(0)); // an empty file still exists
+}
+
+// writeToOpfs for a caller with its own words for a failure: true on success.
+export async function streamToOpfs(...args: Parameters<typeof writeToOpfs>): Promise<boolean> {
+  try {
+    await writeToOpfs(...args);
     return true;
   } catch (err) {
     console.error('upload: staging write failed', err);
@@ -149,13 +155,31 @@ export async function streamToOpfs(
 }
 
 // Stage an uploaded file in the scratch area for probing/persisting and return
-// the staged path (or null on failure, with nothing left behind).  Callers
-// discard it via rmPath() on every exit.
-async function stageUpload(file: File): Promise<string | null> {
+// the staged path; on failure, throws why (completing "'<name>' …") with
+// nothing left behind.  Callers discard it via rmPath() on every exit.
+async function stageUpload(file: File): Promise<string> {
   const path = scratchPath(sanitizeName(file.name) || 'image.img');
-  if (await streamToOpfs(path, file)) return path;
-  await rmPath(path); // a partial write
-  return null;
+  try {
+    await writeToOpfs(path, file);
+    return path;
+  } catch (err) {
+    console.error('upload: staging write failed', err);
+    await rmPath(path); // a partial write
+    throw new StageError(notStored(errorText(err), path, file.name));
+  }
+}
+
+// An upload that could not be staged; its message completes "'<name>' …".
+class StageError extends Error {}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// Why a file was not stored, from the core's reason (completes "'<name>' …"):
+// the user knows the file by its `name`, not the scratch path it is at.
+function notStored(reason: string, path: string, name: string): string {
+  return `could not be stored: ${storageReason(reason).split(path).join(name)}`;
 }
 
 // Top-level entry. Caller supplies a flat list of File objects.
@@ -384,12 +408,15 @@ async function acceptOne(file: File, quiet: boolean, admit?: Admit): Promise<Fil
     }
     archive = out.archive;
   }
-  const staging = archive ?? (await stageUpload(file));
-  if (!staging) return { stored: false, reason: 'could not be loaded', severity: 'error' };
+  let staging = archive;
   try {
+    staging ??= await stageUpload(file);
     return await probeStaged(staging, file.name, quiet, admit);
+  } catch (e) {
+    if (e instanceof StageError) return { stored: false, reason: e.message, severity: 'error' };
+    throw e;
   } finally {
-    await rmPath(staging);
+    if (staging) await rmPath(staging);
   }
 }
 
@@ -492,10 +519,6 @@ export async function acceptFilesAsCategory(
       archive = out.archive;
     }
     const staging = archive ?? (await stageUpload(file));
-    if (!staging) {
-      showNotification(`Could not load ${file.name}`, 'error');
-      return null;
-    }
     let stored: PersistOutcome;
     try {
       // An archive (StuffIt, BinHex, zip, tar ...) holding a medium of this
@@ -524,6 +547,10 @@ export async function acceptFilesAsCategory(
     if (category === 'rom') await maybeBootFromRom(stored.path);
     else await autoMountIfEmpty(stored.path, category);
     return stored.path;
+  } catch (e) {
+    if (!(e instanceof StageError)) throw e;
+    showNotification(`'${file.name}' ${e.message}`, 'error');
+    return null;
   } finally {
     endActivity();
   }
@@ -564,12 +591,11 @@ export async function acceptFilesRaw(files: File[], targetDir: string): Promise<
     try {
       // Write straight to the chosen folder on the worker (Safari-safe, coherent
       // with its WasmFS). No staging/copy — targetDir may itself be /opfs/upload.
-      const ok = await streamToOpfs(finalPath, file);
+      await writeToOpfs(finalPath, file);
       const as = safe === file.name ? '' : ` as '${safe}'`;
-      showNotification(
-        ok ? `'${file.name}' saved to ${targetDir}${as}` : `Could not load ${file.name}`,
-        ok ? 'info' : 'error',
-      );
+      showNotification(`'${file.name}' saved to ${targetDir}${as}`, 'info');
+    } catch (e) {
+      showNotification(`'${file.name}' ${notStored(errorText(e), finalPath, file.name)}`, 'error');
     } finally {
       endActivity();
     }
@@ -733,15 +759,13 @@ async function probeAs(
     const refused = opts.admit ? await opts.admit(id, path) : null;
     if (refused) return { stored: false, reason: refused, severity: 'error' };
     const persisted = await persist(path, name, descriptor, result.info, opts);
-    if (persisted)
-      return {
-        stored: true,
-        category: id,
-        path: persisted.path,
-        ...(persisted.already ? { already: true } : {}),
-      };
-    // persist has said so, unless quiet.
-    return { stored: false, reason: 'could not be stored', severity: 'error', told: !opts.quiet };
+    if (!persisted.ok) return { stored: false, reason: persisted.reason, severity: 'error' };
+    return {
+      stored: true,
+      category: id,
+      path: persisted.path,
+      ...(persisted.already ? { already: true } : {}),
+    };
   }
   return null;
 }
@@ -913,7 +937,7 @@ async function persist(
   // out, and leave the archive for the caller to discard.  quiet: no
   // per-file message (a drop of several files ends with a summary).
   opts: { inArchive?: boolean; quiet?: boolean } = {},
-): Promise<{ path: string; already: boolean } | null> {
+): Promise<PersistOutcome> {
   const { inArchive = false, quiet = false } = opts;
   // A hard disk or CD of more than LARGE_IMPORT_BYTES is stored compressed,
   // as a UDIF, however it arrived (docs/user/disks-and-images.md §2.1): a
@@ -950,10 +974,10 @@ async function persist(
   // moved, not copied, so storing never holds the file twice.
   if (!same) {
     // files.mv answers nothing on success, files.cp true: gsOk covers both
-    const ok = gsOk(await gsEval(inArchive ? 'files.cp' : 'files.mv', [sourcePath, finalPath]));
-    if (!ok) {
-      if (!quiet) showNotification(`Failed to save ${originalName}`, 'error');
-      return null;
+    const r = await gsEval(inArchive ? 'files.cp' : 'files.mv', [sourcePath, finalPath]);
+    if (!gsOk(r)) {
+      await rmPath(finalPath); // a partial copy
+      return { ok: false, reason: notStored(gsReason(r), sourcePath, originalName) };
     }
     // A member copied out of a Mac archive brings its resource fork and
     // Finder info along as an AppleDouble "._" sidecar (files.cp).  Only a
@@ -1002,7 +1026,7 @@ async function persist(
       `${shown} ${same ? `already stored${renamed && ` (${renamed.trim()})`}` : 'added' + renamed}`,
       'info',
     );
-  return { path: finalPath, already: same };
+  return { ok: true, path: finalPath, already: same };
 }
 
 // Whether the disk at `path`, stored as `id`, is one to store compressed:
@@ -1018,31 +1042,27 @@ async function compactTarget(path: string, id: MediaTypeId): Promise<boolean> {
 // Store the disk at `sourcePath` as a UDIF in the category's directory
 // (files.convert reads it through any wrapper or archive it is in), under
 // the image's own name as .dmg.  The source is removed unless it is an
-// archive member.  The stored path, or null (said unless quiet).
+// archive member.
 async function persistCompact(
   sourcePath: string,
   originalName: string,
   descriptor: MediaTypeDescriptor,
   opts: { inArchive?: boolean; quiet?: boolean },
-): Promise<{ path: string; already: boolean } | null> {
+): Promise<PersistOutcome> {
   const { inArchive = false, quiet = false } = opts;
   const dir = descriptor.persistDir;
   await gsEval('files.mkdir', [dir]);
   const part = scratchPath(`${sanitizeName(originalName) || 'disk'}.dmg.part`);
   try {
     const st = await gsEval('files.convert', [sourcePath, part]);
-    if (!isGsObject(st)) {
-      if (!quiet) showNotification(`Could not store ${originalName}: ${gsReason(st)}`, 'error');
-      return null;
-    }
+    if (!isGsObject(st))
+      return { ok: false, reason: notStored(gsReason(st), sourcePath, originalName) };
     // The same disk stored already (its decoded content) is the one kept.
     const copy = await findStoredCopy(dir, part);
     const same = copy !== null;
     const dest = copy ?? (await uniquePath(dir, storedDmgName(originalName))).path;
-    if (!same && !gsOk(await gsEval('files.mv', [part, dest]))) {
-      if (!quiet) showNotification(`Failed to save ${originalName}`, 'error');
-      return null;
-    }
+    const moved = same ? true : await gsEval('files.mv', [part, dest]);
+    if (!gsOk(moved)) return { ok: false, reason: notStored(gsReason(moved), part, originalName) };
     if (!inArchive) await rmPath(sourcePath);
     bumpImagesRevision();
     const { bytes_in: bytesIn, stored_bytes: storedBytes } = st as {
@@ -1056,7 +1076,7 @@ async function persistCompact(
           : `${originalName}: ${formatSize(bytesIn ?? 0)} disk stored in ${formatSize(storedBytes ?? 0)}${storedAsSuffix(originalName, dest)}`,
         'info',
       );
-    return { path: dest, already: same };
+    return { ok: true, path: dest, already: same };
   } finally {
     await rmPath(part);
   }
@@ -1088,10 +1108,7 @@ export async function persistAs(
   // A refusal says why; anything else is simply not this kind of file.
   if (!result.valid)
     return { ok: false, reason: result.reject ?? `is not a valid ${descriptor.label}` };
-  const stored = await persist(sourcePath, originalName, descriptor, result.info, opts);
-  return stored
-    ? { ok: true, path: stored.path, ...(stored.already ? { already: true } : {}) }
-    : { ok: false, reason: 'could not be stored' };
+  return persist(sourcePath, originalName, descriptor, result.info, opts);
 }
 
 // Interleave the two byte-wide chips of a ROM dumped as halves, staged at
@@ -1173,7 +1190,8 @@ async function stageLisaChips(files: File[]): Promise<{ chips: StagedChip[]; res
       rest.push(file);
       continue;
     }
-    const path = await stageUpload(file);
+    // One that cannot be staged says so in the single-file flow.
+    const path = await stageUpload(file).catch(() => null);
     const chip = path ? await lisaChipOf(path) : null;
     if (path && chip) {
       chips.push({ file, path, chip });

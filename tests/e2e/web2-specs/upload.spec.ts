@@ -50,10 +50,9 @@ async function expectPersisted(page: Page, dir: string, consoleLog: string[]): P
       },
     )
     .toBe(true);
-  // "Upload failed: <name>" (staging write threw) / "Failed to save <name>"
-  // (worker copy failed) — neither must appear.
+  // No failure to stage or to store it is reported.
   await expect(
-    page.locator('.toast .msg').filter({ hasText: /Could not load|Failed to save/ }),
+    page.locator('.toast .msg').filter({ hasText: /could not be stored|Could not import/ }),
   ).toHaveCount(0);
 }
 

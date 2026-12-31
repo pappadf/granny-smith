@@ -30,7 +30,7 @@
 // else keeps a QCOW2 -- the stored image is the UDIF.
 
 import { gsEval, gsEvalWithProgress, gsOk, gsReason, isGsObject } from './emulator';
-import { streamToOpfs } from './upload';
+import { writeToOpfs } from './upload';
 import { findStoredCopy, rmPath, uniquePath } from './vfs';
 import { xferChunkBytes, xferUdifAppend, xferRead } from './xfer';
 import { showNotification } from '@/state/toasts.svelte';
@@ -39,6 +39,7 @@ import { setActivityCancel, setActivityDetail } from '@/state/activity.svelte';
 import { formatSize } from '@/lib/format';
 import { sanitizeName } from '@/lib/fileName';
 import { scratchPath } from '@/lib/opfsPaths';
+import { storageReason } from '@/lib/storageFull';
 import { MEDIA_TYPES, LARGE_IMPORT_BYTES, validateUnstated, type MediaTypeId } from '@/lib/media';
 import { findMember } from '@/lib/mediaUrl';
 import {
@@ -290,19 +291,14 @@ let persistAsked = false;
 // Refuse up front when even the compressed source will not fit, and ask once
 // that the origin's storage not be evicted under pressure (nothing else in
 // the app asks, and an evicted origin loses every image and checkpoint).
-// `free`: the storage free when it started (null when unknown), which a
-// failed write is measured against.
-async function preflight(
-  name: string,
-  sourceBytes: number | null,
-): Promise<{ ok: boolean; free: number | null }> {
+async function preflight(name: string, sourceBytes: number | null): Promise<boolean> {
   const storage = typeof navigator !== 'undefined' ? navigator.storage : undefined;
-  if (!storage) return { ok: true, free: null };
+  if (!storage) return true;
   if (!persistAsked && storage.persist) {
     persistAsked = true;
     storage.persist().catch(() => undefined);
   }
-  if (!storage.estimate) return { ok: true, free: null };
+  if (!storage.estimate) return true;
   try {
     const est = await storage.estimate();
     const free = est.quota !== undefined ? est.quota - (est.usage ?? 0) : null;
@@ -310,22 +306,13 @@ async function preflight(
     // source compresses to; the source's own size is the cheap bound.
     if (free !== null && sourceBytes !== null && free < Math.min(sourceBytes, 64 * 1024 * 1024)) {
       showNotification(`Not enough browser storage for ${name}: ${formatSize(free)} free`, 'error');
-      return { ok: false, free };
+      return false;
     }
-    return { ok: true, free };
+    return true;
   } catch {
     /* no estimate: try anyway */
-    return { ok: true, free: null };
+    return true;
   }
-}
-
-// Why a failed import failed, when it is the storage: it had written about
-// all that was free when it started.  The write itself fails with a bare
-// error, and its partial file is gone by the time the failure is reported,
-// so an estimate then shows space again.
-export function storageFullHint(free: number | null, stored: number): string {
-  if (free === null || stored < 0.9 * free) return '';
-  return ` (the browser's storage is full: it had ${formatSize(free)} free)`;
 }
 
 // --- The pipeline ----------------------------------------------------------------
@@ -481,7 +468,7 @@ async function writeExact(path: string, pump: Pump, opts: ImportOptions, cancell
       }
     },
   });
-  if (!(await streamToOpfs(path, all))) throw new Error('could not store the image');
+  await writeToOpfs(path, all);
 }
 
 // A UDIF staged at `part` (stored as uploaded): keep it when the emulator
@@ -562,7 +549,7 @@ async function importDecoded(
         at += p.length;
       }
       try {
-        if (!(await streamToOpfs(staged, bytes))) throw new Error('could not stage the file');
+        await writeToOpfs(staged, bytes);
         return { handled: true, path: await opts.onSmall(staged, name) };
       } finally {
         await rmPath(staged);
@@ -664,12 +651,9 @@ async function importMacArchive(
     return { handled: false, path: null, archive: staged };
   };
   try {
-    if (
-      !(await streamToOpfs(staged, body, (n) =>
-        opts.onProgress?.(n, src.kind === 'blob' ? src.blob.size : src.total, 0),
-      ))
-    )
-      throw new Error('could not stage the archive');
+    await writeToOpfs(staged, body, (n) =>
+      opts.onProgress?.(n, src.kind === 'blob' ? src.blob.size : src.total, 0),
+    );
     setActivityDetail('decoding the archive...');
     const r = (await gsEval('files.archive.import', [
       staged,
@@ -721,12 +705,9 @@ export async function importImage(
   });
   const total = src.kind === 'blob' ? src.blob.size : src.total;
   const report = opts.onProgress;
-  let storedSoFar = 0;
-  let free: number | null = null;
   opts = {
     ...opts,
     onProgress(read, t, stored) {
-      storedSoFar = Math.max(storedSoFar, stored);
       setActivityDetail(
         `${formatSize(read)}${t ? ` of ${formatSize(t)}` : ''} read, ${formatSize(stored)} stored`,
       );
@@ -734,9 +715,7 @@ export async function importImage(
     },
   };
   try {
-    const pre = await preflight(name, total);
-    free = pre.free;
-    if (!pre.ok) return { handled: true, path: null };
+    if (!(await preflight(name, total))) return { handled: true, path: null };
     const peeked = await headOf(src, 512);
     src = peeked.src;
     const kind = sniffContainer(peeked.head);
@@ -835,10 +814,7 @@ export async function importImage(
       showNotification(`Import of ${name} cancelled`, 'info');
     } else {
       const msg = e instanceof Error ? e.message : String(e);
-      showNotification(
-        `Could not import ${name}: ${msg}${storageFullHint(free, storedSoFar)}`,
-        'error',
-      );
+      showNotification(`Could not import ${name}: ${storageReason(msg)}`, 'error');
       console.error('[importImage]', e);
     }
     return { handled: true, path: null };
