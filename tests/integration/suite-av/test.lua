@@ -562,6 +562,7 @@ local function row_av_floppy_format()
     av_hd_desktop("q840av")
     local blank = F"${vars.WORK_DIR}/av-blank-1440.img"
     assert(files.create(blank, "floppy", "1440K"), "could not create a blank 1.44 MB image")
+    assert(not files.expandable(blank), "a blank floppy's image is offered as a disk")
     machine.floppy.drive[0].insert(blank, true)
     mac.reach("goldens/q840av-7.1-floppy-initdialog.png", 900000000, 900000000, 20000000)
     -- "This is not a Macintosh disk" -> Initialize -> Erase -> name (Return).
@@ -580,6 +581,8 @@ local function row_av_floppy_format()
     assert(machine.cpu.mmu.peek(0xAF0, 2) == 0, F"system error ${machine.cpu.mmu.peek(0xAF0, 2)} formatting the floppy")
     assert(machine.floppy.drive[0].present, "the disk left the drive during the format")
     mac.check("goldens/q840av-7.1-floppy-format.png")
+    -- Its image can be opened in the Filesystem view while it is in the drive.
+    assert(files.expandable(blank), "the formatted floppy's image is not offered as a disk")
     mac.report_row("7.1", "civic", "fd-format")
     mac.report_perf("suite-av/av-floppy-format", machine.scheduler.instr_count)
 end

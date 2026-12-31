@@ -17,6 +17,7 @@
 #include "namespace.h"
 #include "source.h"
 #include "vbuf.h"
+#include "job/job.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -653,6 +654,16 @@ static bool vfs_is_expandable_unlocked(const char *path) {
     source_t *data = vfs_open_source(path, GS_FORK_DATA, &err);
     if (!data)
         return false;
+    // A disk the machine is writing is judged as the guest has it now, which
+    // is what opening it shows: a blank floppy the Mac has initialised.
+    const char *key = source_key(data);
+    if (key && job_on_emulator_thread() && image_key_is_open_writable(key)) {
+        source_t *view = image_live_source(key, &err);
+        if (view) {
+            source_release(data);
+            data = view;
+        }
+    }
     return probe_expandable(data, open_rsrc_by_path, NULL, path, false) == 1;
 }
 
