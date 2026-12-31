@@ -1057,6 +1057,8 @@ export function setRunStateMirror(running: boolean): void {
 function handleScreenResize(w: number, h: number, parW: number, parH: number): void {
   machine.screen.present = true;
   machine.screen.why = '';
+  // A display whose mode is not set yet: the last shape stays
+  if (!w || !h) return;
   machine.screen.width = w | 0;
   machine.screen.height = h | 0;
   // Pixel aspect ratio (display pixel width:height). 0 => square 1:1.

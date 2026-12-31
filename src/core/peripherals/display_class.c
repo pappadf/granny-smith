@@ -208,6 +208,10 @@ display_t *system_display(void) {
     return system_display_of(system_config());
 }
 
+bool system_display_connected(void) {
+    return card_slots_display_connected(system_config()) || system_display() != NULL;
+}
+
 // The last boot's note on an emptied seat (system_display_note)
 static char s_display_note[192];
 

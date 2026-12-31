@@ -215,6 +215,10 @@ struct display *card_slots_display(struct config *cfg) {
     return s ? s->ops->display(s) : NULL;
 }
 
+bool card_slots_display_connected(struct config *cfg) {
+    return display_slot(cfg) != NULL;
+}
+
 // One card's power cycle (see the header).
 static void card_slot_power_cycle(card_slot_t *s) {
     const card_slot_ops_t *ops = s->ops;
