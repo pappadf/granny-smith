@@ -11,7 +11,6 @@
 
 #include "board_io.h"
 #include "chip_classes.h"
-#include "config_seed.h"
 #include "description.h"
 #include "image_class.h"
 #include "machine.h"
@@ -976,13 +975,6 @@ static const object_life_t lisa_fd_life = {.save = lisa_fd_life_save, .load = li
 // machine.floppy's parameters: the disk-controller ROM id the board reports.
 typedef struct lisa_fd_params {
     uint8_t diskrom; // lisa_board_desc_t.fdc_diskrom (0: the controller's default)
-    // The configuration's startup device is the ProFile: parameter memory
-    // says BootVol = 2 (the parallel-port ProFile) with the checksum left NOT
-    // verifying -- a Lisa whose battery was just replaced.  The boot ROM then
-    // goes to the ProFile instead of stopping at its startup-device screen,
-    // and the OS restores its device table from the boot volume's own
-    // snapshot.  Otherwise the factory content: BootVol = the floppy.
-    bool boot_profile;
 } lisa_fd_params_t;
 
 // Built by the engine (machine_build.h): the 6504A controller over the
@@ -1003,8 +995,6 @@ static void *lisa_fd_build_construct(struct object *self, const void *params, co
     // detect (lisa_board_desc_t.fdc_diskrom).
     if (p->diskrom)
         lisa_fdc_set_diskrom(fd->fdc, p->diskrom);
-    if (p->boot_profile)
-        lisa_fdc_pram_init(fd->fdc, 2, false, false); // the configuration's record (a load replaces it)
     fd->floppy_obj = self;
     pulse_connect(lisa_fdc_disk_changed(fd->fdc), lisa_fd_disk_changed, fd);
     scheduler_set_source_object(cfg->scheduler, fd->fdc, self); // the FDC's events are the floppy's
@@ -1040,7 +1030,6 @@ static void lisa_fd_build_made(const void *params, struct object_emit *e) {
 // The Lisa's floppy controller's entry
 static const param_field_t lisa_fd_fields[] = {
     PARAM_FIELD(lisa_fd_params_t, diskrom, PARAM_UINT, "diskrom"),
-    PARAM_FIELD(lisa_fd_params_t, boot_profile, PARAM_BOOL, "boot_profile"),
 };
 static const object_build_ops_t lisa_fd_build = {PARAM_FIELDS(lisa_fd_fields), .made = lisa_fd_build_made,
                                                  .construct = lisa_fd_build_construct,
@@ -1657,10 +1646,7 @@ static void lisa_children(const void *params, struct object_emit *e) {
     // Expose the Sony drive so disks can be inserted/ejected at runtime
     // (floppy.drive[0].insert / .eject), e.g. swapping the MacWorks loader
     // disk for its system disk.
-    const storage_bus_decl_t *boot = mac_seed_startup_bus(p->profile, p->desc, NULL);
-    object_emit_child(
-        e, "floppy", &lisa_fd_class,
-        &(lisa_fd_params_t){.diskrom = board->fdc_diskrom, .boot_profile = boot && boot->kind == STORAGE_KIND_PROFILE});
+    object_emit_child(e, "floppy", &lisa_fd_class, &(lisa_fd_params_t){.diskrom = board->fdc_diskrom});
     // The ProFile parallel hard disk
     object_emit_child(e, "disk", &lisa_hd_class, NULL);
 }
@@ -1975,6 +1961,28 @@ static const profile_rom_t lisa_roms[] = {
     {NULL,   0},
 };
 
+// hw_profile_t.startup_medium: the ProFile is the configuration's startup
+// device and its disk went in.  Parameter memory then says BootVol = 2 (the
+// parallel-port ProFile) with the checksum left NOT verifying -- a Lisa whose
+// battery was just replaced -- so the boot ROM goes to the ProFile instead of
+// stopping at its startup-device screen, and the OS restores its device table
+// from the boot volume's own snapshot.  A blank disk can't start the machine
+// (the ROM stops at error 84), so it leaves the factory content, BootVol = the
+// floppy, as an empty ProFile does: the install diskette starts.
+static void lisa_startup_medium(config_t *cfg, image_t *img, int partition) {
+    (void)partition;
+    lisa_state_t *ls = lisa_st(cfg);
+    uint8_t block[532]; // a ProFile block: 20 tag bytes and 512 of data
+    if (!ls || disk_read_units(img, 0, block, 1) != sizeof block)
+        return;
+    for (size_t i = 0; i < sizeof block; i++) {
+        if (block[i] != 0) {
+            lisa_fdc_pram_init(ls->fdc, 2, false, false);
+            return;
+        }
+    }
+}
+
 const hw_profile_t machine_lisa = {
     .name = "Lisa 2",
     .id = "lisa",
@@ -2002,6 +2010,7 @@ const hw_profile_t machine_lisa = {
 
     .board = &lisa_board,
     .family = &lisa_family,
+    .startup_medium = lisa_startup_medium,
 };
 
 // The ROMs the model boots: content id, rank (profile_rom_t).
@@ -2041,4 +2050,5 @@ const hw_profile_t machine_macxl = {
 
     .board = &macxl_board,
     .family = &lisa_family,
+    .startup_medium = lisa_startup_medium,
 };
