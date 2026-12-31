@@ -575,9 +575,19 @@ export function bootDocument(
   return { doc: next, empty: dropped };
 }
 
-// Warnings the dialog shows; none of them blocks Start.
-export function configWarnings(profile: MachineProfile, doc: ConfigDocument): string[] {
+// Revisions 1 and 2 of the Macintosh Plus ROM.  They give up on a SCSI disk
+// that answers its first command after power-on with "unit attention", as the
+// emulated disks do; revision 3 asks again.
+const NO_SCSI_START_ROMS = new Set(['4d1eeee1', '4d1eeae1']);
+
+// Warnings the dialog shows for `doc` as Start will boot it, with ROM
+// `romId`; none of them blocks Start.
+export function configWarnings(profile: MachineProfile, doc: ConfigDocument, romId = ''): string[] {
   const out: string[] = [];
+  if (NO_SCSI_START_ROMS.has(romId.toLowerCase()) && doc.storage.some((d) => d.type === 'hd'))
+    out.push(
+      "This revision of the Plus ROM can't start from a hard disk. Start from a floppy; the hard disk then appears on the desktop.",
+    );
   if (displayDevices(profile, doc).length === 0 && profile.slots.length > 0)
     out.push('This machine has no built-in video. It will start with no screen.');
   return out;

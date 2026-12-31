@@ -84,6 +84,10 @@ built-in video where it has one.
 | Macintosh LC 520 (Performa 520) | `lc520` | 8 MB; 4, 5, 6, 8, 12, 20, 36 MB | built-in 14″, 640×480 colour (up to 256 colours) | 1.4 MB SuperDrive | SCSI; CD-ROM |
 | Macintosh LC 550 (Performa 550, 560) | `lc550` | 8 MB; 4, 5, 6, 8, 12, 20, 36 MB | built-in 14″, 640×480 colour (up to 256 colours) | 1.4 MB SuperDrive | SCSI; CD-ROM |
 
+A Plus with revision 1 or 2 of its ROM can't start from a hard disk, only
+from a floppy; the hard disk is on the desktop once the Mac is up. Revision 3
+(`4D1F8172`) starts from either.
+
 The 128K, 512K and 512K enhanced have no SCSI port: they start from a
 floppy only. The 128K and 512K read single-sided 400K disks (System 1 to
 about System 3.2 on the 128K, up to System 4.x on the 512K); the 512K

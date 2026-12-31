@@ -268,6 +268,16 @@ describe('cards and displays', () => {
     expect(mc.configWarnings(p, doc)).toEqual([]);
     expect(mc.configWarnings(p, mc.defaultDocument(p))).toHaveLength(1);
   });
+
+  it('warns that Plus ROM revisions 1 and 2 cannot start from a hard disk', () => {
+    const p = profile('plus');
+    const doc = mc.defaultDocument(p);
+    expect(mc.configWarnings(p, doc, '4d1f8172')).toEqual([]);
+    expect(mc.configWarnings(p, doc, '4d1eeee1')).toHaveLength(1);
+    expect(mc.configWarnings(p, doc, '4d1eeae1')).toHaveLength(1);
+    const { doc: floppyOnly } = mc.dropImagelessDisks(p, doc, {});
+    expect(mc.configWarnings(p, floppyOnly, '4d1eeee1')).toEqual([]);
+  });
 });
 
 describe('the URL’s config=', () => {

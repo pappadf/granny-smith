@@ -435,7 +435,9 @@
     profile && doc ? mc.dropImagelessDisks(profile, doc, mediaImages, volumes).doc : null,
   );
   let startups = $derived(profile && booting ? mc.startupChoices(profile, booting, volumes) : []);
-  let warnings = $derived(profile && doc ? mc.configWarnings(profile, doc) : []);
+  let warnings = $derived(
+    profile && booting ? mc.configWarnings(profile, booting, currentRomId) : [],
+  );
   // A card entry's display status, for its row.
   function cardStatus(slot: string): string {
     return slot === connectedId ? 'connected' : 'no monitor';
