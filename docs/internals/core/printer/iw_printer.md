@@ -218,7 +218,9 @@ polls the status through a print, `imagewriter-names` feeds a query).
 The byte stream carries no title. On a Macintosh the machine glue gives the
 printer a title source (`iw_printer_set_title_source`) that reads the
 foreground application's name from the low-memory global `CurApName` as the
-job begins (the Finder for Print Directory); on the Lisa, or when the global
+job begins and with each piece of it until its first sheet is done (the Finder
+for Print Directory). The name found most often is the title: under System 7
+another application may have the processor as the first byte arrives. On the Lisa, or when the global
 holds no name (the boot prompt), the title is `Print`. It names the PDF's
 document title and its file.
 
