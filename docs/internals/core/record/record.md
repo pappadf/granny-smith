@@ -255,8 +255,9 @@ block, and closes the muxer (Cues, sizes, Duration); `recorder.stop`
 returns once the recorder thread has done so. A write that fails (a full
 disk) finalises what exists and marks the coder failed; the emulator thread
 notices at the next frame-unit, ends the recording, and emits `error` then
-`stopped`. Inline, a file that cannot be opened fails `recorder.start`
-itself.
+`stopped`; a file that could not take even its header is removed and not
+counted in the event's `segment`. Inline, a file that cannot be opened
+fails `recorder.start` itself.
 
 ### 3.7 The container
 

@@ -42,7 +42,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 // ============================================================================
 // Constants and macros
@@ -618,7 +620,12 @@ muxer_t *mkv_mux_open(const char *path, const mux_video_t *video, const mux_audi
     flush_buf(m);
     if (m->err) {
         *err = m->err;
+        // Not even the header fits: leave no empty file (a device is no file of ours)
+        struct stat st;
+        bool ours = fstat(fileno(m->f), &st) == 0 && S_ISREG(st.st_mode);
         fclose(m->f);
+        if (ours)
+            unlink(path);
         mkv_free(m);
         return NULL;
     }

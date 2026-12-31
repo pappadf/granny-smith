@@ -66,7 +66,9 @@ describe('the recorder store', () => {
     );
     expect(recorder.suspended).toBe(false);
     expect(recorder.paths).toHaveLength(2);
-    applyRecorderEvent(ev('stopped', { path: '/opfs/recordings/plus-20261125-120000-2.mkv' }));
+    applyRecorderEvent(
+      ev('stopped', { path: '/opfs/recordings/plus-20261125-120000-2.mkv', segment: 2 }),
+    );
     expect(recorder.active).toBe(false);
     expect(recorder.paths).toHaveLength(2);
   });
@@ -119,10 +121,18 @@ describe('the recorder store', () => {
     expect(recorder.error).toBe('write: No space left on device');
     applyRecorderEvent(ev('stopped'));
     expect(toasts.active.map((t) => t.severity)).toEqual(['error', 'info']);
-    expect(toasts.active[0].msg).toContain('No space left on device');
+    expect(toasts.active[0].msg).toMatch(/^Recording stopped: the browser's storage is full/);
     // The next recording starts clean
     applyRecorderEvent(ev('started'));
     expect(recorder.error).toBe('');
+  });
+
+  it('a recording whose file could not be begun is one failure, with nothing to offer', () => {
+    applyRecorderEvent(ev('started'));
+    applyRecorderEvent(ev('error', { message: 'open: I/O error', segment: 0 }));
+    applyRecorderEvent(ev('stopped', { segment: 0 }));
+    expect(toasts.active).toHaveLength(1);
+    expect(toasts.active[0].msg).toMatch(/^Recording failed to start: the browser's storage is full/);
   });
 
   it('says that a GPU-presented screen is recorded at half rate', () => {

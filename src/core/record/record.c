@@ -315,6 +315,10 @@ static int finish(char *msg, size_t msg_cap) {
     rec_worker_free(R.w, &s, msg, msg_cap);
     R.w = NULL;
     R.final_bytes = s.bytes;
+    // A last file that could not be begun is gone (mkv_mux_open): not one of ours
+    struct stat st;
+    if (s.err && R.npaths && stat(R.paths[R.npaths - 1], &st) != 0)
+        free(R.paths[--R.npaths]);
     if (R.npaths)
         snprintf(s_last_path, sizeof s_last_path, "%s", R.paths[R.npaths - 1]);
     teardown();
