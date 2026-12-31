@@ -129,6 +129,25 @@ describe('listDir on a file with a resource fork', () => {
   });
 });
 
+describe('listDir on a disk that lists nothing', () => {
+  beforeEach(() => {
+    markExpandable('/disk.dmg', true);
+    markExpandable('/empty.zip', true);
+    bridge.reply('files.list', []);
+    bridge.reply('files.identify', (args: unknown) => ({
+      opens: (args as [string])[0] === '/disk.dmg',
+    }));
+  });
+
+  it('says that none of its partitions can be read', async () => {
+    await expect(listDir('/disk.dmg')).rejects.toThrow('No file system Granny Smith can read');
+  });
+
+  it('takes an empty archive for what it is', async () => {
+    expect(await listDir('/empty.zip')).toEqual([]);
+  });
+});
+
 describe('rmPath', () => {
   it('removes the tree and says so', async () => {
     files.set('/d/a', new Uint8Array(1));

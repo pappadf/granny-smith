@@ -121,6 +121,13 @@ export async function listDir(dir: string): Promise<OpfsEntry[]> {
   ) {
     return vfsList(entries[0].path);
   }
+  // A disk whose partitions the core reads none of, which is not an empty one
+  if (
+    isExpandable(dir) &&
+    entries.length === 0 &&
+    (await identifyFile(gsEval, dir).catch(() => null))?.opens
+  )
+    throw new Error('No file system Granny Smith can read');
   return entries;
 }
 
