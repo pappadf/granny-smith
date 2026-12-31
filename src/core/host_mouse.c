@@ -430,7 +430,10 @@ static DEF_METHOD(mouse_method_move) {
         return val_err("mouse.move: mode must be one of \"default\"/\"relative\"/\"global\"/\"hw\"/\"aux\"");
     // Inject through the machine: Mac Toolbox cursor / Lisa COPS —
     // one uniform path.
-    if (system_input_mouse_move((int)x, (int)y, modestr) < 0)
+    int err = system_input_mouse_move((int)x, (int)y, modestr);
+    if (err == -ENOTSUP)
+        return val_err("mouse.move: this machine's mouse takes relative moves only (leave out \"global\")");
+    if (err < 0)
         return val_err("mouse.move: machine rejected request");
     return val_none();
 }

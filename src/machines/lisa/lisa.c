@@ -699,7 +699,7 @@ static int cops_input_key_raw(void *self, uint8_t byte) {
 // keycode, which the OS hit-tests against the cursor it has tracked.
 static int cops_input_mouse_move(void *self, int x, int y, const char *mode) {
     if (mode && strcmp(mode, "global") == 0)
-        return -EINVAL;
+        return -ENOTSUP;
     cops_inject_mouse(self, x, y, -1);
     return 0;
 }
