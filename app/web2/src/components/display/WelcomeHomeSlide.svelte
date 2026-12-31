@@ -17,6 +17,7 @@
   import Badge from '../ui/Badge.svelte';
   import Card from '../ui/Card.svelte';
   import Hero from '../ui/Hero.svelte';
+  import Hint from '../ui/Hint.svelte';
   import IconButton from '../ui/IconButton.svelte';
   import ListRow from '../ui/ListRow.svelte';
 
@@ -48,6 +49,23 @@
     void findMissingFiles(entries, opfs.list).then((m) => {
       if (!stale) missing = m;
     });
+    return () => {
+      stale = true;
+    };
+  });
+
+  // Whether a ROM is stored, once the emulator is up and the store was read;
+  // null until then.
+  let hasRom = $state<boolean | null>(null);
+  $effect(() => {
+    void images.revision;
+    let stale = false;
+    void whenModuleReady()
+      .then(() => opfs.scanRoms())
+      .then((roms) => {
+        if (!stale) hasRom = roms.length > 0;
+      })
+      .catch(() => undefined);
     return () => {
       stale = true;
     };
@@ -104,6 +122,14 @@
       />
       <ActionRow class="card-row" icon="upload" label="Load ROM..." onclick={openUploadRom} />
     </div>
+    <!-- What a first visit has to do next. -->
+    {#if hasRom === false}
+      <Hint class="rom-hint">
+        A machine needs the ROM file of the Mac it is, and none is included. Begin with Load ROM...
+      </Hint>
+    {:else if hasRom && !rows.length}
+      <Hint class="rom-hint">Your ROM is stored. Choose New Machine... to build its Mac.</Hint>
+    {/if}
   </Card>
   {#if rows.length}
     <Card class="card" heading="Recent">
@@ -154,6 +180,9 @@
     display: flex;
     flex-direction: column;
     gap: var(--gs-space-0-5);
+  }
+  .home-content :global(.rom-hint) {
+    margin: var(--gs-space-2) 0 0;
   }
   /* A recent machine: the whole row launches it, the × forgets it. */
   .home-content :global(.recent-row) {

@@ -299,9 +299,10 @@ static bool scheduler_life_check(const void *params, checkpoint_t *cp, const cha
     return scheduler_check_block(cp, path, facts);
 }
 // The scheduler's lifecycle: its block, the counters and then the event
-// queue, loaded into the empty queue the build left.
-OBJECT_LIFE_SAVE_LOAD(scheduler_life, struct scheduler, scheduler_checkpoint, scheduler_load,
-                      .check = scheduler_life_check);
+// queue, loaded into the empty queue the build left; a reset puts the speed
+// back for the boot ROM.
+OBJECT_LIFE(scheduler_life, struct scheduler, scheduler_checkpoint, scheduler_load, scheduler_reset,
+            .check = scheduler_life_check);
 
 // Built by the engine (machine_build.h): the scheduler, at the model's clock
 // and CPI, before the main CPU, which attaches itself to it.  Its construct

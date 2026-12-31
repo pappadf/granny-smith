@@ -73,6 +73,7 @@
 #include "value.h"
 
 #include "mach64_priv.h"
+#include "ragepro.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1352,22 +1353,25 @@ static const char *mach64_name(const pci_device_t *dev) {
 // BAR2 the 4 KB register aperture.  No expansion ROM: on the beige G3 the
 // chip's FCode and ndrv are in the Mac ROM.  Status: medium DEVSEL and
 // fast back-to-back capable, which Open Firmware publishes as
-// `devsel-speed 1` and `fast-back-to-back`.
-const pci_config_decl_t ragepro_decl = {
-    .vendor_id = MACH64_VENDOR_ID,
-    .device_id = RAGEPRO_DEVICE_ID,
-    .revision = RAGEPRO_REVISION,
-    .class_code = MACH64_CLASS,
-    .header_type = 0x00u,
-    .interrupt_pin = 1,
-    .command_writable = PCI_CMD_IO_SPACE | PCI_CMD_MEM_SPACE | PCI_CMD_MASTER | 0x0080u,
-    .status_reset = 0x0280u,
-    .min_gnt = 8, // the node's `min-grant 8`; MAX_LAT 0
-    .bar = {[MACH64_BAR_APER] = {.size = MACH64_APER_SIZE, .kind = PCI_BAR_MEM},
-            [RAGEPRO_BAR_IO] = {.size = RAGEPRO_IO_SIZE, .kind = PCI_BAR_IO},
-            [RAGEPRO_BAR_AUX] = {.size = RAGEPRO_AUX_SIZE, .kind = PCI_BAR_MEM}},
-    .rom_size = 0,
-};
+// `devsel-speed 1` and `fast-back-to-back`, beside `min-grant 8`.
+#define RAGEPRO_DECL(rev)                                                                                              \
+    {                                                                                                                  \
+        .vendor_id = MACH64_VENDOR_ID,                                                                                 \
+        .device_id = RAGEPRO_DEVICE_ID,                                                                                \
+        .revision = rev,                                                                                               \
+        .class_code = MACH64_CLASS,                                                                                    \
+        .header_type = 0x00u,                                                                                          \
+        .interrupt_pin = 1,                                                                                            \
+        .command_writable = PCI_CMD_IO_SPACE | PCI_CMD_MEM_SPACE | PCI_CMD_MASTER | 0x0080u,                           \
+        .status_reset = 0x0280u,                                                                                       \
+        .min_gnt = 8,                                                                                                  \
+        .bar = {[MACH64_BAR_APER] = {.size = MACH64_APER_SIZE, .kind = PCI_BAR_MEM},                                   \
+                [RAGEPRO_BAR_IO] = {.size = RAGEPRO_IO_SIZE, .kind = PCI_BAR_IO},                                      \
+                [RAGEPRO_BAR_AUX] = {.size = RAGEPRO_AUX_SIZE, .kind = PCI_BAR_MEM}},                                  \
+        .rom_size = 0,                                                                                                 \
+}
+const pci_config_decl_t ragepro_decl = RAGEPRO_DECL(RAGEPRO_REVISION_TURBO);
+const pci_config_decl_t ragepro_pro_decl = RAGEPRO_DECL(RAGEPRO_REVISION_PRO);
 
 // PCI RST#: the chip returns to its power-on straps.  VRAM survives, as
 // real DRAM does across a warm restart.
@@ -1612,7 +1616,7 @@ static const class_desc_t mach64_monitor_class = {.name = "mach64_monitor",
 
 static DEF_GETTER(regs_attr_chip_id) {
     mach64_t *c = node_card(self);
-    return val_uint(4, c && c->gp ? RAGEPRO_CHIP_ID : MACH64_CHIP_ID); // what CONFIG_CHIP_ID reads
+    return val_uint(4, c && c->gp ? ragepro_chip_id(c) : MACH64_CHIP_ID); // what CONFIG_CHIP_ID reads
 }
 static DEF_GETTER(regs_attr_aperture) {
     mach64_t *c = node_card(self);

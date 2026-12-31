@@ -38,6 +38,7 @@
 #include "debug.h"
 #include "floppy.h"
 #include "image.h"
+#include "image_apm.h"
 #include "log.h"
 #include "machine_build.h"
 #include "machine_irq.h"
@@ -55,6 +56,7 @@
 #include "scsi_mesh.h"
 #include "slot_tables.h"
 #include "sound_surface.h"
+#include "source.h"
 #include "swim3.h"
 #include "swim3_dbdma.h"
 #include "via.h"
@@ -245,7 +247,8 @@ const ppc_family_t gossamer_family = {
 // CD-ROM drives, and every bus can hold the startup device: the ROM's ATA
 // Manager boots an installed ATA disk, and the Mac OS X 10.0 install CD boots
 // and installs from the secondary bus's master (Open Firmware's
-// ide@21000/@0).
+// ide@21000/@0).  Mac OS X starts from ATA only: Open Firmware's SCSI driver
+// cannot read a disk here.
 // The two ATA buses' paths, for the storage table and the bus lookup.
 #define GOS_ATA0_PATH "machine.board.grackle.heathrow.ata.channel[0]"
 #define GOS_ATA1_PATH "machine.board.grackle.heathrow.ata.channel[1]"
@@ -265,13 +268,15 @@ const storage_bus_decl_t gossamer_storage[] = {
      .kind = STORAGE_KIND_ATA,
      .units = 0x3u,
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD,
-     .startup_ok = true},
+     .startup_ok = true,
+     .mac_os_x_ok = true},
     {.path = GOS_ATA1_PATH,
      .label = "Secondary ATA bus",
      .kind = STORAGE_KIND_ATA,
      .units = 0x3u,
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD,
-     .startup_ok = true},
+     .startup_ok = true,
+     .mac_os_x_ok = true},
     {0},
 };
 
@@ -343,7 +348,7 @@ const pci_slot_decl_t gossamer_pci_slots[] = {
     // function soldered to Grackle, `grackle.display`.  Its display is the
     // screen when the configuration connects the monitor to it (the built-in
     // video's slot entry).
-    {.slot = 4,
+    {.slot = GOS_SLOT_ATI,
      .kind = PCI_SLOT_BUILTIN,
      .label = "Built-in video",
      .detail = "F1",
@@ -412,6 +417,9 @@ static const char *const gos_osx_patch[][2] = {
     {"boot-command", "0 bootr"      },
 };
 
+// The boot-device of a store that boots Mac OS from the ROM (the factory's)
+#define GOS_ROM_BOOT_DEVICE "/AAPL,ROM"
+
 // The Open Firmware node of each ATA bus's controller, by the bus's path.
 static const char *gos_ata_of_node(const char *bus) {
     if (strcmp(bus, GOS_ATA0_PATH) == 0)
@@ -421,8 +429,7 @@ static const char *gos_ata_of_node(const char *bus) {
     return NULL;
 }
 
-// The Rev C ROM ($78F57389): the firmware the patch's addresses are for.
-static bool gos_rom_is_rev_c(const rom_image_t *rom) {
+bool gos_rom_is_rev_c(const rom_image_t *rom) {
     if (!rom->data)
         return false;
     rom_identity_t id;
@@ -443,8 +450,9 @@ void gos_nvram_seed(uint8_t *nv, const machine_build_params_t *p) {
             if (err)
                 LOG(0, "Mac OS X NVRAM patch %s: %s", gos_osx_patch[i][0], err);
         }
-        // An ATA startup partition: Open Firmware boots it, BootX when the
-        // partition has one.  SCSI stays /AAPL,ROM -- the ROM's Mac OS boot
+        // An ATA startup partition: Open Firmware boots its BootX.  One
+        // without, a Mac OS 8 or 9 volume, takes the record back when the
+        // disk goes in (gos_startup_medium).  SCSI stays /AAPL,ROM -- the ROM's Mac OS boot
         // reads XPRAM's startup device -- as does a disk with no partition.
         machine_startup_t s;
         int unit = 0;
@@ -461,4 +469,26 @@ void gos_nvram_seed(uint8_t *nv, const machine_build_params_t *p) {
         }
     }
     mac_seed_of_config_vars(nv, p->desc); // last: its boot-device wins
+}
+
+// With a boot-device it cannot boot, Open Firmware tries again and again, and
+// the disk never starts: a Mac OS 8 or 9 volume is started by the ROM.
+void gos_startup_medium(config_t *cfg, image_t *img, int partition) {
+    gos_board_t *b = gos_board_of(cfg);
+    if (!b || !b->hr || !b->hr->nvram || !cfg->desc || partition <= 0)
+        return;
+    source_t *src = image_source(img);
+    apm_table_t *table = image_apm_parse_source(src, NULL);
+    bool booter = false;
+    for (uint32_t i = 0; table && i < table->n_partitions; i++)
+        if (table->partitions[i].index == (uint32_t)partition)
+            booter = apm_partition_boots_powerpc(&table->partitions[i]);
+    image_apm_free(table);
+    source_release(src);
+    if (booter)
+        return;
+    const char *err = of_nvram_setenv(b->hr->nvram, "boot-device", GOS_ROM_BOOT_DEVICE);
+    if (err)
+        LOG(0, "boot-device %s: %s", GOS_ROM_BOOT_DEVICE, err);
+    mac_seed_of_config_vars(b->hr->nvram, cfg->desc); // the configuration's own boot-device wins
 }

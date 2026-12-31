@@ -100,7 +100,10 @@ machine.input.mouse.move 100 40 "global"     move the pointer to screen position
 machine.input.mouse.click true               press the button (false releases it)
 ```
 
-These work on every model, the Plus and the Lisa included: `machine.input` is
+These work on every model, the Plus and the Lisa included, with one exception:
+a Lisa or Macintosh XL has no `"global"` positions. There
+`machine.input.mouse.move 10 5` moves the pointer by that much from where it
+is. `machine.input` is
 the one path to the keyboard and the mouse whatever carries them. The System
 panel shows that node as **ADB** only on a machine that has an Apple Desktop
 Bus; on a Lisa it reads **COPS** (the microcontroller its keyboard and mouse

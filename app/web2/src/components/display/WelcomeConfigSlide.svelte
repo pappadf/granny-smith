@@ -9,7 +9,7 @@
   import { layout, requestConfigRom, setWelcomeSlide } from '@/state/layout.svelte';
   import { showNotification } from '@/state/toasts.svelte';
   import { initEmulator, opfs, whenModuleReady } from '@/bus';
-  import { diskFits, romIdentity } from '@/bus/media';
+  import { diskFits, identifyFloppy, isDataFloppy, romIdentity } from '@/bus/media';
   import { diskPartitions } from '@/bus/vfs';
   import { pickAndUploadAs } from '@/bus/upload';
   import {
@@ -24,9 +24,10 @@
     type MachineProfile,
     type StorageBus,
   } from '@/bus/profile';
-  import { type MediaTypeId, type RomIdentity } from '@/lib/media';
+  import { floppyFitRefusal, type MediaTypeId, type RomIdentity } from '@/lib/media';
+  import { findMissingFiles } from '@/lib/recentMachines';
   import * as mc from '@/lib/machineConfig';
-  import type { ImageCategory, MediaImage, OpfsEntry } from '@/bus/types';
+  import type { ImageCategory, MachineConfig, MediaImage, OpfsEntry } from '@/bus/types';
   import { images } from '@/state/images.svelte';
   import CreateImageDialog from './CreateImageDialog.svelte';
   import Button from '../ui/Button.svelte';
@@ -118,7 +119,8 @@
   let docFor = $state('');
   // The defaults `doc` was seeded from, serialised: an untouched document
   // follows the model's defaults when they change under it (a card ROM
-  // uploaded while the dialog is open seats the factory card).
+  // uploaded while the dialog is open seats the factory card), but a card
+  // already seated keeps its video ROM (mc.refreshedDefaults).
   let docSeed = '';
   // Images, by floppy position and by storage position, each by its bay's
   // path ("machine.floppy.drive[0]", "machine.scsi.bus.device[0]").
@@ -144,9 +146,11 @@
     }
     // Same model, fresh profile: re-seed only a document nobody has edited
     // (the images chosen for its positions stay).
-    const fresh = mc.defaultDocument(profile);
+    const shown = untrack(() => doc);
+    if (!shown || JSON.stringify(shown) !== docSeed) return;
+    const fresh = mc.refreshedDefaults(profile, shown);
     const seed = JSON.stringify(fresh);
-    if (seed !== docSeed && untrack(() => JSON.stringify(doc)) === docSeed) {
+    if (seed !== docSeed) {
       doc = fresh;
       docSeed = seed;
     }
@@ -267,14 +271,25 @@
     return diskChoices(bus).filter((n) => !taken.has(n));
   }
 
+  // The model to preselect, `oldest` being the first in the menu: the one its
+  // ROM lists first, which is also what a drop of that ROM starts.  The oldest
+  // on the 7500/8500/9500 ROM is the 9500, which has no built-in video.
+  function preselect(oldest: string | undefined): string {
+    if (!oldest) return '';
+    const roms = allRoms.filter((r) => r.compatible.includes(oldest));
+    return roms.some((r) => r.compatible[0] === oldest) ? oldest : roms[0].compatible[0];
+  }
+
   async function refreshOpfs() {
     scanning = true;
     try {
+      let scanned = true; // every image listing was read
+      const scanFailed = () => ((scanned = false), []);
       const [roms, fds, hds, cds] = await Promise.all([
         opfs.scanRoms().catch(() => []),
-        opfs.scanImages('fd').catch(() => []),
-        opfs.scanImages('hd').catch(() => []),
-        opfs.scanImages('cd').catch(() => []),
+        opfs.scanImages('fd').catch(scanFailed),
+        opfs.scanImages('hd').catch(scanFailed),
+        opfs.scanImages('cd').catch(scanFailed),
       ]);
       const identified = (await Promise.all(roms.map((r) => romIdentity(r.path)))).filter(
         (e): e is RomIdentity => e !== null,
@@ -300,7 +315,7 @@
       // Both at once, so a model is never listed before its name is known.
       allRoms = identified;
       profiles = next;
-      if (!modelId || !ids.includes(modelId)) modelId = ids[0] ?? '';
+      if (!modelId || !ids.includes(modelId)) modelId = preselect(ids[0]);
 
       const fd = mediaOptions(fds);
       const hd = mediaOptions(hds);
@@ -309,10 +324,22 @@
       [hdNames, hdPaths] = [hd.names, hd.paths];
       void lookUpFits(Object.values(hd.paths));
       [cdNames, cdPaths] = [cd.names, cd.paths];
+      if (scanned) forgetGoneImages();
     } finally {
       // Never leave the dialog pinned on "Scanning ROMs…".
       scanning = false;
     }
+  }
+
+  // A chosen image that is no longer stored (deleted or renamed while the
+  // form was open) is chosen no more: its menu goes back to empty.
+  function forgetGoneImages(): void {
+    const kept = (map: Record<string, string>, has: (key: string, name: string) => boolean) =>
+      Object.fromEntries(Object.entries(map).filter(([k, n]) => !n || has(k, n)));
+    const isCd = (key: string) =>
+      doc?.storage.some((d) => d.type === 'cd' && mc.positionKey(d) === key) ?? false;
+    floppyImages = kept(floppyImages, (_, n) => n in fdPaths);
+    mediaImages = kept(mediaImages, (k, n) => n in (isCd(k) ? cdPaths : hdPaths));
   }
 
   // A ROM dropped on this form (bus/upload processDataTransfer): once the
@@ -420,7 +447,12 @@
     profile && doc ? mc.dropImagelessDisks(profile, doc, mediaImages, volumes).doc : null,
   );
   let startups = $derived(profile && booting ? mc.startupChoices(profile, booting, volumes) : []);
-  let warnings = $derived(profile && doc ? mc.configWarnings(profile, doc) : []);
+  let startupProblem = $derived(
+    profile && booting ? mc.startupWarning(profile, booting, volumes) : null,
+  );
+  let warnings = $derived(
+    profile && booting ? mc.configWarnings(profile, booting, currentRomId) : [],
+  );
   // A card entry's display status, for its row.
   function cardStatus(slot: string): string {
     return slot === connectedId ? 'connected' : 'no monitor';
@@ -554,32 +586,63 @@
   let createKind = $state<'hd' | 'fd'>('hd');
   let createDisks = $state<BlankDisk[]>([]);
   let createTarget = $state(''); // the bay's path: a floppy drive's or a device's
-  let createHighDensity = $state(true); // the floppy drive reads 1.4 MB disks
+  let createDrive = $state(''); // the floppy drive's type ("400k", "800k", "hd")
   // The picker the dialog was opened from, and the value it showed: the
   // dialog's every close puts both back (the picker showed "Create blank
   // image..." or nothing, and focus went to the hidden Home slide).
   let createSelect: HTMLSelectElement | null = null;
   let createPrevious = '';
 
-  // The new value of an image picker: the pick, or for "Upload image…" the
-  // uploaded file -- or, when that was cancelled, the previous value (and
-  // the <select> is written back, since the state does not change).
+  // The files being loaded from an image picker, by the picker's bay: its
+  // menu names the file, and Start waits for it.
+  let loadingImages = $state<Record<string, string>>({});
+
+  // The new value of the image picker of bay `key`: the pick, or for "Load
+  // image..." the loaded file -- or, when that was cancelled or `refusal`
+  // says why the drive cannot take it, the previous value (and the <select>
+  // is written back, since the state does not change).
   async function pickImage(
     select: HTMLSelectElement,
+    key: string,
     previous: string,
     category: ImageCategory,
+    refusal: (path: string, name: string) => Promise<string | null>,
   ): Promise<string> {
     const value = select.value;
     if (value !== UPLOAD_SENTINEL) return value;
     const mediaId: MediaTypeId = category === 'cd' ? 'cdrom' : (category as MediaTypeId);
-    const persisted = await pickAndUploadAs(mediaId, '', { autoMount: false });
-    await refreshOpfs();
+    let next = previous;
+    try {
+      const persisted = await pickAndUploadAs(mediaId, '', {
+        autoMount: false,
+        onPicked: (file) => (loadingImages = { ...loadingImages, [key]: file }),
+      });
+      await refreshOpfs();
+      const paths = category === 'fd' ? fdPaths : category === 'hd' ? hdPaths : cdPaths;
+      const name = persisted ? Object.keys(paths).find((n) => paths[n] === persisted) : undefined;
+      if (persisted && name) {
+        const why = await refusal(persisted, name);
+        if (why) showNotification(`'${name}' ${why}. It is stored in Images`, 'warning');
+        else next = name;
+      }
+    } finally {
+      loadingImages = without(loadingImages, key);
+    }
     await tick();
-    const paths = category === 'fd' ? fdPaths : category === 'hd' ? hdPaths : cdPaths;
-    const name = persisted ? Object.keys(paths).find((n) => paths[n] === persisted) : undefined;
-    const next = name ?? previous;
     select.value = next;
     return next;
+  }
+
+  // The type of floppy drive `id`, as the form has it set.
+  function floppyType(id: string): string {
+    return doc?.floppies[id] ?? profile?.floppies.find((p) => p.path === id)?.default ?? '';
+  }
+
+  // Whether another drive or device than `key` has image `name` of `map`.
+  function takenElsewhere(map: Record<string, string>, key: string, name: string): string | null {
+    return Object.entries(map).some(([k, v]) => k !== key && v === name)
+      ? 'is in another drive already'
+      : null;
   }
 
   async function onFloppyImage(e: Event, id: string): Promise<void> {
@@ -588,13 +651,19 @@
       openCreate(select, floppyImages[id] || NO_DISK);
       createKind = 'fd';
       createTarget = id;
-      // The 400K / 800K drives (FLOPPY_MAX) read no high-density disk.
-      const pos = profile?.floppies.find((p) => p.path === id);
-      createHighDensity = !((doc?.floppies[id] ?? pos?.default ?? '') in FLOPPY_MAX);
+      createDrive = floppyType(id);
       createOpen = true;
       return;
     }
-    const v = await pickImage(select, floppyImages[id] || NO_DISK, 'fd');
+    const v = await pickImage(
+      select,
+      id,
+      floppyImages[id] || NO_DISK,
+      'fd',
+      async (path, name) =>
+        floppyFitRefusal(await identifyFloppy(path).catch(() => ''), floppyType(id)) ??
+        takenElsewhere(floppyImages, id, name),
+    );
     floppyImages = { ...floppyImages, [id]: v === NO_DISK ? '' : v };
   }
 
@@ -609,7 +678,18 @@
       createOpen = true;
       return;
     }
-    const v = await pickImage(select, mediaImages[key] || empty, type === 'cd' ? 'cd' : 'hd');
+    const v = await pickImage(
+      select,
+      key,
+      mediaImages[key] || empty,
+      type === 'cd' ? 'cd' : 'hd',
+      async (path, name) => {
+        if (type === 'cd') return null;
+        const kinds = disks.map((b) => b.kind);
+        if (!mc.diskSuitsBus(await diskFits(path), kinds)) return 'is not a disk this device takes';
+        return takenElsewhere(mediaImages, key, name);
+      },
+    );
     mediaImages = { ...mediaImages, [key]: v === empty ? '' : v };
   }
 
@@ -671,12 +751,8 @@
     // empty bay, to mount an image into from the Images tab while the
     // machine runs.  Leaving a slot empty is a choice (a Lisa started from a
     // diskette), so this is a note, not a warning.
+    // Said only when nothing else was chosen to start from.
     const { doc: booted, empty } = mc.bootDocument(profile, doc, mediaImages, volumes);
-    for (const d of empty)
-      showNotification(
-        `Started with no disk in the hard disk at ${mc.storageLabel(profile, d)}: mount one from the Images tab`,
-        'info',
-      );
     const floppies: Record<string, string> = {};
     for (const [id, name] of Object.entries(floppyImages)) {
       if (name && (booted.floppies[id] ?? 'none') !== 'none')
@@ -690,18 +766,52 @@
       const dir = d.type === 'cd' ? 'cd' : 'hd';
       media.push({ ...d, path: paths[name] ?? `/opfs/images/${dir}/${name}` });
     }
-    await initEmulator({
+    const config: MachineConfig = {
       model: modelId,
       rom: selected.path,
       config: booted,
       floppies,
       media,
-    });
+    };
+    // A file deleted behind the form's back (typed in the Terminal, or in
+    // another tab): the form stays, with its menus read again.
+    const label = profile.name;
+    const [gone] = Object.values(
+      await findMissingFiles([{ config, label, lastUsed: 0 }], opfs.list),
+    );
+    if (gone) {
+      showNotification(`Not started: ${gone} is no longer in this browser's storage`, 'error');
+      await refreshOpfs();
+      return;
+    }
+    // A refused machine leaves the form as it was, to be corrected.
+    if (!(await initEmulator(config))) return;
+    if (!media.length && !Object.keys(floppies).length)
+      for (const d of empty)
+        showNotification(
+          `Started with no disk in the hard disk at ${mc.storageLabel(profile, d)}: mount one from the Images tab`,
+          'info',
+        );
+    else await warnOfDataFloppies(media, Object.values(floppies));
     setWelcomeSlide('home');
   }
 
+  // A Mac given nothing but floppies it cannot start from ejects them and
+  // waits at the blinking "?": say why.  (A Lisa's diskettes start without
+  // Mac boot blocks.)
+  async function warnOfDataFloppies(media: MediaImage[], floppies: string[]): Promise<void> {
+    if (media.length || profile?.capabilities.mmu?.kind === 'lisa_segment') return;
+    for (const f of floppies) if (!(await isDataFloppy(f))) return;
+    const names = floppies.map((f) => `'${f.split('/').pop()}'`).join(' and ');
+    showNotification(
+      `${names} ${floppies.length > 1 ? 'are not startup disks' : 'is not a startup disk'}: the Mac ejects it and waits for one that holds a System`,
+      'warning',
+    );
+  }
+
+  let loadingFile = $derived(Object.values(loadingImages)[0]);
   let canStart = $derived(
-    !scanning && !starting && !!modelId && romsForCurrentModel.length > 0 && !!doc,
+    !scanning && !starting && !loadingFile && !!modelId && romsForCurrentModel.length > 0 && !!doc,
   );
 </script>
 
@@ -711,6 +821,12 @@
       <option value={v.id}>{v.label}</option>
     {/each}
   </Select>
+{/snippet}
+
+{#snippet uploadOption(key: string)}
+  <option value={UPLOAD_SENTINEL}>
+    {loadingImages[key] ? `Loading ${loadingImages[key]}…` : UPLOAD_SENTINEL}
+  </option>
 {/snippet}
 
 <div class="config-content">
@@ -963,14 +1079,17 @@
                 {#if type !== 'none'}
                   <Select
                     id={`cfg-fd${i}`}
-                    value={floppyImages[pos.path] || NO_DISK}
+                    value={loadingImages[pos.path]
+                      ? UPLOAD_SENTINEL
+                      : floppyImages[pos.path] || NO_DISK}
+                    disabled={!!loadingImages[pos.path]}
                     onchange={(e) => onFloppyImage(e, pos.path)}
                   >
                     <option>{NO_DISK}</option>
                     {#each floppyChoicesFor(type, pos.path) as n (n)}
                       <option>{n}</option>
                     {/each}
-                    <option>{UPLOAD_SENTINEL}</option>
+                    {@render uploadOption(pos.path)}
                     <option>{CREATE_SENTINEL}</option>
                   </Select>
                 {/if}
@@ -1019,14 +1138,15 @@
                   class="media-select"
                   title={mediaImages[key] || undefined}
                   aria-label={`${mc.deviceLabel(profile, d)} image`}
-                  value={mediaImages[key] || empty}
+                  value={loadingImages[key] ? UPLOAD_SENTINEL : mediaImages[key] || empty}
+                  disabled={!!loadingImages[key]}
                   onchange={(e) => onDeviceImage(e, key, d.type, bus.blank_disks)}
                 >
                   <option>{empty}</option>
                   {#each d.type === 'cd' ? cdNames : diskChoicesFor(bus, key) as n (n)}
                     <option>{n}</option>
                   {/each}
-                  <option>{UPLOAD_SENTINEL}</option>
+                  {@render uploadOption(key)}
                   {#if d.type !== 'cd'}<option>{CREATE_SENTINEL}</option>{/if}
                 </Select>
                 <IconButton
@@ -1089,6 +1209,9 @@
                 <option value="">No default (search all drives)</option>
               </Select>
             </Field>
+            {#if startupProblem}
+              <p class="item-note warning" role="status">{startupProblem}</p>
+            {/if}
           {/if}
         {/if}
       {/if}
@@ -1100,7 +1223,14 @@
           Reset to defaults
         </Button>
       {/if}
-      <Button type="submit" size="lg" variant="primary" class="primary-button" disabled={!canStart}>
+      <Button
+        type="submit"
+        size="lg"
+        variant="primary"
+        class="primary-button"
+        disabled={!canStart}
+        title={loadingFile ? `${loadingFile} is still loading` : undefined}
+      >
         Start
       </Button>
     </div>
@@ -1111,13 +1241,14 @@
   open={createOpen}
   kind={createKind}
   disks={createDisks}
-  highDensity={createHighDensity}
+  drive={createDrive}
   onClose={() => void closeCreate(createPrevious)}
   onCreated={onImageCreated}
 />
 
 <style>
   .config-content {
+    container-type: inline-size;
     max-width: 640px;
     width: 100%;
     padding: var(--gs-space-12) var(--gs-space-8) var(--gs-space-8);
@@ -1170,6 +1301,19 @@
   .device-row :global(.media-select) {
     flex: 1 1 0;
     min-width: 0;
+  }
+  /* In a narrow window the image menu gets a line of its own, under the device. */
+  @container (max-width: 480px) {
+    .device-row {
+      flex-wrap: wrap;
+    }
+    .device-row .item-name {
+      flex: 1 1 0;
+    }
+    .device-row :global(.media-select) {
+      order: 1;
+      flex-basis: 100%;
+    }
   }
   .item-pos,
   .item-status {

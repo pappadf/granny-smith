@@ -114,6 +114,7 @@ export function showPrintedDocument(doc: {
   title: string;
   pages: number;
   pdf: Uint8Array;
+  error?: string; // why the job ended before the document did
 }): void {
   const blob = new Blob([doc.pdf as BlobPart], { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
@@ -127,7 +128,10 @@ export function showPrintedDocument(doc: {
   };
   if (noticeId) dismissToast(noticeId);
   const name = doc.name;
-  noticeId = showNotification(`Printed: ${doc.title || name}`, 'info', [
+  const text = doc.error
+    ? `Printed only in part: ${doc.title || name} — ${doc.error}`
+    : `Printed: ${doc.title || name}`;
+  noticeId = showNotification(text, doc.error ? 'error' : 'info', [
     { label: 'Open', action: reopenPrintedDocument },
     {
       label: 'Save',

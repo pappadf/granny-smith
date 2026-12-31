@@ -423,7 +423,8 @@ The pipeline itself is in
   the emulator, so the machine runs on and can record again meanwhile.
   Messages are in `recorder/exportProtocol.ts`: `info` (each recording's
   size, rate, sound, and which of 1×–4× this browser can encode), `export`
-  (jobs `{src, dst, tmp}`: the `.mkv`, `<name>.mp4` beside it, and a
+  (jobs `{src, dst, tmp}`: the `.mkv`, `<name>.mp4` beside it (the worker
+  numbers it, `<name> (2).mp4`, when that exists), and a
   `scratchPath` for the samples), `progress` (at most ten a second),
   `done`, `failed`, `cancel` / `cancelled`.
 - **The dialog.** Reading → the size (the recording's own by default; a
@@ -594,7 +595,7 @@ worker's OPFS request through the page's thread — it deadlocked the page.
    1 ROM), 1 rejected: 'notes.txt' doesn't look like …".  What follows is
    what single drops would do, and no more: a ROM boots only when it is the
    drop's only ROM, and per category only the first file goes into an empty
-   drive.  A checkpoint is loaded only when dropped on its own; in a drop
+   drive (a hard disk only into a machine without one: `connectIfNoHardDisk`).  A checkpoint is loaded only when dropped on its own; in a drop
    with other files it is rejected ("load a checkpoint on its own"), since
    loading it would replace the machine they were meant for.  The two
    8 KB chip dumps of a Lisa / Macintosh XL boot ROM (`341-0175`/`341-0176`,
@@ -705,7 +706,7 @@ typed-dispatch and introspection surface.
   the card a video ROM / PCI expansion ROM belongs to, or `null`.
 - **`files.identify(path)`** → what a file is, for any drive, before a
   machine exists: `{opens, refusal, archive, encoding, file_size, size,
-  sectors, tags, floppy, map, hybrid, fits, kind, volumes}`.  `fits` lists
+  sectors, tags, floppy, boot_blocks, map, hybrid, fits, kind, volumes}`.  `fits` lists
   the kinds of drive that take it (`floppy`, `hd`, `cd`, `profile`) — what
   each Images-panel section validates by (`lib/media.ts`); `kind` is the one
   a drop of no stated kind is filed as (a CD-ROM only when it holds ISO

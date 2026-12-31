@@ -43,6 +43,15 @@ goes through `check_rx()`, so RR0, RR1, RR3 and the interrupt are as for a
 single frame. The `scc` log class shows queueing at level 7 and delivery at
 level 3.
 
+An LLAP sender follows each frame's closing flag with an abort sequence
+(12 to 18 ones), which tells every receiver that the line is free. The model
+supplies it: one byte time after the guest reads a frame's end-of-frame
+character, RR0 goes back to hunt and Break/Abort (bit 7) rises for another
+byte time, each change an External/Status interrupt when WR15 bit 7 enables
+it; the next frame's delivery takes its place. The System 7 `.MPP` senses the
+carrier by RR0's hunt bit before it transmits, and otherwise waits for the
+Break/Abort interrupt with a 665 ms fallback.
+
 ### 3.3 A front end in place of the chip: the SDLC divert
 
 On the IIfx and Quadra 900/950 the SCC sits behind an I/O processor whose

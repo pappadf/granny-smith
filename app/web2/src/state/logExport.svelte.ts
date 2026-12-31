@@ -73,6 +73,11 @@ export async function exportLogs(format: LogExportFormat, streams?: number[]): P
     return;
   }
   if (toast) dismissToast(toast);
+  // Streams were selected, but the text, the level or the time leave nothing
+  if (result.rows === 0) {
+    showNotification('No records to export', 'error');
+    return;
+  }
   saveBlob(result.blob, `logs-${compactLocalStamp()}.${SUFFIX[format]}`);
   if (result.truncated)
     showNotification(

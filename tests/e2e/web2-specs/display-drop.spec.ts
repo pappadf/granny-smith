@@ -244,8 +244,11 @@ test('checkpoint drop restores the saved machine state', async ({ page }) => {
   );
 
   // Drop the checkpoint file — the signature short-circuit must restore, not
-  // upload-classify.
+  // upload-classify.  A machine is on, so the page asks first.
   await dropOnDisplay(page, 'state.checkpoint', bytes);
+  const ask = page.locator('.modal, [role="dialog"]').filter({ hasText: 'Load Checkpoint' });
+  await expect(ask).toBeVisible({ timeout: 15_000 });
+  await ask.getByRole('button', { name: 'Load', exact: true }).click();
   await expect(toast(page, /Checkpoint loaded/)).toBeVisible({ timeout: 60_000 });
   // Restored to the paused snapshot: the instruction counter is back to
   // exactly the saved value.

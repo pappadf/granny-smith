@@ -69,8 +69,8 @@ export async function vfsList(dir: string): Promise<OpfsEntry[]> {
 }
 
 // An OPFS listing, with each file's expandable flag from the core (and its
-// size, where OPFS could not say).  When the core cannot answer (the module
-// is not up yet), the entries go without.
+// size, where OPFS could not say) and the size of its resource fork.  When the
+// core cannot answer (the module is not up yet), the entries go without.
 async function opfsListAnnotated(dir: string): Promise<OpfsEntry[]> {
   const entries = await opfs.list(dir);
   if (!entries.some((e) => e.kind === 'file')) return entries;
@@ -86,7 +86,14 @@ async function opfsListAnnotated(dir: string): Promise<OpfsEntry[]> {
     const c = core.get(e.name);
     const expandable = expandableOf(c);
     markExpandable(e.path, expandable);
-    return { ...e, expandable, size: e.size ?? c?.size };
+    const rsrcSize = c?.rsrc_size ?? 0;
+    markForked(e.path, expandable !== true && rsrcSize > 0);
+    return {
+      ...e,
+      expandable,
+      size: e.size ?? c?.size,
+      ...(rsrcSize ? { rsrcSize } : {}),
+    };
   });
 }
 
@@ -114,6 +121,13 @@ export async function listDir(dir: string): Promise<OpfsEntry[]> {
   ) {
     return vfsList(entries[0].path);
   }
+  // A disk whose partitions the core reads none of, which is not an empty one
+  if (
+    isExpandable(dir) &&
+    entries.length === 0 &&
+    (await identifyFile(gsEval, dir).catch(() => null))?.opens
+  )
+    throw new Error('No file system Granny Smith can read');
   return entries;
 }
 

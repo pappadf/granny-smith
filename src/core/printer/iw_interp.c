@@ -625,6 +625,14 @@ void iw_interp_reconfigure(iw_interp_t *in) {
     sheet_setup(in);
 }
 
+void iw_interp_new_paper(iw_interp_t *in) {
+    iw_state_t *st = &in->st;
+    st->y = st->tof = 0;
+    st->page_top = -(int64_t)in->cfg->tof_offset_144;
+    st->page_len = (int32_t)(in->cfg->paper_height_in * 144.0 + 0.5);
+    iw_interp_reconfigure(in);
+}
+
 void iw_interp_end_job(iw_interp_t *in) {
     commit_line(in);
     sheet_finish(in);
@@ -881,6 +889,9 @@ static void exec_esc(iw_interp_t *in) {
         uint32_t n = digits(p, 4);
         if (n > 0)
             st->page_len = (int32_t)n;
+        // A sheet nothing is printed on yet is of the new form already
+        if (!iw_page_marked(&in->page))
+            iw_interp_reconfigure(in);
         break;
     }
     case 'v':

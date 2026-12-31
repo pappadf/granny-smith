@@ -94,6 +94,8 @@ export async function startMachine(
   await expect(page.locator(".toast .msg").filter({ hasText: "Machine started" })).toBeVisible({
     timeout: 60_000,
   });
+  // The notice may still be the one of the machine shut down before this one
+  await expect.poll(async () => probeValue(page, "machine.created"), { timeout: 30_000 }).toBe("true");
   await expect.poll(async () => probeValue(page, "machine.id"), { timeout: 30_000 }).toBe(model);
 }
 

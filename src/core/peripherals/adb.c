@@ -54,8 +54,7 @@ LOG_CLASS(adb_bus, .role = "adb");
 // bytes -- buttons 2-5 and delta bits 7-12 in bytes 2 and 3 -- and Register 1
 // holds an 8-byte device record (ID, resolution, class, button count).  The
 // Cursor Device Manager in the 1992-and-later ROMs (CrsrDevReInit)
-// asks every mouse for it, reads Register 1, and decodes the wide deltas in
-// CrsrDevHandleADB, so one report can carry a whole frame's motion.
+// asks every mouse for it and reads Register 1.
 #define MOUSE_HANDLER_ID_EXTENDED 0x04
 
 // The extended mouse's Register 1 record: what CrsrDevReInit copies into its
@@ -63,8 +62,12 @@ LOG_CLASS(adb_bus, .role = "adb");
 // handler-1 mouse, so one count is still one pixel; class 1 is classMouse.
 static const uint8_t k_mouse_reg1[8] = {'g', 's', 'm', 's', 0x00, 72, 0x01, 0x01};
 
-// The widest delta a 4-byte extended report carries: 13-bit two's complement.
-#define MOUSE_EXT_DELTA_MAX 4095
+// The deltas one report carries on an axis: 7-bit signed.  The extended report
+// has room for 13 bits, but Linux (MkLinux DR3 and 6.1 alike) selects handler
+// $04 and decodes only bits 0-6 of each delta, so a wider one would move its
+// pointer the wrong way.  Longer motion takes several reports.
+#define MOUSE_DELTA_MIN (-64)
+#define MOUSE_DELTA_MAX 63
 
 // ADB command byte bit-field masks
 #define CMD_ADDR_MASK 0xF0 // bits 7-4: target device address
@@ -165,12 +168,6 @@ struct adb {
     // faster than the input changes, which keeps the single-state behaviour
     // exactly.
     RING(struct adb_mouse_ev, MOUSE_QUEUE_SIZE) mouse_queue;
-    // The host has read Register 1 while the mouse is in handler $04: its
-    // driver knows the extended format, so reports may use the wide deltas.
-    // MkLinux DR3 selects handler $04 for its middle and right buttons but
-    // never reads Register 1 and decodes only bits 0-6 of each delta, so
-    // until then reports stay within the classic +-63 (adb_mouse.c, POS()).
-    bool mouse_ext_identified;
 
     // Device register 3 state (address + handler ID) for keyboard and mouse
     adb_device_t kbd;
@@ -444,6 +441,31 @@ int adb_report_bytes(const adb_t *adb, uint8_t addr) {
     return 2;
 }
 
+// The button level the host last asked for: the newest queued event's, or the
+// current one when nothing is queued.
+static bool mouse_latest_button(const adb_t *adb) {
+    if (ring_empty(&adb->mouse_queue))
+        return adb->mouse_button;
+    return ring_back(&adb->mouse_queue).button;
+}
+
+// Drops the mouse's buffered input after a bus reset or a Flush.  The button
+// is a switch, not input: it stays at the level the last event left it, and
+// one still down is reported afresh, as kbd_rereport_held does for the keys.
+// The ROM's startup learns only from that report that the button is held (it
+// ejects the floppies then), and Flushes the mouse after enumerating the bus.
+static void mouse_input_drop(adb_t *adb) {
+    adb->mouse_button = mouse_latest_button(adb);
+    adb->mouse_dx = 0;
+    adb->mouse_dy = 0;
+    ring_clear(&adb->mouse_queue);
+    adb->mouse_button_keys_ahead = 0;
+    adb->mouse_button_unreported = adb->mouse_button;
+    adb->mouse_data_pending = adb->mouse_button;
+    if (adb->mouse_button)
+        device_data_arrived(adb);
+}
+
 // Resets all ADB devices to power-on defaults and clears all data queues
 static void adb_reset(adb_t *adb) {
     LOG_OBJ(adb->bus_object, 2, "adb_reset: resetting all devices to defaults");
@@ -465,14 +487,7 @@ static void adb_reset(adb_t *adb) {
     // reset re-reports each held key on Register 0 (kbd_rereport_held).
     kbd_rereport_held(adb, "reset");
 
-    adb->mouse_dx = 0;
-    adb->mouse_dy = 0;
-    adb->mouse_button = false;
-    adb->mouse_data_pending = false;
-    adb->mouse_button_unreported = false;
-    adb->mouse_button_keys_ahead = 0;
-    ring_clear(&adb->mouse_queue);
-    adb->mouse_ext_identified = false;
+    mouse_input_drop(adb);
 
     adb->reply_len = 0;
 }
@@ -494,23 +509,10 @@ static void flush_device(adb_t *adb, uint8_t addr) {
         kbd_rereport_held(adb, "flush_device");
     } else if (addr == adb->mouse.address) {
         LOG_OBJ(adb->bus_object, 3, "flush_device: flushing mouse at addr %d", addr);
-        adb->mouse_dx = 0;
-        adb->mouse_dy = 0;
-        // Clear the pending flag too, or device_has_pending_data() keeps
-        // reporting data and the next Talk R0 delivers a zero-delta report
-        // the host did not ask for.  Guide 2e: "Any user input data being
-        // stored by the device ... are lost."
-        //
-        // mouse_button is deliberately NOT cleared: a held button is the
-        // switch's state, not buffered input, so the next report (on motion)
-        // still carries it.  For the same reason the queued events' motion
-        // is dropped but the switch ends at the level the last one left.
-        if (!ring_empty(&adb->mouse_queue)) {
-            adb->mouse_button = ring_back(&adb->mouse_queue).button;
-            ring_clear(&adb->mouse_queue);
-        }
-        adb->mouse_button_unreported = false;
-        adb->mouse_data_pending = false;
+        // Guide 2e: "Any user input data being stored by the device ... are
+        // lost", the pending flag with it: else the next Talk R0 delivers a
+        // zero-delta report the host did not ask for.
+        mouse_input_drop(adb);
     } else {
         LOG_OBJ(adb->bus_object, 3, "flush_device: unknown device at addr %d, ignoring", addr);
     }
@@ -544,24 +546,14 @@ static void prepare_kbd_reply(adb_t *adb) {
     adb->reply_len = 2;
 }
 
-// The deltas one report can carry on an axis: 7-bit signed, or 13-bit once
-// an extended-mouse driver has identified the device
-static void mouse_delta_range(const adb_t *adb, int *lo, int *hi) {
-    bool wide = adb->mouse.handler == MOUSE_HANDLER_ID_EXTENDED && adb->mouse_ext_identified;
-    *lo = wide ? -MOUSE_EXT_DELTA_MAX - 1 : -64;
-    *hi = wide ? MOUSE_EXT_DELTA_MAX : 63;
-}
-
 // True when a button change that comes with motion (dx, dy) can go in the
 // next report: everything before it, the motion still accumulated, must fit
 // there too.  With no motion left before it, it always can.
 static bool mouse_change_fits(const adb_t *adb, int dx, int dy) {
     if (adb->mouse_dx == 0 && adb->mouse_dy == 0)
         return true;
-    int lo, hi;
-    mouse_delta_range(adb, &lo, &hi);
     int x = adb->mouse_dx + dx, y = adb->mouse_dy + dy;
-    return x >= lo && x <= hi && y >= lo && y <= hi;
+    return x >= MOUSE_DELTA_MIN && x <= MOUSE_DELTA_MAX && y >= MOUSE_DELTA_MIN && y <= MOUSE_DELTA_MAX;
 }
 
 // Take from the queue what the next report can carry: motion up to the next
@@ -583,19 +575,17 @@ static void mouse_queue_advance(adb_t *adb) {
 }
 
 // Populates reply_buf with Mouse Register 0 data.
-// Only the portion of the delta the report can carry is consumed -- 7-bit
-// signed, or 13-bit once an extended-mouse driver has identified the device
-// -- and the remainder stays in the accumulator for subsequent polls.
+// Only the portion of the delta the report can carry is consumed, and the
+// remainder stays in the accumulator for subsequent polls.
 static void prepare_mouse_reply(adb_t *adb) {
     mouse_queue_advance(adb);
     adb->mouse_reply_unreported = adb->mouse_button_unreported;
     adb->mouse_button_unreported = false;
 
     bool ext = adb->mouse.handler == MOUSE_HANDLER_ID_EXTENDED;
-    int lo, hi, remain_dy, remain_dx;
-    mouse_delta_range(adb, &lo, &hi);
-    int dy = input_clamp_delta(adb->mouse_dy, lo, hi, &remain_dy);
-    int dx = input_clamp_delta(adb->mouse_dx, lo, hi, &remain_dx);
+    int remain_dy, remain_dx;
+    int dy = input_clamp_delta(adb->mouse_dy, MOUSE_DELTA_MIN, MOUSE_DELTA_MAX, &remain_dy);
+    int dx = input_clamp_delta(adb->mouse_dx, MOUSE_DELTA_MIN, MOUSE_DELTA_MAX, &remain_dx);
 
     // Byte 1: bit 7 = button (1=up, 0=down); bits 6-0 = signed Y delta
     uint8_t btn_bit = adb->mouse_button ? 0x00 : 0x80; // active-low button
@@ -606,10 +596,9 @@ static void prepare_mouse_reply(adb_t *adb) {
     if (ext) {
         // Bytes 3-4, the extended format (CrsrDevHandleADB):
         //   b2 y9 y8 y7 b3 x9 x8 x7  /  b4 y12 y11 y10 b5 x12 x11 x10
-        // Buttons 2-5 up (1); the delta bits are the two's-complement high
-        // bits, all copies of the sign while the delta fits in 7 bits.
-        adb->reply_buf[2] = (uint8_t)(0x88 | ((dy >> 3) & 0x70) | ((dx >> 7) & 0x07));
-        adb->reply_buf[3] = (uint8_t)(0x88 | ((dy >> 6) & 0x70) | ((dx >> 10) & 0x07));
+        // Buttons 2-5 up (1); the high delta bits are all copies of the sign.
+        adb->reply_buf[2] = (uint8_t)(0x88 | (dy < 0 ? 0x70 : 0) | (dx < 0 ? 0x07 : 0));
+        adb->reply_buf[3] = adb->reply_buf[2];
         adb->reply_len = 4;
     }
 
@@ -739,11 +728,9 @@ static void prepare_talk_reply(adb_t *adb, uint8_t addr, uint8_t reg) {
             prepare_no_device_reply(adb);
         }
     } else if (reg == 1 && addr == adb->mouse.address && adb->mouse.handler == MOUSE_HANDLER_ID_EXTENDED) {
-        // The extended mouse's device record.  Reading it is what tells the
-        // mouse its driver knows the extended format (mouse_ext_identified).
+        // The extended mouse's device record
         memcpy(adb->reply_buf, k_mouse_reg1, sizeof k_mouse_reg1);
         adb->reply_len = (int)sizeof k_mouse_reg1;
-        adb->mouse_ext_identified = true;
         LOG_OBJ(adb->bus_object, 3, "talk R1 mouse: extended device record");
     } else if (reg == 2 && addr == adb->kbd.address) {
         // Keyboard Register 2 is a state register, not an event queue: it
@@ -849,8 +836,6 @@ void adb_listen(adb_t *adb, uint8_t cmd, const uint8_t *data, int n) {
                 }
                 LOG_OBJ(adb->bus_object, 2, "listen R3 addr=%d: handler 0x%02X adopted", listen_addr, cmd_byte);
                 dev->handler = cmd_byte;
-                if (dev == &adb->mouse)
-                    adb->mouse_ext_identified = false; // a new driver: identified again by Register 1
                 break;
             }
         } else {
@@ -1013,14 +998,6 @@ void adb_keyboard_event(adb_t *adb, key_event_t event, int key) {
         byte |= 0x80;
 
     kbd_enqueue(adb, byte); // tells the transceiver (adb_data)
-}
-
-// The button level the host last asked for: the newest queued event's, or the
-// current one when nothing is queued.
-static bool mouse_latest_button(const adb_t *adb) {
-    if (ring_empty(&adb->mouse_queue))
-        return adb->mouse_button;
-    return ring_back(&adb->mouse_queue).button;
 }
 
 // Records a host mouse event: updates accumulated deltas and current button

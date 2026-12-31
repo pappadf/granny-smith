@@ -58,6 +58,44 @@ export function forgetRecent(list: readonly RecentMachine[], key: string): Recen
   return list.filter((e) => recentKey(e.config) !== key);
 }
 
+// `v` with every path that is `from`, or inside it, moved to `to`.
+function moveIn(v: unknown, from: string, to: string): unknown {
+  if (typeof v === 'string')
+    return v === from || v.startsWith(`${from}/`) ? to + v.slice(from.length) : v;
+  if (Array.isArray(v)) return v.map((x) => moveIn(x, from, to));
+  if (v && typeof v === 'object')
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, moveIn(x, from, to)]));
+  return v;
+}
+
+// The list after the file or folder `from` became `to`: the configurations
+// that use it name it there, and their label and detail show its new name.
+export function moveFileInRecent(
+  list: readonly RecentMachine[],
+  from: string,
+  to: string,
+): RecentMachine[] {
+  const [was, now] = [baseName(from), baseName(to)];
+  return list.map((e) => {
+    const config = moveIn(e.config, from, to) as MachineConfig;
+    if (recentKey(config) === recentKey(e.config)) return e;
+    const out: RecentMachine = {
+      ...e,
+      config,
+      label: e.label
+        .split(LABEL_SEPARATOR)
+        .map((p, i) => (i && p === was ? now : p))
+        .join(LABEL_SEPARATOR),
+    };
+    if (e.detail !== undefined)
+      out.detail = e.detail
+        .split('\n')
+        .map((l) => (l.endsWith(`: ${was}`) ? l.slice(0, -was.length) + now : l))
+        .join('\n');
+    return out;
+  });
+}
+
 // Whether every drive the entry names is named by its bay's path, as the
 // core's configuration document does.  An entry saved before that (media by
 // bus and unit, floppies by "fd0") names drives the boot no longer knows.
@@ -115,6 +153,9 @@ function diskPaths(config: MachineConfig): string[] {
   ];
 }
 
+// What joins a label's parts; the first is the machine's name.
+const LABEL_SEPARATOR = ' · ';
+
 // The row's label: the machine's name, its RAM, its slot cards and the
 // first disk image (a hard disk or CD before a floppy), joined with " · ",
 // and how many more disks it has ("+2 more disks"), so two machines that
@@ -135,7 +176,7 @@ export function recentLabel(parts: {
     more > 0 ? `+${more} more disk${more === 1 ? '' : 's'}` : null,
   ]
     .filter((s): s is string => !!s)
-    .join(' · ');
+    .join(LABEL_SEPARATOR);
 }
 
 // The row's tooltip: the whole configuration, one line each -- the machine
@@ -208,7 +249,8 @@ export async function findMissingFiles(
       if (!path.startsWith('/opfs/')) continue;
       const dir = path.slice(0, path.lastIndexOf('/'));
       if (!(await filesIn(dir)).has(baseName(path))) {
-        out[recentKey(e.config)] = baseName(path);
+        out[recentKey(e.config)] =
+          path === e.config.rom ? `the ${e.label.split(LABEL_SEPARATOR)[0]} ROM` : baseName(path);
         break;
       }
     }

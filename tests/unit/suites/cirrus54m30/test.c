@@ -661,6 +661,7 @@ TEST(checkpoint_round_trips_the_mode) {
     port_out(P_DAC_DATA, 0x20);
     fb_poke(0, 0xC3);
     fb_poke(0xFFFFF, 0x3C);
+    seq(0x50, 0x20); // cursor X = $20 * 8 + 2
     a->ops->checkpoint_save(a, TEST_CP);
     unseat(a);
 
@@ -679,9 +680,97 @@ TEST(checkpoint_round_trips_the_mode) {
     ASSERT_EQ_INT(d->clut[7].g, 0x00);
     ASSERT_EQ_INT(d->clut[7].b, 0x82);
     ASSERT_TRUE(d->shape_dirty && d->clut_dirty && d->fb_dirty);
+    ASSERT_EQ_INT(port_in(P_SEQ_INDEX), 0x50);
+    ASSERT_EQ_INT(port_in(P_SEQ_DATA), 0x20);
     unseat(b);
     free(s_cp_buf);
     s_cp_buf = NULL;
+}
+
+// --- The hardware cursor (TRM 9.7-9.10, Appendix D3) -------------------------
+
+static void dac_write(uint8_t i, uint8_t r, uint8_t g, uint8_t b) {
+    port_out(P_DAC_WINDEX, i);
+    port_out(P_DAC_DATA, r);
+    port_out(P_DAC_DATA, g);
+    port_out(P_DAC_DATA, b);
+}
+
+// A position goes in as one index/data pair: the index's top three bits are
+// the position's low three.
+static void cursor_at(uint32_t x, uint32_t y) {
+    seq((uint8_t)(0x10u | (x & 7u) << 5), (uint8_t)(x >> 3));
+    seq((uint8_t)(0x11u | (y & 7u) << 5), (uint8_t)(y >> 3));
+}
+
+// 640 x 480 with a grey 5 everywhere, palette 1 white and 2 black, and white and
+// black as cursor colours 0 and 1.
+static pci_device_t *seat_with_cursor_colours(void) {
+    pci_device_t *dev = seat();
+    program_of_640x480x8();
+    for (uint32_t i = 0; i < 640u * 480u; i++)
+        fb_poke(i, 5);
+    dac_write(1, 0x3F, 0x3F, 0x3F);
+    dac_write(2, 0, 0, 0);
+    dac_write(0, 0x20, 0x20, 0x20);
+    for (unsigned i = 3; i < 256; i++)
+        dac_write((uint8_t)i, 0x20, 0x20, 0x20);
+    seq(0x12, 0x02); // the extra DAC entries
+    dac_write(0x00, 0x3F, 0x3F, 0x3F);
+    dac_write(0x0F, 0, 0, 0);
+    seq(0x12, 0x00);
+    return dev;
+}
+
+static uint8_t shown(pci_device_t *dev, uint32_t x, uint32_t y) {
+    display_t *d = dev->ops->display(dev);
+    dev->ops->on_vbl(dev, &s_cfg);
+    display_sync_pixels(d);
+    return d->bits[y * d->stride + x];
+}
+
+TEST(a_32x32_cursor_is_laid_over_the_frame) {
+    pci_device_t *dev = seat_with_cursor_colours();
+    // The cursor colours went to the extra entries, not to the palette
+    ASSERT_EQ_INT(dev->ops->display(dev)->clut[0].r, 0x82);
+    // Pattern 3, row 1: transparent, inverted, colour 0, colour 1
+    uint32_t pattern = 0x100000u - 0x4000u + 3u * 256u;
+    fb_poke(pattern + 4, 0x50); // plane 0: 0101
+    fb_poke(pattern + 128 + 4, 0x30); // plane 1: 0011
+    seq(0x13, 3);
+    cursor_at(101, 50);
+    ASSERT_EQ_INT(shown(dev, 103, 51), 5); // not enabled
+    seq(0x12, 0x01);
+    ASSERT_EQ_INT(shown(dev, 101, 51), 5);
+    ASSERT_EQ_INT(shown(dev, 102, 51), 0xFA);
+    ASSERT_EQ_INT(shown(dev, 103, 51), 1);
+    ASSERT_EQ_INT(shown(dev, 104, 51), 2);
+    ASSERT_EQ_INT(shown(dev, 103, 50), 5);
+    ASSERT_EQ_INT(s_fb_if->read_uint8(s_fb_ctx, 51 * 640 + 103), 5); // display memory is untouched
+    // The index reads back with the position's low bits
+    port_out(P_SEQ_INDEX, 0x10);
+    ASSERT_EQ_INT(port_in(P_SEQ_INDEX), 0xB0);
+    // It moves, runs off the corner, and goes
+    cursor_at(637, 478);
+    ASSERT_EQ_INT(shown(dev, 103, 51), 5);
+    ASSERT_EQ_INT(shown(dev, 639, 479), 1);
+    seq(0x12, 0x00);
+    ASSERT_EQ_INT(shown(dev, 639, 479), 5);
+    unseat(dev);
+}
+
+TEST(a_64x64_cursor_alternates_its_planes_by_row) {
+    pci_device_t *dev = seat_with_cursor_colours();
+    // Pattern 1 of the 1 KB ones; row 63, its last pixel in colour 1
+    uint32_t row = 0x100000u - 0x4000u + 1024u + 63u * 16u;
+    fb_poke(row + 7, 0x01);
+    fb_poke(row + 15, 0x01);
+    seq(0x13, 0x07); // the low two bits don't count
+    cursor_at(8, 16);
+    seq(0x12, 0x05);
+    ASSERT_EQ_INT(shown(dev, 8 + 63, 16 + 63), 2);
+    ASSERT_EQ_INT(shown(dev, 8 + 62, 16 + 63), 5);
+    unseat(dev);
 }
 
 // A checkpoint taken between an index write and its data write, or partway
@@ -854,6 +943,8 @@ int main(void) {
     RUN(reset_clears_registers_not_vram);
     RUN(reset_withdraws_the_mode);
     RUN(checkpoint_round_trips_the_mode);
+    RUN(a_32x32_cursor_is_laid_over_the_frame);
+    RUN(a_64x64_cursor_alternates_its_planes_by_row);
     RUN(checkpoint_keeps_the_port_latches);
     RUN(checkpoint_latches_out_of_range_are_contained);
     RUN(checkpoint_keeps_the_hidden_dac);

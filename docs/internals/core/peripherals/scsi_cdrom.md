@@ -177,6 +177,7 @@ The CDU-8002 implements 36 SCSI commands: 20 mandatory, 6 optional SCSI-2, and 1
 | `0x47` | PLAY AUDIO MSF | 10 | SCSI-2 | 3 |
 | `0x48` | PLAY AUDIO TRACK/INDEX | 10 | SCSI-2 | 3 |
 | `0x4B` | PAUSE/RESUME | 10 | SCSI-2 | 3 |
+| `0xC0` | EJECT DISC (Sony) | 10 | Vendor | 1 |
 | `0xC1` | READ TOC (Sony) | 10 | Vendor | 3 |
 | `0xC2` | READ SUB-CHANNEL (Sony) | 10 | Vendor | 3 |
 | `0xC3` | READ HEADER (Sony) | 10 | Vendor | 3 |
@@ -193,11 +194,18 @@ The CDU-8002 implements 36 SCSI commands: 20 mandatory, 6 optional SCSI-2, and 1
 - **Tier 3:** Audio playback and seek commands. Stub with ILLEGAL REQUEST for data-only discs.
 - **Tier 4:** Diagnostic/reservation commands. Minimal stubs or no-ops.
 
-#### 3.2.2 Sony Vendor Commands (0xC1-0xC9)
+#### 3.2.2 Sony Vendor Commands (0xC0-0xC9)
 
 The CDU-8002 implements Sony proprietary audio commands alongside their SCSI-2 equivalents. Early Apple CD-ROM drivers (System 6, early System 7) and the Apple CD Remote DA use **only** the Sony vendor commands for audio playback. Later drivers (AppleCD 300 series onward) switched to SCSI-2 standard commands.
 
 For data-only disc emulation (no audio CD playback), these commands should return CHECK CONDITION with ILLEGAL REQUEST sense key and ASC `0x64` "ILLEGAL MODE FOR THIS TRACK" or `0x30` "INCOMPATIBLE MEDIUM INSTALLED".
+
+**`0xC0` EJECT DISC is answered** (`scsi_cdrom_eject_sony`). Apple's CD-ROM
+driver ejects the disc of an AppleCD SC or SC Plus with it, after an ALLOW
+MEDIUM REMOVAL, where it sends a later drive STOP UNIT with LoEj set. It is the
+same operation: refused while removal is prevented, and carried out with a UNIT
+ATTENTION pending. Refused as an unknown command, it would leave the Finder
+with error -50 and the disc in the drive.
 
 **`0xC1` READ TOC is answered** (`scsi_cdrom_read_toc_sony`). It is the
 command System 7's Apple CD-ROM driver reads the disc's TOC with, and it is

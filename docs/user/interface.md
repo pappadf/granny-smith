@@ -25,18 +25,20 @@ From left to right:
 
 ![Shut down asks first](images/shutdown-dialog.png)
 
-The speed and zoom controls are active only while a machine is running.
+The speed and zoom controls are active while there is a machine, running or
+paused; a change made while it is paused applies when it runs on.
 
 When the toolbar is too narrow for all of them (a phone, or a display
 squeezed by the panel), the controls that do not fit move, from the right,
-into the **More** (**…**) menu at its end; Run and Shut down always stay.
+into the **More** (**…**) menu at its end, with the recording options and
+the choice of microphone; Run and Shut down always stay.
 
 ## 2. Speed modes
 
 | Mode | Behaviour |
 |---|---|
 | **Real** | Runs at the original Mac's speed. If your computer cannot keep up, the processor is slowed down (as far as 0.25×) so that the clock, sound and animations stay at the correct speed; the status bar shows the factor, and it goes back to 1× once the computer keeps up again. |
-| **Faster** | Runs the processor faster while keeping games, sound and animations at the correct speed — like adding a CPU accelerator card. The status bar shows the factor (1.5× … 8×). Slows down the same way as Real when your computer cannot keep up. |
+| **Faster** | Runs the processor faster while keeping games, sound and animations at the correct speed — like adding a CPU accelerator card. The status bar shows the factor (1.5× … 8×). Slows down the same way as Real when your computer cannot keep up. Run hardware tests such as Apple's MacTest in **Real**: in Faster they can report faults that are not there. |
 | **Max** | Runs everything as fast as possible to skip ahead: not only the processor but the Mac's interrupts and clocks run fast too. The status bar shows how much faster than the original the machine is going (for example **12×**). Useful for long installs and boots. See below for what to expect. |
 
 In **Max** the Mac lives in fast motion, so expect:
@@ -71,9 +73,11 @@ several times faster than the original (about 4× on a IIci, 6× on a IIx), whic
 
 - The Mac's screen is fitted to the display area at the largest whole
   zoom that fits — 100 %, 200 % or 300 %, so every Mac pixel stays sharp —
-  or at 50 % for a screen bigger than the area at 100 % — until you choose
-  a zoom yourself; **Fit** in the toolbar turns the fitting back on. A
-  screen larger than the area even at 50 % scrolls; or use full screen.
+  or at 50 % for a screen much bigger than the area at 100 % — until you
+  choose a zoom yourself; **Fit** in the toolbar turns the fitting back on. A
+  screen that misses 100 % by an eighth or less stays at 100 %, so that its
+  text can be read, and scrolls, as one does that is too large even at 50 %;
+  or use full screen.
 - **Click the screen** to give the Mac the mouse and keyboard; press
   **Esc** to get them back. See [Mouse and keyboard](mouse-and-keyboard.md).
 - **Drop files** onto the display: a ROM boots a machine (when none is
@@ -92,7 +96,7 @@ several times faster than the original (about 4× on a IIci, 6× on a IIx), whic
 
 | Item | Meaning |
 |---|---|
-| State | **Running**, **Paused**, **Powered off**, **Stopped** or **Crashed**. **Powered off** means the guest switched the machine off: **Special › Shut Down** on a Mac that can turn itself off, such as the IIci or the IIsi, or the Lisa Office System's power-off. Its RAM, PRAM and disks stay as they are; **Power on** in the toolbar starts it again. A Mac that cannot turn itself off shows its "It is now safe to switch off" box instead and keeps running; so, for now, do the Macintosh II and IIx, the AV Quadras and the Power Macintosh models, although the real machines switch themselves off. Use **Shut down** in the toolbar to end such a machine. |
+| State | **Running**, **Paused**, **Powered off**, **Stopped** or **Crashed**. **Powered off** means the guest switched the machine off: **Special › Shut Down** on a Mac that can turn itself off, such as the IIx, the IIci, the IIsi, the Power Macintosh 7500 or the G3, or the Lisa Office System's power-off. Its RAM, PRAM and disks stay as they are; **Power on** in the toolbar starts it again. A Mac that cannot turn itself off, such as the Plus, shows its "It is now safe to switch off" box instead and keeps running; so, for now, do the Centris 660AV and the Power Macintosh 6100. Use **Shut down** in the toolbar to end such a machine. |
 | Speed | How fast the machine runs compared with the original: **1×** is the original's speed. In Faster mode it is the processor's speed factor (for example **3×**); when your computer cannot keep up it drops below 1× (for example **0.5×**, see §2); in Max mode it is how much faster than real time everything is running (for example **12×**). |
 | MIPS | How fast your computer emulates this machine: emulated instructions, in millions, per second while the processor is awake. Time the processor spends asleep waiting for an interrupt (an idle Mac OS X, a STOP) is not counted, as the original would sleep too. It is your computer's rate, not the machine's: in Real mode the processor is held to the original's speed, so this says how fast it *could* go. An idle machine reads low because its short wake-ups cost more per instruction than steady work; the figure to compare computers or CPU engines by is a busy machine's. |
 | CPU engine | How the processor is emulated: **Predecoded** (the default on 68K machines), **Interpreter**, or on a PowerPC machine **JIT** with the share of the last second's instructions that ran as translated code (for example **JIT 85%**, the default there). Click it for a menu to switch engines at any time: **Interpreter**, **Predecoded**, and on PowerPC **JIT (user code)** and **JIT + kernel code**. All give the same results; the predecoded engine and the JIT are faster, and the plain interpreter is there for comparison or to rule the faster engines out when something misbehaves. Hover over it for details. |

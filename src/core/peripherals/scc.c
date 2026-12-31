@@ -173,7 +173,7 @@ struct scc {
     scc_channel_t ch[2];
 
     struct scheduler *scheduler;
-    sched_event_t ev_brg, ev_tx, ev_line_in, ev_tx_eom; // its event types (scheduler handles)
+    sched_event_t ev_brg, ev_tx, ev_line_in, ev_tx_eom, ev_rx_abort; // its event types (scheduler handles)
 
     // The interrupt output (scc_irq): a computed line, its level the
     // enabled RR3 sources with WR9 MIE
@@ -268,6 +268,7 @@ struct scc {
 #define RX_ENABLED(ch)       (ch->wr[3] & 1)
 
 // transmit/receive buffer status and external status
+#define RR0_BREAK_ABORT       0x80
 #define RR0_TX_UNDERRUN_EOM   0x40
 #define RR0_CTS               0x20
 #define RR0_SYNC_HUNT         0x10
@@ -311,6 +312,10 @@ struct scc {
 #define WR15_CTS           0x20
 #define WR15_ZERO_COUNT_IE 0x02
 #define WR15_TX_UNDERRUN   0x40
+#define WR15_BREAK_ABORT   0x80
+
+// One SDLC byte on a LocalTalk line (230.4 kbit/s)
+#define SDLC_BYTE_NS 34722u
 
 // forward declarations
 static void reset_ch(scc_t *restrict scc, int ch);
@@ -319,6 +324,8 @@ static void apply_input_pins(scc_t *restrict scc, int ch);
 static void update_loopback_signals(scc_t *scc, int ch);
 static void brg_start(scc_channel_t *ch);
 static void brg_stop(scc_channel_t *ch);
+static void rx_abort_schedule(scc_channel_t *ch);
+static void rx_abort_cancel(scc_channel_t *ch);
 
 // The RR0 bit each input pin reports in
 static const uint8_t pin_rr0_bit[3] = {
@@ -617,9 +624,9 @@ static void check_rx(scc_channel_t *ch) {
         }
     }
 
+    rx_abort_cancel(ch); // this frame's flags take the line
     ch->rr[0] &= ~RR0_SYNC_HUNT;
     ch->rr[0] |= RR0_RX_CHAR_AVAILABLE;
-    pulse_fire(&ch->scc->rx_arrived, (uint32_t)ch->index);
     ch->rr[1] &= (uint8_t) ~(RR1_END_OF_FRAME | RR1_RESIDUE_8BIT);
     ch->rx_special = false; // a new frame supersedes the last one's EOF latch
     ch->rx_trailer = false;
@@ -643,6 +650,10 @@ static void check_rx(scc_channel_t *ch) {
     LOG_OBJ(ch->scc->object, 3, "scc:rx deliver len=%zu dest=0x%02X irq_mode=%u rr3=0x%02X pending=%d", frame_len, dest,
             irq_mode, ch->scc->ch[0].rr[3], ch->pending_rx.count);
     log_frame_preview(7, "scc:rx bytes", ch->rx.buf, frame_len);
+
+    // Last, with the frame in the FIFO: a waiting receive DMA program takes its
+    // bytes from inside this call
+    pulse_fire(&ch->scc->rx_arrived, (uint32_t)ch->index);
 }
 
 // Reset the receive queue for a channel
@@ -863,6 +874,8 @@ static uint8_t rr8(scc_channel_t *ch) {
     if (RX_LEN(ch) < 3) {
         bool was_eof = (ch->rr[1] & RR1_END_OF_FRAME) != 0;
         ch->rr[1] |= RR1_END_OF_FRAME | RR1_RESIDUE_8BIT;
+        if (!trailer)
+            rx_abort_schedule(ch);
         if (!was_eof && ((ch->wr[1] >> 3) & 3) != 0) {
             // End of frame reached: latch the Special Receive Condition,
             // whose interrupt fires in every rx interrupt mode but 0
@@ -915,9 +928,6 @@ static void port_tx_byte(scc_t *scc, unsigned int ch, uint8_t value) {
         scc->peer->tx_byte(scc->peer_ctx, ch, value);
 }
 
-// One SDLC byte on a LocalTalk line (230.4 kbit/s)
-#define SDLC_BYTE_NS 34722u
-
 // The Tx Underrun/EOM latch goes to 1: an External/Status source when WR15
 // bit 6 and WR1 bit 0 enable it.
 static void tx_eom_latch(scc_channel_t *ch) {
@@ -929,6 +939,50 @@ static void tx_eom_latch(scc_channel_t *ch) {
 static void tx_eom_callback(void *source, uint64_t data) {
     scc_t *scc = (scc_t *)source;
     tx_eom_latch(&scc->ch[data & 1]);
+}
+
+// An LLAP sender ends every frame, after the closing flag, with an abort
+// sequence of 12 to 18 ones, so that every receiver knows the line is free
+// (Inside AppleTalk ch. 1).  The receiver detects it after 7 ones: it goes
+// back into hunt whether or not the CRC bytes have been read, and reports
+// Break/Abort.  The System 7 .MPP does not transmit while RR0 says a frame is
+// on the line; it enables the Break/Abort interrupt and waits.
+static void rx_abort_begin(scc_channel_t *ch) {
+    ch->rr[0] |= RR0_SYNC_HUNT | RR0_BREAK_ABORT;
+    ext_status_change(ch, WR15_BREAK_ABORT);
+}
+
+// The line goes idle: Break/Abort reports its end too
+static void rx_abort_end(scc_channel_t *ch) {
+    ch->rr[0] &= (uint8_t)~RR0_BREAK_ABORT;
+    ext_status_change(ch, WR15_BREAK_ABORT);
+}
+
+// A step of the abort sequence (source=scc, data=channel)
+static void rx_abort_callback(void *source, uint64_t data) {
+    scc_t *scc = (scc_t *)source;
+    scc_channel_t *ch = &scc->ch[data & 1];
+    if (ch->rr[0] & RR0_BREAK_ABORT) {
+        rx_abort_end(ch);
+        return;
+    }
+    rx_abort_begin(ch);
+    scheduler_new_cpu_event(scc->scheduler, scc->ev_rx_abort, data, 0, SDLC_BYTE_NS);
+}
+
+// The guest has reached a frame's end: its sender's abort follows
+static void rx_abort_schedule(scc_channel_t *ch) {
+    if (ch->scc->scheduler) {
+        rx_abort_cancel(ch);
+        scheduler_new_cpu_event(ch->scc->scheduler, ch->scc->ev_rx_abort, (uint64_t)ch->index, 0, SDLC_BYTE_NS);
+    }
+}
+
+// Another frame begins, or the channel is reset
+static void rx_abort_cancel(scc_channel_t *ch) {
+    if (ch->scc->scheduler)
+        remove_event_by_data(ch->scc->scheduler, ch->scc->ev_rx_abort, (uint64_t)ch->index);
+    ch->rr[0] &= (uint8_t)~RR0_BREAK_ABORT;
 }
 
 static void tx_underrun(scc_channel_t *ch) {
@@ -1792,6 +1846,7 @@ static void reset_ch(scc_t *restrict scc, int ch) {
     // from the Tx FIFO, a paced character, the BRG's zero count
     if (scc->scheduler) {
         remove_event_by_data(scc->scheduler, scc->ev_tx_eom, (uint64_t)ch);
+        remove_event_by_data(scc->scheduler, scc->ev_rx_abort, (uint64_t)ch);
         remove_event_by_data(scc->scheduler, scc->ev_tx, (uint64_t)ch);
         remove_event_by_data(scc->scheduler, scc->ev_brg, (uint64_t)ch);
     }
@@ -1871,6 +1926,7 @@ scc_t *scc_init(struct object *node, struct scheduler *scheduler, uint32_t pclk_
         scc->ev_tx = scheduler_new_event_type(scheduler, scc, "tx", &tx_paced_callback);
         scc->ev_line_in = scheduler_new_event_type(scheduler, scc, "line_in", &line_in_callback);
         scc->ev_tx_eom = scheduler_new_event_type(scheduler, scc, "tx_eom", &tx_eom_callback);
+        scc->ev_rx_abort = scheduler_new_event_type(scheduler, scc, "rx_abort", &rx_abort_callback);
     }
 
     // Object-tree binding — instance_data is the scc itself.
@@ -2438,11 +2494,12 @@ static const object_build_ops_t scc_build = {PARAM_FIELDS(scc_fields), .construc
 // The baud generators, paced transmit, the line input and the end of a
 // message (each saved)
 static const event_decl_t scc_events[] = {
-    {"brg",     true },
-    {"tx",      true },
-    {"line_in", true },
-    {"tx_eom",  true },
-    {NULL,      false}
+    {"brg",      true },
+    {"tx",       true },
+    {"line_in",  true },
+    {"tx_eom",   true },
+    {"rx_abort", true },
+    {NULL,       false}
 };
 
 const class_desc_t scc_class = {

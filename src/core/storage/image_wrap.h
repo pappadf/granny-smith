@@ -43,7 +43,8 @@
 // The largest volume the GSDisk driver can address, in 512-byte blocks: it
 // bounds every request by the partition's size in bytes, held in 32 bits
 // (as dCtlPosition is), so the volume must be under 4 GiB.  A larger one is
-// not wrapped (image_wrap_volume and image_wrap_apply refuse it).
+// not wrapped: image_wrap_apply refuses it, and image_wrap_volume refuses a
+// bare volume and leaves a partitioned disk as it is, with a notice.
 #define IMAGE_WRAP_MAX_VOLUME_BLOCKS (0x800000u - 1u)
 
 // Build the prefix for a volume of `volume_blocks` 512-byte blocks into
@@ -82,7 +83,7 @@ uint32_t image_wrap_boot_checksum(const uint8_t *code, size_t len);
 // Wrap an open 512-byte-block image in place when it is a bare volume or a
 // partitioned disk without a driver the ROM can load; for a CD-ROM drive
 // (`cd`) only when it can start a Macintosh.  Returns one of the above, or a
-// negative errno on allocation failure or a volume too large.  Afterwards
+// negative errno on allocation failure or a bare volume too large.  Afterwards
 // disk_size()/raw_size are the prefix plus the volume; image->storage is unchanged.
 int image_wrap_volume(image_t *image, bool cd);
 

@@ -3,7 +3,7 @@
 # Each row boots, to the Finder, an image that is damaged in one of the ways
 # downloaded images are: boot blocks without their signature or all zero, no
 # System Folder named, no driver, no Driver Descriptor Map, no partition map,
-# no volume header, raw CD sectors.  The repairs are the recovery layer's
+# no volume header, raw CD sectors, half of the file.  The repairs are the recovery layer's
 # (src/core/vfs/image_recover.c) and the volume wrapper's
 # (src/core/storage/image_wrap.c, with the GSDisk driver, whose CD-ROM
 # variant boots the discs).

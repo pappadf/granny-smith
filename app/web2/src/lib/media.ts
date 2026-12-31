@@ -54,6 +54,8 @@ export interface FileIdentity {
   // The disk's data bytes, decoded (0 when it does not open).
   size: number;
   floppy: string;
+  // It opens with Mac boot blocks, without which no Mac starts from a floppy.
+  bootBlocks: boolean;
   fits: string[];
   kind: string;
   volumes: unknown[];
@@ -74,6 +76,7 @@ export async function identifyFile(gsEval: GsEval, path: string): Promise<FileId
     encoding: typeof o.encoding === 'string' ? o.encoding : '',
     size: typeof o.size === 'number' ? o.size : 0,
     floppy: typeof o.floppy === 'string' ? o.floppy : '',
+    bootBlocks: o.boot_blocks === true,
     fits: Array.isArray(o.fits) ? o.fits.filter((k): k is string => typeof k === 'string') : [],
     kind: typeof o.kind === 'string' ? o.kind : '',
     volumes: Array.isArray(o.volumes) ? o.volumes : [],
@@ -97,7 +100,12 @@ export function isWrappedDisk(id: FileIdentity | null): boolean {
   if (id.kind !== 'hd' && id.kind !== 'cd') return false;
   // Filed as a disc only when it holds ISO 9660 (files.identify).
   if (id.kind === 'cd' || id.volumes.length > 0) return true;
-  // A disk container (NDIF, UDIF, DiskCopy, ...) under the wrapper layers.
+  return hasDiskContainer(id);
+}
+
+// Whether the file is a disk container (NDIF, UDIF, DiskCopy, ...), under
+// whatever wrapper layers.
+export function hasDiskContainer(id: FileIdentity): boolean {
   return id.encoding
     .split('+')
     .some((layer) => layer && layer !== 'raw' && !WRAPPER_LAYERS.has(layer));

@@ -199,6 +199,13 @@ The default values:
 The system copies the 20 bytes to the low-memory record SysParam at `$1F8`, so logical offset n is
 the global at `$1F8` + n; the global names are *Inside Macintosh*'s [4] Appendix D.
 
+A nibble of SPConfig is 0 for a port nobody uses, 1 for AppleTalk, 2 for a
+serial driver (async). Port B at 0 does not keep AppleTalk off: System 7.1 opens it at
+startup and writes 1. The Chooser's **Inactive** writes `$22`, and with port B
+at 2 AppleTalk stays closed. System 7.5's Assistant Toolbox also saves the byte
+in its preferences file and puts it back at the next startup, after AppleTalk
+would have been opened, so the Chooser then says "Active on restart".
+
 The last four bytes are the ones the ROMs disagree on.  Measured by booting
 each ROM from a blank store and reading SysParam back after its low-PRAM reset
 (`$00..$0F` came back identical everywhere, the table above):

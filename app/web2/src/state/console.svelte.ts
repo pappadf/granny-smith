@@ -65,16 +65,21 @@ const frame = (fn: () => void): number =>
 const cancelFrame = (id: number): void => (hasFrame ? cancelAnimationFrame(id) : clearTimeout(id));
 
 export function createConsole(): Console {
-  const state: ConsoleState = $state({
-    entries: [],
+  // The entry list is replaced whole each frame, never changed in place: not
+  // a deep proxy, which would cost thousands of signals a frame.
+  let entries = $state.raw<readonly ConsoleEntry[]>([]);
+  const state = $state({
+    get entries(): readonly ConsoleEntry[] {
+      return entries;
+    },
     prompt: '',
-    runningSince: null,
+    runningSince: null as number | null,
     queued: 0,
   });
   const model = new ConsoleModel({
     schedule: frame,
     cancel: cancelFrame,
-    onFlush: (entries) => (state.entries = entries),
+    onFlush: (list) => (entries = list),
   });
   const queue: Array<{
     text: string;

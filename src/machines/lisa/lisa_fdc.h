@@ -47,6 +47,8 @@ lisa_fdc_t *lisa_fdc_init(struct scheduler *scheduler);
 // The FDIR line (VIA1 PB4 and the level-1 interrupt), true = asserted: a
 // computed line whose receiver hears every set; the board connects it.
 line_t *lisa_fdc_fdir(lisa_fdc_t *fdc);
+// Fired when a diskette goes in (word 1) or comes out (0), whoever did it.
+pulse_t *lisa_fdc_disk_changed(lisa_fdc_t *fdc);
 // A restore, before the blocks load: the diskette the drive held (its image
 // node's, image_node_ops_t.hold), reattached by the load.
 struct image;

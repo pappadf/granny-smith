@@ -22,6 +22,7 @@
 #include "log.h"
 #include "memory.h"
 #include "object.h"
+#include "out.h"
 #include "platform.h"
 #include "platform_hooks.h"
 #include "shell.h"
@@ -227,6 +228,7 @@ static void scheduler_update_cpi_eff(struct scheduler *s) {
     GS_ASSERT(eff <= cpi_eff_x256_max(s->saved.cpi));
     s->cpi_eff_x256 = eff;
     s->cycle_frac_x256 = 0;
+    s->speed_changed = false;
     // The effective speed changed (a governor step, a pin, a mode switch):
     // say so once, here, where every path that changes it passes.
     if (scheduler_effective_speed_x256(s) != s->speed_reported_x256)
@@ -598,10 +600,21 @@ static void close_mode_if_stopped(struct scheduler *s) {
                 (unsigned)mode_pc(), (unsigned long long)cpu_instr_count());
 }
 
+// True on a machine that switched itself off, saying so.  Without a CPU to
+// run, emulated time would rush on.
+static bool refuse_switched_off(void) {
+    if (!system_powered_off())
+        return false;
+    out_printf("the machine is switched off (machine.restart switches it on)\n");
+    return true;
+}
+
 // Schedule a stop after `instructions` more instructions of execution.
 // Returns false on overflow / zero-count / scheduler not initialised.
 bool scheduler_run_with_budget(scheduler_t *s, uint64_t instructions) {
     GS_ASSERT(s != NULL);
+    if (refuse_switched_off())
+        return true;
     uint32_t eff_x256 = s->cpi_eff_x256;
 
     // Cancel any pending stop events from previous limited runs
@@ -628,7 +641,7 @@ bool scheduler_run_with_budget(scheduler_t *s, uint64_t instructions) {
 // Run exactly `instructions` instructions (scheduler.h).
 sched_stop_reason_t scheduler_step(scheduler_t *s, uint64_t instructions, const host_pacing_t *pacing) {
     GS_ASSERT(s != NULL);
-    if (instructions == 0)
+    if (instructions == 0 || refuse_switched_off())
         return SCHED_STOP_NONE;
     // No cycle deadline: the count itself ends the run
     remove_event(s, s->ev_run_stop);
@@ -760,6 +773,7 @@ struct scheduler *scheduler_init(struct object *node) {
     // derives it again -- neither is checkpointed) before anything can size
     // a sprint or read cycles.
     governor_reset(&s->governor);
+    s->in_boot_rom = true; // a new machine starts in it (scheduler_load clears it)
     scheduler_update_cpi_eff(s);
 
     // Source = the scheduler itself; run_stop_event depends on it.
@@ -802,6 +816,7 @@ void scheduler_load(struct scheduler *s, checkpoint_t *checkpoint) {
     s->sprint_total = 0;
     s->sprint_burndown = 0;
     governor_reset(&s->governor);
+    s->in_boot_rom = false; // a restored machine is taken to be past it
     scheduler_update_cpi_eff(s);
     if (!checkpoint_has_error(checkpoint))
         scheduler_restore_events(s, checkpoint);
@@ -1043,8 +1058,8 @@ void scheduler_restore_events(struct scheduler *restrict s, checkpoint_t *checkp
     // build's CPI is the power-on value, a parameter; the block's is the
     // current one, an override included).
     const char *bad = NULL;
-    if (s->saved.io_penalty_remainder >= (s->saved.cpi << 8))
-        bad = "I/O penalty remainder out of range"; // always under one CPI
+    if (s->saved.io_penalty_remainder >= cpi_eff_x256_max(s->saved.cpi))
+        bad = "I/O penalty remainder out of range"; // under one effective CPI, at whatever speed the machine ran
     else if (s->saved.frame_cycles_left > (uint64_t)(MAC_VBL_PERIOD * (double)s->frequency) + 2)
         bad = "VBL frame remainder out of range"; // at most one frame's cycles (scheduler_run_frame)
     if (bad) {
@@ -1594,6 +1609,10 @@ bool scheduler_stop_owned(struct scheduler *restrict s, uint32_t owner) {
     return true;
 }
 
+bool scheduler_stopped_by_request(const struct scheduler *s) {
+    return s && !s->running && s->stop_reason == SCHED_STOP_REQUEST;
+}
+
 uint32_t scheduler_run_owner(struct scheduler *restrict s) {
     return s ? s->run_owner : 0;
 }
@@ -1695,6 +1714,10 @@ uint32_t scheduler_effective_speed_x256(struct scheduler *restrict s) {
     return scheduler_current_speed_x256(s);
 }
 
+uint32_t scheduler_cpu_speed_x256(const struct scheduler *s) {
+    return s ? (uint32_t)(((uint64_t)s->saved.cpi << 16) / s->cpi_eff_x256) : SPEED_X256_ONE;
+}
+
 // Set the CPU clock frequency in Hz
 void scheduler_set_frequency(struct scheduler *restrict s, uint32_t frequency_hz) {
     if (!s)
@@ -1726,11 +1749,49 @@ void scheduler_set_cpi(struct scheduler *restrict s, uint32_t cpi) {
     scheduler_update_cpi_eff(s);
 }
 
-// See the header: from here, `instructions` more at 1x or faster.
-void scheduler_hold_authentic_speed(struct scheduler *s, uint64_t instructions) {
-    if (!s)
-        return;
-    s->authentic_until = scheduler_instr_count(s) + instructions;
+void scheduler_set_rom_measures_clock(struct scheduler *s) {
+    if (s)
+        s->rom_measures_clock = true;
+}
+
+void scheduler_reset(struct scheduler *s) {
+    GS_ASSERT(s != NULL);
+    s->in_boot_rom = true;
+    s->boot_reads_known = false;
+    // Back to 1x.  A machine slowed below it for a host that cannot keep up
+    // stays slowed, unless its ROM would measure that.
+    uint32_t speed = governor_speed_x256(&s->governor);
+    if (speed > SPEED_X256_ONE || (speed < SPEED_X256_ONE && s->rom_measures_clock)) {
+        governor_reset_running(&s->governor);
+        // The guest's own RESET arrives mid-sprint, where the effective CPI
+        // may not change: end the sprint, and the run loop re-derives it.
+        s->speed_changed = true;
+        reconcile_sprint(s);
+    }
+}
+
+// The highest speed at which the boot ROM's timing loops still count right.
+// The 68K ROMs count the DBRA loops that fit in a millisecond, one
+// instruction each, into 16-bit globals (TimeDBRA): past 65,535 the count is
+// lost and Mac OS divides by zero.  The Power Macs' ROMs measure their clock,
+// or give up on the Cuda after a fixed number of polls; at their instruction
+// rates this comes out at 1x.
+static uint32_t boot_rom_speed_max_x256(const struct scheduler *s) {
+    uint64_t x = ((uint64_t)65535 * 1000 * s->saved.cpi << 8) / s->frequency;
+    return x < SPEED_X256_ONE ? SPEED_X256_ONE : x > SPEED_X256_MAX ? SPEED_X256_MAX : (uint32_t)x;
+}
+
+// Whether the boot ROM still runs: until the guest's first disk read, when
+// its self test and calibrations are behind it.  How long that takes depends
+// on the model and the RAM the ROM tests, so no instruction count names it.
+static bool still_in_boot_rom(struct scheduler *s) {
+    if (!s->in_boot_rom)
+        return false;
+    uint64_t sum = system_disk_reads();
+    s->in_boot_rom = !(s->boot_reads_known && sum > s->boot_reads);
+    s->boot_reads = sum; // a lower sum (a disk taken out) is a new baseline
+    s->boot_reads_known = true;
+    return s->in_boot_rom;
 }
 
 // Run the scheduler for a specified number of instructions
@@ -1770,6 +1831,8 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
 
     while (remaining_cycles > 0) {
         GS_ASSERT(s->sprint_burndown <= s->sprint_total);
+        if (s->speed_changed)
+            scheduler_update_cpi_eff(s); // a reset since the last sprint (scheduler_reset)
 
         // If the CPU executed STOP (e.g. the Lisa OS scheduler's Pause), it has
         // suspended instruction fetch until an interrupt.  Don't burn billions
@@ -2248,12 +2311,16 @@ void scheduler_main_loop(config_t *restrict config, double now_msecs, const host
     // up, not load a slower guest CPU would relieve, and the cost is what
     // tells the two apart.
     if (governor_active(&s->pacing) && executed_vbls > 0) {
-        // While the guest measures its clock (scheduler_hold_authentic_speed)
-        // the floor is 1x: the first tick does not drop to the pacing's
-        // floor, and a slow host falls behind for those instructions instead
         host_pacing_t gov_pacing = s->pacing;
-        if (scheduler_instr_count(s) < s->authentic_until && gov_pacing.min_speed_x256 < SPEED_X256_ONE)
-            gov_pacing.min_speed_x256 = SPEED_X256_ONE;
+        if (still_in_boot_rom(s)) {
+            uint32_t rom_max = boot_rom_speed_max_x256(s);
+            if (gov_pacing.max_speed_x256 > rom_max)
+                gov_pacing.max_speed_x256 = rom_max;
+            // A ROM that measures its clock: the first tick does not drop to
+            // the pacing's floor, and a slow host falls behind instead
+            if (s->rom_measures_clock)
+                gov_pacing.min_speed_x256 = SPEED_X256_ONE;
+        }
         if (governor_tick(&s->governor, &gov_pacing, delta / denom, current_period, budget.behind,
                           platform_audio_ring_fill()))
             scheduler_update_cpi_eff(s); // the rung stepped: new effective CPI, between sprints

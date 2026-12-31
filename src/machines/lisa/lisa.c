@@ -11,7 +11,6 @@
 
 #include "board_io.h"
 #include "chip_classes.h"
-#include "config_seed.h"
 #include "description.h"
 #include "image_class.h"
 #include "machine.h"
@@ -76,7 +75,7 @@ typedef struct lisa_state {
     cops_t *cops; // keyboard/mouse/clock/power microcontroller on VIA1 port A (machine.cops)
     lisa_fdc_t *fdc; // intelligent 6504A floppy controller (shared RAM @ $C001) (machine.floppy)
     lisa_profile_t *profile; // ProFile parallel hard disk on VIA2 (machine.disk)
-    struct lisa_speaker *speaker; // the CVSD and speaker on VIA1 (machine.sound)
+    struct lisa_speaker *speaker; // the speaker on VIA1 (machine.sound)
     bool via1_pb7; // last VIA1 PB7 (CRES/) level, for edge-detecting ProFile reset
     // Level 1 is shared by VIA2 (parallel/floppy demux) and the video VBL
     // (docs/reference/machines/lisa/lisa.md §6.1/§11).  Track each sub-source so deasserting one does
@@ -424,36 +423,26 @@ static void lisa_via2_irq(void *ctx, bool active) {
     lisa_update_l1(ls);
 }
 // ============================================================
-// The speaker: VIA1's shift register into an MC3417 CVSD
+// The speaker: VIA1's shift register and a volume DAC
 // ============================================================
 //
-// The keyboard VIA drives the speaker circuit: in SR mode 4 the shift
-// register recirculates its byte onto CB2 at the T2 rate, CB1 clocking each
-// bit into a continuously variable slope delta (CVSD) decoder, whose output
-// goes through the volume DAC (PB1-PB3, VC0-VC2: louder as the 3-bit number
-// grows) to the speaker.  A 1 raises the signal by the current step and a 0
-// lowers it; three equal bits in a row widen the step (the syllabic filter
-// charges toward its maximum), anything else lets it relax toward the
-// minimum, and the integrator leaks toward zero.  Alternating bits make no
-// sound; a run of ones then zeros makes a tone at the pattern's rate.
+// In SR mode 4 the keyboard VIA's shift register recirculates its byte onto
+// CB2, the TONE line, at the T2 rate.  TONE switches the speaker amplifier,
+// whose level is the volume DAC's (PB1-PB3, VC0-VC2: louder as the 3-bit
+// number grows), so a pattern of bits is a square wave (1983 Hardware
+// Manual, 6.7.1).  The CVSD decoder of the 1981 manual is not on the Lisa 2's
+// I/O board.
 //
-// The decoder runs on each bit, on the bit's time; its output is sampled
-// (held between bits) at LISA_SPK_RATE for the shared audio stream.  The
-// time constants are the decoder's typical application values, not measured
-// on a Lisa board.
+// The line's level is held between bits and sampled at LISA_SPK_RATE for the
+// shared audio stream.
 
 #define LISA_SPK_RATE     22050u // the output stream's rate (Hz)
-#define LISA_SPK_TAU_SYL  6000000u // syllabic filter time constant (ns)
-#define LISA_SPK_TAU_INT  1000000u // integrator leak time constant (ns)
-#define LISA_SPK_STEP_MIN 128 // the step at rest, on the int16 scale
-#define LISA_SPK_STEP_MAX 4096 // the step with the syllabic filter charged
+#define LISA_SPK_LEVEL    12000 // the square wave's amplitude at full volume (int16 scale)
 #define LISA_SPK_QUIET_NS 20000000u // a gap of 20 ms between bits: the clock had stopped
 
 // The speaker's state; plain data first (the checkpointed prefix)
 typedef struct lisa_speaker {
-    int32_t level; // the integrator's output, on the int16 scale
-    int32_t syllabic; // the syllabic filter, 0..STEP_MAX - STEP_MIN
-    uint8_t history; // the last three bits
+    int32_t level; // TONE's level now: +/-LISA_SPK_LEVEL, 0 at rest
     uint8_t volume; // VC2..VC0 (VIA1 PB3..PB1)
     bool active; // bits are arriving
     uint64_t last_bit_ns; // the time of the last bit
@@ -470,7 +459,7 @@ static uint64_t lisa_spk_now(const lisa_speaker_t *spk) {
     return (uint64_t)scheduler_time_ns(spk->scheduler);
 }
 
-// Output samples, the decoder's level held, up to and including time `t`
+// Output samples, the line's level held, up to and including time `t`
 static void lisa_spk_emit_until(lisa_speaker_t *spk, uint64_t t) {
     while (spk->next_out_ns <= t) {
         int16_t v = audio_volume_apply((int16_t)spk->level, spk->volume);
@@ -488,15 +477,9 @@ static void lisa_spk_emit_until(lisa_speaker_t *spk, uint64_t t) {
     }
 }
 
-// A filter's coefficient for `dt` ns at time constant `tau` ns (Q16, at most 1)
-static int64_t lisa_spk_coef(uint64_t dt, uint32_t tau) {
-    uint64_t a = (dt << 16) / tau;
-    return a > 65536u ? 65536 : (int64_t)a;
-}
-
 // The bit clock stopped (the ACR left mode 4, or a gap between bits longer
 // than LISA_SPK_QUIET_NS): the samples up to the last bit go out with the
-// batch's tail, and the decoder rests
+// batch's tail, and the speaker rests
 static void lisa_spk_rest(lisa_speaker_t *spk) {
     lisa_spk_emit_until(spk, spk->last_bit_ns);
     if (spk->out.count > 0) {
@@ -505,12 +488,10 @@ static void lisa_spk_rest(lisa_speaker_t *spk) {
     }
     spk->active = false;
     spk->level = 0;
-    spk->syllabic = 0;
-    spk->history = 0;
 }
 
-// One bit off CB2 (VIA1 SR mode 4) into the decoder, or the end of the
-// bit clock (the ACR left mode 4)
+// One bit off CB2 (VIA1 SR mode 4), or the end of the bit clock
+// (the ACR left mode 4)
 static void lisa_spk_bit(void *ctx, uint32_t bit) {
     lisa_speaker_t *spk = ctx;
     if (bit == VIA_SR_CB2_STOP) {
@@ -527,22 +508,8 @@ static void lisa_spk_bit(void *ctx, uint32_t bit) {
         spk->last_bit_ns = now;
     }
     lisa_spk_emit_until(spk, now);
-    uint64_t dt = now - spk->last_bit_ns;
     spk->last_bit_ns = now;
-    // The syllabic filter: three equal bits charge it, anything else discharges it
-    spk->history = (uint8_t)(((spk->history << 1) | (bit & 1)) & 7);
-    bool coincide = spk->history == 0 || spk->history == 7;
-    int64_t a_syl = lisa_spk_coef(dt, LISA_SPK_TAU_SYL);
-    int32_t room = LISA_SPK_STEP_MAX - LISA_SPK_STEP_MIN;
-    if (coincide)
-        spk->syllabic += (int32_t)(((int64_t)(room - spk->syllabic) * a_syl) >> 16);
-    else
-        spk->syllabic -= (int32_t)(((int64_t)spk->syllabic * a_syl) >> 16);
-    // The integrator: up or down by the step, leaking toward zero
-    int32_t step = LISA_SPK_STEP_MIN + spk->syllabic;
-    int32_t level = spk->level + ((bit & 1) ? step : -step);
-    level -= (int32_t)(((int64_t)level * lisa_spk_coef(dt, LISA_SPK_TAU_INT)) >> 16);
-    spk->level = level > INT16_MAX ? INT16_MAX : level < INT16_MIN ? INT16_MIN : level;
+    spk->level = (bit & 1) ? LISA_SPK_LEVEL : -LISA_SPK_LEVEL;
 }
 
 // VIA1 port B: PB1-PB3 are the volume (VC0-VC2)
@@ -567,7 +534,7 @@ static bool lisa_spk_out_enabled(void *ctx) {
 }
 static bool lisa_spk_in_enabled(void *ctx) {
     (void)ctx;
-    return false; // the CVSD's record side (ENC, PB0) is not modelled
+    return false; // no sound input
 }
 static uint64_t lisa_spk_frames(void *ctx) {
     return ((lisa_speaker_t *)ctx)->out.meter.frames;
@@ -732,7 +699,7 @@ static int cops_input_key_raw(void *self, uint8_t byte) {
 // keycode, which the OS hit-tests against the cursor it has tracked.
 static int cops_input_mouse_move(void *self, int x, int y, const char *mode) {
     if (mode && strcmp(mode, "global") == 0)
-        return -EINVAL;
+        return -ENOTSUP;
     cops_inject_mouse(self, x, y, -1);
     return 0;
 }
@@ -840,6 +807,7 @@ static void lisa_profile_eject(config_t *cfg) {
 // machine.floppy's state: the controller and the nodes below it.
 typedef struct lisa_floppy {
     lisa_fdc_t *fdc;
+    struct object *floppy_obj; // machine.floppy
     struct object *drives_obj; // machine.floppy.drive (the collection)
     struct object *drive_obj; // machine.floppy.drive[0] (returned by the indexed get)
     image_node_t image_node; // the drive as a bay (image_class.h)
@@ -873,6 +841,16 @@ static image_t *lisa_fd_node_image(void *dev, unsigned slot) {
     (void)slot;
     lisa_floppy_t *fd = dev;
     return (fd && fd->fdc && lisa_fdc_disk_present(fd->fdc)) ? lisa_fdc_image(fd->fdc) : NULL;
+}
+
+// A diskette went in or came out: the frontend is told, as the Macintosh
+// drives' changes are (floppy.c), so an eject by the guest shows there.
+static void lisa_fd_disk_changed(void *ctx, uint32_t present) {
+    lisa_floppy_t *fd = ctx;
+    char path[OBJ_PATH_MAX];
+    object_compute_path(fd->floppy_obj, path, sizeof path);
+    event_emitf(GS_EVENT_NOTIFY, "{\"event\":\"floppy\",\"drive\":0,\"present\":%s,\"path\":\"%s\"}",
+                present ? "true" : "false", path);
 }
 
 // A restore's diskette (image_node_ops_t.hold): the FDC's block holds the rest.
@@ -997,13 +975,6 @@ static const object_life_t lisa_fd_life = {.save = lisa_fd_life_save, .load = li
 // machine.floppy's parameters: the disk-controller ROM id the board reports.
 typedef struct lisa_fd_params {
     uint8_t diskrom; // lisa_board_desc_t.fdc_diskrom (0: the controller's default)
-    // The configuration's startup device is the ProFile: parameter memory
-    // says BootVol = 2 (the parallel-port ProFile) with the checksum left NOT
-    // verifying -- a Lisa whose battery was just replaced.  The boot ROM then
-    // goes to the ProFile instead of stopping at its startup-device screen,
-    // and the OS restores its device table from the boot volume's own
-    // snapshot.  Otherwise the factory content: BootVol = the floppy.
-    bool boot_profile;
 } lisa_fd_params_t;
 
 // Built by the engine (machine_build.h): the 6504A controller over the
@@ -1024,8 +995,8 @@ static void *lisa_fd_build_construct(struct object *self, const void *params, co
     // detect (lisa_board_desc_t.fdc_diskrom).
     if (p->diskrom)
         lisa_fdc_set_diskrom(fd->fdc, p->diskrom);
-    if (p->boot_profile)
-        lisa_fdc_pram_init(fd->fdc, 2, false, false); // the configuration's record (a load replaces it)
+    fd->floppy_obj = self;
+    pulse_connect(lisa_fdc_disk_changed(fd->fdc), lisa_fd_disk_changed, fd);
     scheduler_set_source_object(cfg->scheduler, fd->fdc, self); // the FDC's events are the floppy's
     object_set_label(self, "Floppy");
     object_set_order(self, OBJ_ORDER_FLOPPY);
@@ -1059,7 +1030,6 @@ static void lisa_fd_build_made(const void *params, struct object_emit *e) {
 // The Lisa's floppy controller's entry
 static const param_field_t lisa_fd_fields[] = {
     PARAM_FIELD(lisa_fd_params_t, diskrom, PARAM_UINT, "diskrom"),
-    PARAM_FIELD(lisa_fd_params_t, boot_profile, PARAM_BOOL, "boot_profile"),
 };
 static const object_build_ops_t lisa_fd_build = {PARAM_FIELDS(lisa_fd_fields), .made = lisa_fd_build_made,
                                                  .construct = lisa_fd_build_construct,
@@ -1676,10 +1646,7 @@ static void lisa_children(const void *params, struct object_emit *e) {
     // Expose the Sony drive so disks can be inserted/ejected at runtime
     // (floppy.drive[0].insert / .eject), e.g. swapping the MacWorks loader
     // disk for its system disk.
-    const storage_bus_decl_t *boot = mac_seed_startup_bus(p->profile, p->desc, NULL);
-    object_emit_child(
-        e, "floppy", &lisa_fd_class,
-        &(lisa_fd_params_t){.diskrom = board->fdc_diskrom, .boot_profile = boot && boot->kind == STORAGE_KIND_PROFILE});
+    object_emit_child(e, "floppy", &lisa_fd_class, &(lisa_fd_params_t){.diskrom = board->fdc_diskrom});
     // The ProFile parallel hard disk
     object_emit_child(e, "disk", &lisa_hd_class, NULL);
 }
@@ -1814,7 +1781,7 @@ static void lisa_connect(struct object *self, config_t *cfg) {
     ls->speaker = machine_built_child(cfg, self, "sound");
     port8_connect(via_port(ls->via1, 1), lisa_via1_pb, ls, 0xFF);
     pulse_connect(via_sr_out(ls->via1), lisa_via_shift_out, ls);
-    // The speaker's CVSD, clocked off CB1 with the bits on CB2 (SR mode 4)
+    // The speaker's TONE line: the bits on CB2 (SR mode 4)
     pulse_connect(via_sr_cb2(ls->via1), lisa_spk_bit, ls->speaker);
     line_connect(via_irq(ls->via1), lisa_via1_irq, ls, NULL);
     // Port B's lines to the ProFile are open-collector and pulled up: an
@@ -1994,6 +1961,28 @@ static const profile_rom_t lisa_roms[] = {
     {NULL,   0},
 };
 
+// hw_profile_t.startup_medium: the ProFile is the configuration's startup
+// device and its disk went in.  Parameter memory then says BootVol = 2 (the
+// parallel-port ProFile) with the checksum left NOT verifying -- a Lisa whose
+// battery was just replaced -- so the boot ROM goes to the ProFile instead of
+// stopping at its startup-device screen, and the OS restores its device table
+// from the boot volume's own snapshot.  A blank disk can't start the machine
+// (the ROM stops at error 84), so it leaves the factory content, BootVol = the
+// floppy, as an empty ProFile does: the install diskette starts.
+static void lisa_startup_medium(config_t *cfg, image_t *img, int partition) {
+    (void)partition;
+    lisa_state_t *ls = lisa_st(cfg);
+    uint8_t block[532]; // a ProFile block: 20 tag bytes and 512 of data
+    if (!ls || disk_read_units(img, 0, block, 1) != sizeof block)
+        return;
+    for (size_t i = 0; i < sizeof block; i++) {
+        if (block[i] != 0) {
+            lisa_fdc_pram_init(ls->fdc, 2, false, false);
+            return;
+        }
+    }
+}
+
 const hw_profile_t machine_lisa = {
     .name = "Lisa 2",
     .id = "lisa",
@@ -2021,6 +2010,7 @@ const hw_profile_t machine_lisa = {
 
     .board = &lisa_board,
     .family = &lisa_family,
+    .startup_medium = lisa_startup_medium,
 };
 
 // The ROMs the model boots: content id, rank (profile_rom_t).
@@ -2060,4 +2050,5 @@ const hw_profile_t machine_macxl = {
 
     .board = &macxl_board,
     .family = &lisa_family,
+    .startup_medium = lisa_startup_medium,
 };

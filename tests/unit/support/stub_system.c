@@ -170,6 +170,9 @@ uint64_t scheduler_cpu_cycles(scheduler_t *sched) {
 // harness, so this is a no-op.  Weak so a suite that must observe the pulse
 // (m68k_vectors counts them for the `rsto` element) can override it.
 void __attribute__((weak)) system_reset_devices(void) {}
+void __attribute__((weak)) system_reset_instruction(void) {
+    system_reset_devices();
+}
 
 // Level-2 machine reset stub: a suite that links a device which can restart
 // the machine (the Cuda's CMD_RESET) without system.c gets a no-op.  The real

@@ -205,7 +205,11 @@ failed".
 The 64-byte PRAM ([reference pram.md](../../../reference/machines/lisa/pram.md))
 is `ram[192..255]` of the controller RAM (offset `$180 >> 1`).  The controller
 synthesises a factory-fresh block at construction (`lisa_fdc_pram_init`), and
-the block is part of the checkpointed controller state.  `machine.disk.pram_init
+the block is part of the checkpointed controller state.  Factory-fresh, the
+startup volume is the floppy; when the ProFile is the configuration's startup
+device and a disk that is not blank goes into it before power-on, it is the
+ProFile (`lisa_startup_medium`), so an empty or blank ProFile leaves a startup
+diskette to start.  `machine.disk.pram_init
 [boot_vol] [valid] [installed]` rebuilds it, and `machine.disk.pram_save "<path>"`
 / `machine.disk.pram_load "<path>"` (`lisa_fdc_pram_save` / `lisa_fdc_pram_load`)
 persist and restore it — load before booting, because the ROM reads PRAM at

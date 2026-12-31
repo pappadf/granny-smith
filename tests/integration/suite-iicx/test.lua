@@ -4,6 +4,8 @@
 --
 --   iicx-chime        iicx-boot-chime: sample-exact ASC wavetable chime
 --                     through the producer path
+--   iicx-64mb         64 MB in one bank passes the ROM's memory test: 7.1 comes
+--                     up from the hard disk
 --   iicx-gc-accel8    the 8•24 GC accelerated at 8 bpp with the counters
 --                     asserted, plus the absorbed iicx-824gc-adb-mouse
 --                     cursor-tracking checks
@@ -192,9 +194,10 @@ local function row_iicx_gc_beep()
     -- beep, and it moves whenever anything shifts where the guest is when the
     -- window opens (a device answering selection, a timer period, ADB
     -- traffic): a few frames either way, the waveform unchanged but for the
-    -- window edges.  The I/O wait-state remainder is the machine's own, so the
+    -- window edges and the odd sample where the table is re-rendered (every
+    -- ~450 frames), read just before the update or just after.  The I/O wait-state remainder is the machine's own, so the
     -- row captures the same beep alone or in the suite.
-    mac.check_sound("goldens/iicx-gc-beep.wav", 5423)
+    mac.check_sound("goldens/iicx-gc-beep.wav", 5427)
 
     -- Sample-exact compare against the golden (fails the test on any divergence).
     -- Loudness appears in the capture: the slider level lands in the ASC
@@ -222,7 +225,7 @@ local function row_iicx_gc_beep()
     machine.input.mouse.click(false)
     machine.scheduler.run(40000000)
 
-    mac.check_sound("goldens/iicx-gc-beep2.wav", 5427)
+    mac.check_sound("goldens/iicx-gc-beep2.wav", 5426)
     -- The waveform is the first beep's scaled from 5/7 to 6/7 (up to the
     -- timing-phase effect below): the Sound Manager re-renders the same table
     -- and no state leaks between beeps.  The second beep is LOUDER through
@@ -449,7 +452,16 @@ local function row_iicx_24ac_32bit()
     mac.report_perf("suite-iicx/iicx-24ac-32bit", machine.scheduler.instr_count)
 end
 
+-- 64 MB, bank A full of 16 MB SIMMs and bank B empty: the ROM's memory test
+-- wants the RAM to repeat above its top, as it does for the two-bank totals.
+local function row_iicx_64mb()
+    machine.boot{model = "iicx", ram = 65536, rom = vars.ROM}
+    machine.scsi.bus.attach_hd("../../data/systems/system_7_1_20mb_24ac_cd_32bit.img", 0)
+    mac.wait_until(mac.finder_current, 5000000, 1500000000, "iicx-64mb: the Finder did not come up")
+end
+
 mac.row("iicx-chime", row_iicx_chime)
+mac.row("iicx-64mb", row_iicx_64mb)
 -- iicx-gc-beep runs before the 8 bpp rows on purpose — see its comment.
 mac.row("iicx-gc-beep", row_iicx_gc_beep)
 mac.row("iicx-gc-accel8", row_iicx_gc_accel8)

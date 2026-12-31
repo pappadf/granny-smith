@@ -355,7 +355,10 @@ int atalk_ddp_send_to(struct atalk_conn *conn, const atalk_socket_addr_t *dest, 
 // drops its session and, when the printer was that machine's, restarts it:
 // any job in flight and what jobs made permanent go.  Its name and
 // configuration stay.  A request reaches the session of the connection it
-// came in on (atalk_conn_pap).
+// came in on (atalk_conn_pap).  link_connection reports the open connection
+// for a checkpoint (its id, 0 when none is open, and the workstation's end);
+// link_set_stale tells a restored link of it, to be closed when the
+// workstation next uses it.
 typedef struct pap_printer pap_printer_t;
 typedef struct pap_link pap_link_t;
 pap_printer_t *atalk_printer_register(struct atalk_network *net);
@@ -364,6 +367,8 @@ void atalk_printer_link_free(pap_link_t *link);
 void atalk_printer_register_timers(struct atalk_conn *conn, pap_link_t *link);
 void atalk_printer_link_unplug(pap_link_t *link);
 void atalk_printer_link_down(pap_link_t *link);
+uint8_t atalk_printer_link_connection(const pap_link_t *link, atalk_socket_addr_t *client);
+void atalk_printer_link_set_stale(pap_link_t *link, uint8_t conn_id, const atalk_socket_addr_t *client);
 pap_link_t *atalk_conn_pap(const struct atalk_conn *conn);
 
 // === Advertised names of the host's services (appletalk_nbp_service.c) ====

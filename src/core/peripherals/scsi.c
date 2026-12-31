@@ -1419,10 +1419,8 @@ scsi_t *scsi_init_named(struct object *node, struct scheduler *sched, const char
         object_set_label(scsi->object, primary ? "SCSI" : name);
         object_set_order(scsi->object, primary ? OBJ_ORDER_SCSI : OBJ_ORDER_SCSI_SECONDARY);
         scsi->bus_object = object_new(&scsi_bus_class, scsi, "bus");
-        if (scsi->bus_object) {
-            object_set_category(scsi->bus_object, M_CAT_ADVANCED);
+        if (scsi->bus_object)
             object_attach(scsi->object, scsi->bus_object);
-        }
         scsi_bind_devices(scsi);
     }
     return scsi;
@@ -1437,7 +1435,6 @@ scsi_t *scsi_init_bus(struct object *node, struct scheduler *sched) {
     scsi->bus_object = scsi->object;
     if (scsi->object) {
         object_set_label(scsi->object, "SCSI bus");
-        object_set_category(scsi->object, M_CAT_ADVANCED);
         scsi_bind_devices(scsi);
     }
     return scsi;

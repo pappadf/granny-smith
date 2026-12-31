@@ -13,6 +13,9 @@
     detectFdDriveCount,
     ejectMedia,
     imageInUseUnder,
+    usedByOtherTab,
+    OTHER_TAB_REFUSAL,
+    releaseAdvice,
     romInUseUnder,
     HD_UNMOUNT_REFUSAL,
     ROM_IN_USE_REFUSAL,
@@ -30,7 +33,7 @@
   import type { OpfsEntry, ImageCategory } from '@/bus/types';
   import { LARGE_IMPORT_BYTES, type MediaTypeId } from '@/lib/media';
   import { formatSize } from '@/lib/format';
-  import { downloadFiles, downloadRawImage } from '@/bus/fsOps';
+  import { saveFiles, saveRawImage } from '@/bus/saveAttached';
   import { storedDmgName } from '@/bus/importImage';
   import { startActivity, endActivity, setActivityDetail } from '@/state/activity.svelte';
   import { machine } from '@/state/machine.svelte';
@@ -58,10 +61,6 @@
   let { cat, open, onToggle, onMountedChange }: Props = $props();
 
   let entries = $state<OpfsEntry[]>([]);
-  // Rows an operation is working on (Compact), with what to show: their
-  // menu is closed until it finishes, so nothing renames, mounts or
-  // deletes the file the operation is reading.
-  let busy = $state<Record<string, string>>({});
   let loading = $state(false);
 
   async function refresh() {
@@ -185,9 +184,10 @@
 
   async function onRowContext(entry: OpfsEntry, ev: MouseEvent) {
     ev.preventDefault();
-    if (busy[entry.path]) {
+    // Its menu is closed until the operation on it finishes.
+    if (images.busy[entry.path]) {
       openContextMenu(
-        [{ label: busy[entry.path], disabled: true, action: () => {} }],
+        [{ label: images.busy[entry.path], disabled: true, action: () => {} }],
         ev.clientX,
         ev.clientY,
       );
@@ -207,6 +207,7 @@
       );
       return;
     }
+    const elsewhere = (await usedByOtherTab([entry.path])) !== null;
     const items: ContextMenuItem[] = [];
     if (cat === 'fd' || cat === 'hd' || cat === 'cd') {
       const verb = isRemovable ? (mounted ? 'Eject' : 'Insert') : mounted ? 'Unmount' : 'Mount';
@@ -239,18 +240,24 @@
     if ((cat === 'hd' || cat === 'cd') && /\.dmg$/i.test(entry.name))
       items.push({ label: 'Export as raw image…', action: () => doDownloadRaw(entry) });
     if ((cat === 'hd' || cat === 'cd') && !/\.dmg$/i.test(entry.name) && !mounted)
-      items.push({ label: 'Compact (store as .dmg)', action: () => doCompact(entry) });
-    // The running ROM, or an image the machine has inserted or mounted, is
-    // not renamed or deleted: greyed, with the reason (refuseInUse says the
+      items.push({
+        label: 'Compact (store as .dmg)',
+        action: () => doCompact(entry),
+        ...(elsewhere ? { disabled: true, title: OTHER_TAB_REFUSAL } : {}),
+      });
+    // The running ROM, or an image a machine (this tab's or another's) has
+    // inserted or mounted, is not renamed or deleted: greyed, with the reason (refuseInUse says the
     // same when it is reached another way).
     const romPin = pinnedRom
       ? { disabled: true, title: ROM_IN_USE_REFUSAL }
-      : mounted
-        ? {
-            disabled: true,
-            title: `In use by the machine: ${isRemovable ? 'eject' : 'unmount'} it first`,
-          }
-        : {};
+      : elsewhere
+        ? { disabled: true, title: OTHER_TAB_REFUSAL }
+        : mounted
+          ? {
+              disabled: true,
+              title: `In use by the machine. ${releaseAdvice(entry.path)}`,
+            }
+          : {};
     items.push({ label: 'Rename', action: () => doRename(entry), ...romPin });
     items.push({ label: 'Delete', action: () => doDelete(entry), danger: true, ...romPin });
     openContextMenu(items, ev.clientX, ev.clientY);
@@ -319,11 +326,22 @@
     onMountedChange?.();
   }
 
+  // How far a save is, in the status bar.
+  function showProgress(done: number, total: number) {
+    if (total > 0) setActivityDetail(`${Math.round((100 * done) / total)} %`);
+  }
+
   async function doDownload(entry: OpfsEntry) {
     startActivity(entry.name, 'Saving');
     try {
-      const r = await downloadFiles([entry.path]);
-      if (r.failures.length) showNotification(`Could not save '${entry.name}'`, 'error');
+      const r = await saveFiles([entry.path], undefined, showProgress);
+      if (r.failures.length)
+        showNotification(
+          `Could not save '${entry.name}'${r.firstError ? `: ${r.firstError}` : ''}`,
+          'error',
+        );
+      else if (r.live.length)
+        showNotification(`Saving '${entry.name}' as the machine has it now`, 'info');
     } finally {
       endActivity();
     }
@@ -332,10 +350,12 @@
   async function doDownloadRaw(entry: OpfsEntry) {
     startActivity(entry.name, 'Saving');
     try {
-      const r = await downloadRawImage(entry.path, (done, total) =>
-        setActivityDetail(`${Math.round((100 * done) / total)} %`),
-      );
-      if (r.ok) showNotification(`Exported '${entry.name}' as a raw image`, 'info');
+      const r = await saveRawImage(entry.path, showProgress);
+      if (r.ok)
+        showNotification(
+          `Exported '${entry.name}' as a raw image${r.live ? ', as the machine has it now' : ''}`,
+          'info',
+        );
       else if (r.error !== 'cancelled')
         showNotification(`Could not export '${entry.name}' as a raw image: ${r.error}`, 'error');
     } finally {
@@ -358,22 +378,29 @@
       message: `Store '${entry.name}' compressed as a .dmg and remove the raw file? Saved states that use this disk will no longer find it.`,
       confirmText: 'Compact',
     });
-    if (!ok) return;
+    if (!ok || (await refuseInUse(entry, 'compact'))) return;
     const dir = entry.path.replace(/\/[^/]+$/, '');
     let dest = `${dir}/${storedDmgName(entry.name)}`;
     for (let i = 2; await pathExists(dest); i++)
       dest = `${dir}/${storedDmgName(entry.name).replace(/\.dmg$/, `_${i}.dmg`)}`;
     startActivity(entry.name, 'Compacting');
-    busy[entry.path] = 'Compacting…';
+    images.busy[entry.path] = 'Compacting…';
+    images.busy[dest] = 'Being written…';
     try {
       const r = await convertImage(entry.path, dest, (done, total) => {
         if (total <= 0) return;
         const pct = `${Math.round((100 * done) / total)} %`;
-        busy[entry.path] = `Compacting · ${pct}`;
+        images.busy[entry.path] = `Compacting · ${pct}`;
         setActivityDetail(pct);
       });
       if (typeof r === 'string') {
         showNotification(`Could not compact '${entry.name}': ${r}`, 'error');
+        return;
+      }
+      // A machine may have taken the raw file meanwhile (New Machine, another
+      // tab): it keeps it, and the copy goes.
+      if (await refuseInUse(entry, 'compact')) {
+        await rmPath(dest);
         return;
       }
       const st = r;
@@ -382,11 +409,12 @@
         `'${entry.name}' compacted: ${formatSize(st.bytes_in ?? size ?? 0)} disk in ${formatSize(st.stored_bytes ?? 0)}`,
         'info',
       );
-      bumpImagesRevision();
-      await refresh();
     } finally {
-      delete busy[entry.path];
+      delete images.busy[entry.path];
+      delete images.busy[dest];
       endActivity();
+      // This view may be gone by now: whichever shows the images re-reads them
+      bumpImagesRevision();
     }
   }
 
@@ -398,9 +426,13 @@
       showNotification(`Can't ${what} '${entry.name}'. ${ROM_IN_USE_REFUSAL}.`, 'warning');
       return true;
     }
+    if (await usedByOtherTab([entry.path])) {
+      showNotification(`Can't ${what} '${entry.name}'. ${OTHER_TAB_REFUSAL}.`, 'warning');
+      return true;
+    }
     if (!(await imageInUseUnder([entry.path]))) return false;
     showNotification(
-      `Can't ${what} '${entry.name}' while the machine is using it. ${isRemovable ? 'Eject' : 'Unmount'} it first.`,
+      `Can't ${what} '${entry.name}' while the machine is using it. ${releaseAdvice(entry.path)}.`,
       'warning',
     );
     return true;
@@ -488,7 +520,7 @@
           name={entry.name}
           desc={romDesc[entry.path] || undefined}
           icon={iconForCategory(cat)}
-          badge={busy[entry.path] ?? mountBadge(entry.path)}
+          badge={images.busy[entry.path] ?? mountBadge(entry.path)}
           onContextMenu={(ev) => onRowContext(entry, ev)}
         />
       {/each}

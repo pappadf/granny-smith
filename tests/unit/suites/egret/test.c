@@ -446,6 +446,34 @@ TEST(test_auto_poll_runs_on_data_not_on_a_clock) {
     egret_delete(eg);
 }
 
+// The LC III ROM ends a reply in two writes: viaFull low, then sysSes low.  An
+// auto-poll packet that waited for the link goes out after the second one:
+// sent after the first, the sysSes edge would cut it off at its attention byte.
+TEST(test_a_waiting_auto_poll_packet_goes_out_after_the_session_closes) {
+    egret_t *eg = setup();
+    const uint8_t apoll_on[] = {PKT_PSEUDO, CMD_APOLL, 0x01};
+    host_exchange(eg, apoll_on, 3);
+
+    host_sends_nop(eg);
+    s_adb_has_data = true;
+    egret_adb_data_in(s_data_rx, 0);
+    fire("adb_talk"); // the packet waits: a reply is on its way
+    pb(eg, PB_SYSSES);
+    for (int i = 0; i < EG_TX_GUARD && !s_xcvr_high; i++) {
+        pb(eg, PB_SYSSES | PB_VIAFULL);
+        pb(eg, PB_SYSSES);
+    }
+    int before = s_sr_len;
+    pb(eg, PB_SYSSES | PB_VIAFULL);
+    pb(eg, PB_SYSSES);
+    ASSERT_EQ_INT(before, s_sr_len);
+    pb(eg, 0);
+    ASSERT_EQ_INT(before + 1, s_sr_len); // the attention byte...
+    ASSERT_TRUE(!s_xcvr_high); // ...of a packet with more to come
+
+    egret_delete(eg);
+}
+
 // The reaped response is not thrown away.  An autopoll reply's ADB data
 // left the device queue when the packet was built, so dropping it loses a
 // keystroke outright; the packet is parked and offered again.
@@ -545,6 +573,7 @@ TEST(test_restore_arms_no_events) {
 int main(void) {
     RUN(test_an_unclaimed_response_does_not_wedge_the_transport);
     RUN(test_auto_poll_runs_on_data_not_on_a_clock);
+    RUN(test_a_waiting_auto_poll_packet_goes_out_after_the_session_closes);
     RUN(test_an_unclaimed_auto_poll_packet_goes_back_ahead_of_a_newer_one);
     RUN(test_a_reaped_response_is_re_presented);
     RUN(test_a_reaped_tick_is_dropped_not_re_presented);

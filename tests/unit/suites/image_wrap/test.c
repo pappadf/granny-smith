@@ -491,6 +491,36 @@ static int wrap_disk(const uint8_t *d, uint32_t blocks, bool cd, image_t *img) {
     return rc;
 }
 
+// The image layer's notice, as image.c keeps it
+void image_add_notice(image_t *image, const char *text) {
+    free(image->notice);
+    image->notice = strdup(text);
+}
+
+// A partitioned disk without a driver whose volume is past the driver's reach
+// (a Mac OS X disk) is left as it is, with a notice.
+TEST(test_large_partitioned_disk_is_left_alone) {
+    const uint32_t vol = 0x1400000; // 10 GiB, and its map entry says so
+    uint8_t *d = (uint8_t *)calloc(200, BLK);
+    WR_BE16(d, DDM_SIG_ER);
+    map_entry(d, 1, 2, 1, 63, "Apple_partition_map");
+    map_entry(d, 2, 2, 100, vol, "Apple_HFS");
+    bare_head(d + 100 * BLK);
+    g_disk = d;
+    g_disk_len = 200 * BLK;
+    image_t img;
+    memset(&img, 0, sizeof img);
+    img.block_size = BLK;
+    img.raw_size = (uint64_t)(100 + vol) * BLK;
+    ASSERT_EQ_INT(IMAGE_WRAP_NONE, image_wrap_volume(&img, false));
+    ASSERT_TRUE(img.wrap_prefix == NULL);
+    ASSERT_TRUE(img.raw_size == (uint64_t)(100 + vol) * BLK);
+    ASSERT_TRUE(img.notice != NULL);
+    free(img.notice);
+    g_disk = NULL;
+    free(d);
+}
+
 // A driver counts when the ROM can load it: named by a DDM in the drive's
 // own blocks, inside the disk, and not empty.
 TEST(test_unloadable_drivers) {
@@ -607,6 +637,7 @@ int main(void) {
     RUN(test_boot_fields_are_carried);
     RUN(test_wrap_volume_keeps_boot_fields);
     RUN(test_wrap_refuses_4gib_volumes);
+    RUN(test_large_partitioned_disk_is_left_alone);
     RUN(test_unloadable_drivers);
     RUN(test_data_cds_are_left_alone);
     RUN(test_cd_prefix);

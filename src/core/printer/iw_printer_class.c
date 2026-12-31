@@ -134,7 +134,7 @@ static DEF_SETTER(attr_paper_set) {
         return busy_error("paper");
     p->set.paper = (uint8_t)idx;
     iw_printer_apply_paper(p);
-    iw_interp_reconfigure(&p->interp);
+    iw_interp_new_paper(&p->interp);
     return val_none();
 }
 

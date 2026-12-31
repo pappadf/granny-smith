@@ -197,6 +197,14 @@ for (const skin of SKINS) {
         ui.notify("Save State failed: disk full", "error");
       });
       await expect(page.locator(".toast.show")).toHaveCount(3);
+      // The frosted toasts slide in over the display, and Chromium may keep
+      // the layers of that slide, in which Midnight's display has square
+      // corners.  A resize after it has the page composited anew.
+      await page.waitForTimeout(400);
+      const size = page.viewportSize()!;
+      await page.setViewportSize({ ...size, width: size.width - 1 });
+      await page.waitForTimeout(100);
+      await page.setViewportSize(size);
       await shot(page, `toasts-${skin}.png`);
       // Dismiss them one by one (each close removes a toast from the list).
       while ((await page.locator(".toast").count()) > 0)

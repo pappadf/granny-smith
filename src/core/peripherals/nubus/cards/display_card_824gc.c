@@ -271,11 +271,11 @@ static uint32_t gc_dispatch_func(display_card_824gc_priv_t *p, uint32_t func, ui
         // old-style GrafPort → baseAddr at thePort+2 (portBits.rowBytes at +6
         // never has the top two bits set); CGrafPort → portVersion at +6 has
         // both top bits set → portPixMap handle at +2, then PixMap.baseAddr.
-        uint32_t tport = dram_be32(p, GC824_DRAM_CB + 0x170) & 0x00FFFFFFu;
+        uint32_t tport = gc_host_strip(dram_be32(p, GC824_DRAM_CB + 0x170));
         uint32_t pbase;
         if ((memory_debug_read_uint16(tport + 6) & 0xC000u) == 0xC000u) {
-            uint32_t pmh = memory_debug_read_uint32(tport + 2) & 0x00FFFFFFu;
-            uint32_t pm = memory_debug_read_uint32(pmh) & 0x00FFFFFFu;
+            uint32_t pmh = gc_host_strip(memory_debug_read_uint32(tport + 2));
+            uint32_t pm = gc_host_strip(memory_debug_read_uint32(pmh));
             pbase = memory_debug_read_uint32(pm);
         } else {
             pbase = memory_debug_read_uint32(tport + 2);

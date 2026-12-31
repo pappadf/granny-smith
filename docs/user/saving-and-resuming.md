@@ -8,8 +8,9 @@ automatically, and you can also save a machine to a file.
 
 While a machine runs, the emulator saves its complete state in the
 background about every 15 seconds of real time — however fast or slow the
-machine runs — and again when you switch to another browser tab. Nothing is
-saved while the machine is paused. The **CP** light in the status bar
+machine runs — and again when you pause it, when the Mac switches itself
+off (Special › Shut Down), and when you switch to another browser tab. A
+paused machine comes back paused, and one that is off comes back off. The **CP** light in the status bar
 flashes each time; hover over it to see when the last one was taken.
 
 **Machines with more than 128 MB of memory** start with automatic
@@ -39,8 +40,9 @@ asks:
 
 - **Resume** — the machine continues from its last checkpoint, as if it had
   never stopped.
-- **Start fresh** — the checkpoint is discarded and you get the Home
-  screen.
+- **Start fresh** — the saved machine is deleted, with everything the Mac
+  wrote to its disks, and you get the Home screen. The images in the
+  **Images** tab stay as they were loaded.
 
 A machine you **Shut down** is not offered: shutting down discards its
 automatic checkpoint along with the machine. To come back to it later, use
@@ -56,13 +58,19 @@ tab's machine: it does not offer to resume it, and nothing it does (Start
 fresh included) changes the other tab's saved state. The new tab keeps an
 automatic checkpoint of its own, which a reload of that tab resumes. The
 Checkpoints panel (§4) lists the other tab's autosave too, but will not
-load or delete it while that tab runs it.
+load or delete it while that tab runs it. In the same way, an image or a
+ROM that a machine in another tab is using can't be renamed, moved or
+deleted until you shut that machine down or close its tab.
 
 **Shared folder.** A resumed machine is not connected to the shared
 folder any more, even though the **Shared** icon is still on its desktop:
 the Mac removes the volume the first time it is used. Connect it again
 from the Chooser ([Sharing files](sharing-files.md) §1.4). The same goes
 for a checkpoint you load (§4) or a saved-state file you open (§5).
+
+**Printing.** A page that was on its way to the LaserWriter is not printed
+after a resume: the Mac says that the connection or the printing failed.
+Print it again.
 
 **Camera and microphone.** When a machine saved with the camera or the
 microphone connected (an AV Macintosh) is resumed, the emulator connects
@@ -105,7 +113,10 @@ kinds:
 What you can do with them:
 
 - **Double-click** an entry, or right-click → **Load**, to restore it.
-  The machine it replaces goes, and with it any breakpoints, watchpoints
+  With a machine on, running or paused, the page asks first: that machine
+  is discarded, with its automatic checkpoint and what it wrote to its
+  disks. Use **Create Checkpoint** or **Save State** before if you want to
+  keep it. It takes with it any breakpoints, watchpoints
   and logpoints you had set: the message that confirms the load says how
   many were removed.
 - Right-click → **Rename** to give it a meaningful name, or **Delete** to

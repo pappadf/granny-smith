@@ -30,3 +30,14 @@ with zipfile.ZipFile(f"{out}/big.zip", "w", zipfile.ZIP_DEFLATED) as z:
             n = min(left, len(zeros))
             m.write(zeros[:n])
             left -= n
+
+# Files that do not open: a zip and a .dmg cut off before their directory or
+# trailer, and a 7-Zip archive (its signature) of whole disk blocks.
+with open(f"{out}/deflated.zip", "rb") as f:
+    head = f.read(100 * 512)
+with open(f"{out}/cut.zip", "wb") as f:
+    f.write(head)
+with open(f"{out}/cut.dmg", "wb") as f:
+    f.write(bytes(range(256)) * 100 + b"x")
+with open(f"{out}/Disk.7z", "wb") as f:
+    f.write(b"7z\xbc\xaf\x27\x1c".ljust(4096, b"\xa5"))

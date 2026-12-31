@@ -31,8 +31,8 @@ export function slug(s: string, fallback: string): string {
 // The name the Create blank disk dialog offers for a new disk of `bytes`
 // (decision 28): "Untitled 20 MB", "Untitled 800 KB", "Untitled 1.4 MB" --
 // a readable default the user can change before Create.  The size is the
-// one the size list's `label` starts with when it has one ("10 MB Widget
-// (19448 blocks)" is a 10 MB disk, though 9.5 binary megabytes), else the
+// one the size list's `label` starts with when it has one ("10 MB ProFile
+// (19456 blocks)" is a 10 MB disk, though 9.5 binary megabytes), else the
 // bytes in binary megabytes, rounded as that list rounds them; the 1.4 MB
 // floppy keeps its familiar name.
 export function blankDiskDefaultName(bytes: number, label = ''): string {

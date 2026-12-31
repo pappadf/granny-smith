@@ -21,13 +21,16 @@ and so on. [Supported machines](machines.md) lists what each model offers.
    ("No ROMs in storage"), go **Back** and use **Load ROM...** first, or
    drop a ROM file on the dialog: it is stored and selected here (its model,
    or the one chosen when the ROM starts it too), and nothing starts until
-   you click **Start**.
+   you click **Start**. With the Power Macintosh 7500/8500/9500 ROM the
+   form opens on the 7500, which has built-in video.
 2. **Memory** — the RAM installed. The default is a typical configuration
    for the model.
 3. **AppleTalk** — **Active** (default) connects the Mac to Granny Smith's
    simulated AppleTalk network, with a file server and a LaserWriter (see
    [Sharing files](sharing-files.md) and [Printing](printing.md)).
    **Inactive** leaves the Mac's printer port free for a serial printer.
+   System 7.5 and later keep a setting of their own on the startup disk; if
+   the Chooser says **Active on restart**, click **Inactive** there too.
 4. **ImageWriter** — **None**, **ImageWriter** or **ImageWriter II**. The
    printer is connected to the serial port AppleTalk does not use: the
    modem port while AppleTalk is active, else the printer port. Choose that
@@ -50,6 +53,9 @@ and so on. [Supported machines](machines.md) lists what each model offers.
    screen show it here without a choice.
 3. **Video mode** — **Default (chosen by the Mac)** lets the Mac pick, as
    a new Mac would; or choose a resolution and colour depth to start in.
+   The Macintosh II, IIx and IIcx can't start in Thousands or Millions of
+   colors, so these are not in their list. With a disk that has 32-Bit
+   QuickDraw, such as System 7, choose them in the **Monitors** control panel.
 
 **The same monitor can look different on two Macs.** Each emulated monitor
 has its own colour response, as a real one has, and each Mac or display card
@@ -98,7 +104,9 @@ listed once per ROM: **… (generic video ROM)**, on Granny Smith's ROM,
 always; and **… (real video ROM)**, on Apple's, once you have loaded that
 ROM. On the SE/30 the same choice is the
 **Video ROM** option (§1): **Real video ROM** (once its ROM is loaded) or
-**Generic video ROM**.
+**Generic video ROM**. The choice is yours: if you load Apple's ROM while the
+form is open, the card already in it keeps the ROM it has. To change it,
+remove the card and add the other one.
 
 Some cards have options on their row. Where your browser supports WebGPU,
 the 3dfx Voodoo2 and the ATI Rage 128 have a **Rendering** menu,
@@ -115,8 +123,10 @@ Each drive has a menu:
   not list 1.4 MB disks; a `.moof` disk is always listed) and that the other
   drive does not have.
 - **Load image...** — pick a floppy image from your computer; it is stored
-  and selected.
-- **Create blank image...** — a new, empty 800K or 1.4 MB floppy. The
+  and selected. A disk this drive cannot read is stored too, but not
+  selected, and a notice says why.
+- **Create blank image...** — a new, empty 800K or 1.4 MB floppy (400K for
+  the 400K drives of the 128K and 512K). The
   dialog asks for its name, filled in as **Untitled 800 KB** or
   **Untitled 1.4 MB**; a name already taken gets a number (**Untitled
   800 KB 2**).
@@ -147,26 +157,32 @@ on the Plus).
    **Load image...**.
 4. **Start up from** — the disk the Mac starts from (it sets the Startup
    Disk control panel), or **No default (search all drives)**. A startup
-   floppy in the internal drive is always tried first, as on a real Mac.
+   floppy in the internal drive is always tried first, as on a real Mac
+   (not on a Lisa, below).
    A hard disk with no image starts empty (mount an image into it from
    the **Images** panel while the machine runs), so it cannot be the
-   startup disk: until you choose its image this shows **No default** (on a Lisa
-   or Macintosh XL with an empty ProFile, that lets a startup floppy such
-   as MacWorks boot).
+   startup disk: until you choose its image this shows **No default**. A
+   Lisa or Macintosh XL starts from its ProFile and not from the floppy, except
+   that an empty or blank ProFile leaves a startup floppy (MacWorks, an
+   installation diskette) to start.
    A disk image's Mac OS volumes are listed by name, one entry each
    ("Hard disk · Primary ATA bus Master · Macintosh HD"). On the Power
    Mac G3 the volume chosen on an ATA disk is the one Open Firmware
    starts, so this is how a Mac OS X disk boots: choose its volume (a
    Mac OS X volume is chosen for you when the disk has one). Every new G3
    carries Apple's Mac OS X patch in its NVRAM, as one that has run
-   Mac OS X does, and still starts Mac OS 8 and 9 from SCSI or ATA.
+   Mac OS X does, and still starts Mac OS 8 and 9 from SCSI or ATA. Mac
+   OS X starts from an ATA disk only; the form says so when its volume is
+   on a SCSI disk.
    The Plus has no **Start up from**: its ROM always starts from the disk
    with the highest SCSI ID.
 
 ## 6. Start
 
 - **Start** builds and starts the machine. The status bar then shows the
-  model and memory size.
+  model and memory size. While an image is still loading, its menu says so
+  and **Start** waits for it. If the machine cannot be started, a notice
+  says why and the form stays as you left it.
 - **Reset to defaults** returns every option to the model's default.
 - **Back** returns to the Home screen without starting anything.
 

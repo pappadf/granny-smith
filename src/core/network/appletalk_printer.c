@@ -124,6 +124,10 @@ struct pap_link {
     pap_session_t s; // the session, its connection and timers (pap_server.h)
     lw_session_t session;
     pap_completion_stream_t completion;
+    // The connection the workstation held when the checkpoint this link was
+    // restored from was saved; conn_id 0: none, or already closed.
+    uint8_t stale_conn_id;
+    atalk_socket_addr_t stale_client;
 };
 
 #define PAP_OF(session) ((pap_link_t *)(void *)((char *)(session) - offsetof(pap_link_t, s)))
@@ -425,26 +429,50 @@ static void pap_job_pull_output(pap_link_t *pap) {
     }
 }
 
+// What the prelude's flush writes to the output (laserwriter_prelude.ps)
+static const uint8_t PAP_FLUSH_MARK[] = {0, 'F', 'L', 'U', 'S', 'H', 0};
+
+// The bytes of `q` up to its first flush mark, and whether there is one.
+static size_t pap_reply_message(const byteq_t *q, bool *marked) {
+    const uint8_t *data = byteq_data(q);
+    size_t len = byteq_len(q);
+    *marked = true;
+    for (size_t i = 0; i + sizeof(PAP_FLUSH_MARK) <= len; i++)
+        if (memcmp(data + i, PAP_FLUSH_MARK, sizeof(PAP_FLUSH_MARK)) == 0)
+            return i;
+    *marked = false;
+    return len;
+}
+
 // Sends the job's queued output on the pending SendData credits, at most
-// one PAP data unit per credit, with EOF on the unit that ends a finished
-// job's output (an empty one when nothing is left to say).
+// one PAP data unit per credit and one flushed message per unit, as the
+// printer sends its buffer when the program flushes, with EOF on the unit that
+// ends a finished job's output (an empty one when nothing is left to say).
 static bool pap_try_deliver_pending_reply(pap_link_t *pap) {
     bool sent = false;
     while (byteq_len(&pap->session.reply) > 0 || pap->session.reply_eof_pending) {
         pap_held_read_t *credit = pap_status_queue_head(pap);
         if (!credit)
             break;
-        size_t n = byteq_len(&pap->session.reply);
-        if (n > PAP_MAX_DATA_SIZE)
+        bool marked;
+        size_t n = pap_reply_message(&pap->session.reply, &marked);
+        if (n == 0 && marked) { // nothing written since the flush before
+            byteq_consume(&pap->session.reply, sizeof(PAP_FLUSH_MARK));
+            continue;
+        }
+        if (n > PAP_MAX_DATA_SIZE) {
             n = PAP_MAX_DATA_SIZE;
-        bool last = n == byteq_len(&pap->session.reply);
+            marked = false;
+        }
+        size_t used = n + (marked ? sizeof(PAP_FLUSH_MARK) : 0);
+        bool last = used == byteq_len(&pap->session.reply);
         bool eof = last && pap->session.reply_eof_pending;
         LOG(2, "PAP -> Mac StatusData conn=%u bytes=%zu eof=%d source=interpreter", (unsigned)credit->atp.user[0], n,
             eof ? 1 : 0);
         pap_send_data_response(&credit->ddp, &credit->atp, credit->atp.user[0], byteq_data(&pap->session.reply), (int)n,
                                eof);
         pap_status_queue_pop(pap);
-        byteq_consume(&pap->session.reply, n);
+        byteq_consume(&pap->session.reply, used);
         if (eof)
             pap->session.reply_eof_pending = false;
         sent = true;
@@ -756,6 +784,21 @@ static bool lw_request_is_session(pap_link_t *pap, const ddp_header_t *ddp, cons
     return pap_request_is_session(pap->s.active, pap->s.conn_id, &pap->s.client, ddp, atp);
 }
 
+// A request on the connection a checkpoint was saved with
+// (atalk_printer_link_set_stale): this printer never saw its job, and the
+// workstation would tickle it, and wait for its next read, for ever.  Close
+// it, and its driver reports the connection lost.  Done on the workstation's
+// own request, not at the load, because that shows its driver is up and
+// which port it is on.
+static void pap_close_stale(pap_link_t *pap, const ddp_header_t *ddp, const atp_packet_t *atp) {
+    if (!pap_request_is_session(pap->stale_conn_id != 0, pap->stale_conn_id, &pap->stale_client, ddp, atp))
+        return;
+    LOG(2, "pap: conn=%u was open when the checkpoint was saved; closing it", (unsigned)pap->stale_conn_id);
+    uint8_t conn_id = pap->stale_conn_id;
+    pap->stale_conn_id = 0;
+    pap_issue_close_conn(pap, conn_id, &pap->stale_client);
+}
+
 // Handles PAP CloseConn requests: always acknowledged, and the job ends when
 // the request is its session's.
 static void pap_handle_close_conn(pap_link_t *pap, const ddp_header_t *ddp, atp_packet_t *atp) {
@@ -861,8 +904,11 @@ static void pap_socket_request_handler(const ddp_header_t *ddp, atp_packet_t *re
         log_hex(log_local_gate(), NULL, 10, "PAP <- Mac data", request->data, (size_t)request->data_len, 16);
 
     LOG_INDENT(4);
+    if (func == PAP_FUNC_SENDDATA || func == PAP_FUNC_TICKLE)
+        pap_close_stale(pap, ddp, request);
     switch (func) {
     case PAP_FUNC_OPEN:
+        pap->stale_conn_id = 0; // the workstation has moved on
         pap_handle_open(pap, ddp, request);
         break;
     case PAP_FUNC_SEND_STATUS:
@@ -1192,6 +1238,26 @@ void atalk_printer_link_unplug(pap_link_t *pap) {
     s_printer->client = NULL;
     pap_job_new_printer();
     pap_printer_set_status_resting();
+}
+
+uint8_t atalk_printer_link_connection(const pap_link_t *pap, atalk_socket_addr_t *client) {
+    memset(client, 0, sizeof(*client));
+    if (!pap)
+        return 0;
+    // One a restored link has not closed yet is still open to the workstation
+    if (!pap->s.active) {
+        *client = pap->stale_client;
+        return pap->stale_conn_id;
+    }
+    *client = pap->s.client;
+    return pap->s.conn_id;
+}
+
+void atalk_printer_link_set_stale(pap_link_t *pap, uint8_t conn_id, const atalk_socket_addr_t *client) {
+    if (!pap)
+        return;
+    pap->stale_conn_id = conn_id;
+    pap->stale_client = *client;
 }
 
 void atalk_printer_link_down(pap_link_t *pap) {

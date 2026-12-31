@@ -36,23 +36,29 @@
   <span class="gs-toast__icon sev-icon {toast.severity}" data-icon={SEV_ICON[toast.severity]}>
     <Icon name={SEV_ICON[toast.severity]} />
   </span>
-  <!-- One line, cut at the edge: the whole message on hover.  A wrapping
-       toast shows it all, scrolling past a few lines. -->
-  <span class="gs-toast__msg msg" class:wrap={toast.wrap} title={toast.msg}>{toast.msg}</span>
-  {#each toast.actions ?? [] as a (a.label)}
-    <Button
-      class="gs-toast__action toast-action"
-      variant="ghost"
-      disabled={a.disabled}
-      title={a.title}
-      onclick={() => {
-        a.action();
-        if (!a.keep) dismissToast(toast.id);
-      }}
-    >
-      {a.label}
-    </Button>
-  {/each}
+  <!-- The whole message, on as many lines as it takes (scrolling past ten);
+       the buttons go under it, so they take none of its width. -->
+  <div class="gs-toast__body">
+    <span class="gs-toast__msg msg">{toast.msg}</span>
+    {#if toast.actions?.length}
+      <div class="gs-toast__actions">
+        {#each toast.actions as a (a.label)}
+          <Button
+            class="gs-toast__action toast-action"
+            variant="ghost"
+            disabled={a.disabled}
+            title={a.title}
+            onclick={() => {
+              a.action();
+              if (!a.keep) dismissToast(toast.id);
+            }}
+          >
+            {a.label}
+          </Button>
+        {/each}
+      </div>
+    {/if}
+  </div>
   <IconButton
     class="gs-toast__close close-btn"
     icon="close"
@@ -87,18 +93,23 @@
     opacity: 1;
     transform: none;
   }
-  .gs-toast__msg {
+  .gs-toast__body {
     flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--gs-space-1);
   }
-  .gs-toast__msg.wrap {
-    white-space: normal;
+  .gs-toast__msg {
     overflow-wrap: anywhere;
     line-height: var(--gs-line-height-base);
     max-height: 10lh;
     overflow-y: auto;
+  }
+  .gs-toast__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--gs-space-1);
   }
   .gs-toast :global(.gs-toast__action) {
     flex-shrink: 0;

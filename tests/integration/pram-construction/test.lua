@@ -79,9 +79,9 @@ find{role = 'rtc'}[1].pram.boot_device = 5
 assert(find{role = 'rtc'}[1].pram.boot_device == 5, "boot_device does not read back")
 assert(find{role = 'rtc'}[1].pram.peek(0x7B) == 0xDA, "boot_device: refnum -(33+5) low byte")
 
--- AppleTalk Inactive is the printer port free.
+-- AppleTalk Inactive is the printer port in use by a serial driver (2).
 machine.boot{model = "se30", rom = F"${R}/iix-iicx-se30-97221136.rom", config = "{\"options\":{\"appletalk\":\"inactive\"}}"}
-assert((find{role = 'rtc'}[1].pram.peek(0x13) & 0x0F) == 0, "se30: AppleTalk Inactive still seeded active")
+assert((find{role = 'rtc'}[1].pram.peek(0x13) & 0x0F) == 2, "se30: AppleTalk Inactive still seeded active")
 
 -- The addressing option is MMFlags bit 0.  32-bit seeds what a System booted
 -- that way leaves ($05), around the family's other bits; 24-bit clears bit 0.

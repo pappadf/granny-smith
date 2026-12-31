@@ -60,6 +60,12 @@ size_t checkpoint_quick_buffer_capacity(void);
 void checkpoint_set_was_running(checkpoint_t *checkpoint, bool running);
 bool checkpoint_was_running(const checkpoint_t *checkpoint);
 
+// Whether the machine had switched its own supply off when it was saved
+// (config_t.powered_off).  Machine state no object of the tree holds: the
+// system layer sets it before close and restores it after a load.
+void checkpoint_set_powered_off(checkpoint_t *checkpoint, bool off);
+bool checkpoint_powered_off(const checkpoint_t *checkpoint);
+
 // Closes a checkpoint file and frees resources.  A consolidated checkpoint
 // is written to "<filename>.tmp" and renamed over `filename` here, when no
 // error occurred (else the partial file is removed and `filename` is left

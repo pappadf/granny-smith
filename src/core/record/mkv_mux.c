@@ -10,8 +10,8 @@
 //   EBML header        DocType "matroska", version 4, read version 2
 //   Segment            size "unknown" (8 bytes of ones) until close
 //     Void (64 B)      overwritten at close by a SeekHead: Info, Tracks, Cues
-//     Info             TimestampScale 1 ms, the apps, a Void that close
-//                      turns into the Duration
+//     Info             TimestampScale 1 ms, the apps, the Duration (a Void
+//                      until the first cluster, then the time covered so far)
 //     Tracks           video: V_MS/VFW/FOURCC, a BITMAPINFOHEADER with
 //                      FourCC ZMBV, DefaultDuration, pixel and display size;
 //                      audio: A_FLAC, "fLaC" + the STREAMINFO block, rate,
@@ -24,9 +24,10 @@
 // closes: at a video keyframe, after about a second, at 1 MB, or when a
 // block's 16-bit relative timestamp would not reach.  So the file on disk
 // is always a header and complete clusters (and possibly the start of one
-// whose write was cut), and a reader of an unclosed file stops cleanly at
-// the last complete cluster.  Block timestamps are pts rounded to the
-// millisecond: frame k of a track with period P ns is at round(k*P / 1e6).
+// whose write was cut), the Duration that of the clusters, and a reader of
+// an unclosed file stops cleanly at the last complete cluster.  Block
+// timestamps are pts rounded to the millisecond: frame k of a track with
+// period P ns is at round(k*P / 1e6).
 //
 // The tracks are interleaved here: packets wait per track until every
 // track has one, and the earliest goes out first (video before audio at
@@ -41,7 +42,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 // ============================================================================
 // Constants and macros
@@ -298,7 +301,7 @@ static void write_header(mkv_mux_t *m, const mux_video_t *v, const mux_audio_t *
     put_uint(m, ID_TIMESTAMP_SCALE, MKV_TIMESCALE_NS);
     put_binary(m, ID_MUXING_APP, MKV_APP, strlen(MKV_APP));
     put_binary(m, ID_WRITING_APP, MKV_APP, strlen(MKV_APP));
-    // Room for the Duration, known only at close; a Void until then.
+    // Room for the Duration; a Void until the first cluster is written.
     m->duration_at = m->len;
     put_void(m, MKV_DURATION_LEN);
     end_master(m, at);
@@ -348,13 +351,25 @@ static void write_header(mkv_mux_t *m, const mux_video_t *v, const mux_audio_t *
 // Static helpers: clusters and blocks
 // ============================================================================
 
-// Write the open cluster, its size now known, and flush it to the file.
+// Write the Duration so far over its placeholder, in ticks of the timestamp
+// scale.  The buffer must be empty.
+static void write_duration(mkv_mux_t *m) {
+    put_float(m, ID_DURATION, (double)m->end_ns / MKV_TIMESCALE_NS);
+    if (m->len == MKV_DURATION_LEN)
+        patch(m, m->duration_at, m->buf, m->len);
+    m->len = 0;
+}
+
+// Write the open cluster, its size now known, and flush it to the file.  The
+// Duration follows it, so a file that is never closed (the page reloaded, a
+// crash) still has its length.
 static void close_cluster(mkv_mux_t *m) {
     if (!m->cluster_open)
         return;
     end_master(m, m->cluster_size_at);
     flush_buf(m);
     m->cluster_open = false;
+    write_duration(m);
 }
 
 // Open a cluster at `ms`, noting a cue when it opens on a video keyframe.
@@ -559,11 +574,7 @@ static int mkv_close(muxer_t *base) {
     if (m->len == MKV_SEEK_VOID)
         patch(m, m->seek_void_at, m->buf, m->len);
     m->len = 0;
-    // The Duration over its Void, in ticks of the timestamp scale.
-    put_float(m, ID_DURATION, (double)m->end_ns / MKV_TIMESCALE_NS);
-    if (m->len == MKV_DURATION_LEN)
-        patch(m, m->duration_at, m->buf, m->len);
-    m->len = 0;
+    write_duration(m);
     int rc = m->err;
     if (fclose(m->f) != 0 && !rc)
         rc = errno ? -errno : -EIO;
@@ -609,7 +620,12 @@ muxer_t *mkv_mux_open(const char *path, const mux_video_t *video, const mux_audi
     flush_buf(m);
     if (m->err) {
         *err = m->err;
+        // Not even the header fits: leave no empty file (a device is no file of ours)
+        struct stat st;
+        bool ours = fstat(fileno(m->f), &st) == 0 && S_ISREG(st.st_mode);
         fclose(m->f);
+        if (ours)
+            unlink(path);
         mkv_free(m);
         return NULL;
     }

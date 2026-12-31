@@ -43,6 +43,26 @@ function suppressDefault(e: KeyboardEvent): void {
   if (screenHasKeyboard()) e.preventDefault(); // no stopPropagation: the core's listener still sees it
 }
 
+// How long a dead key without a keyup of its own is held.
+const DEAD_KEY_MS = 100;
+
+// Dead keys (´ or ^ on a German or French layout) waiting for their keyup, by
+// code.
+const deadKeys = new Map<string, ReturnType<typeof setTimeout>>();
+
+// Chrome on Linux sends a dead key's keydown and never its keyup, so the
+// machine would hold the key down for good.  One that has not come up after
+// DEAD_KEY_MS is let go here.
+function releaseDeadKey(e: KeyboardEvent): void {
+  clearTimeout(deadKeys.get(e.code));
+  deadKeys.delete(e.code);
+  if (e.type !== 'keydown' || e.key !== 'Dead' || !screenHasKeyboard()) return;
+  const { code, target } = e;
+  const up = () =>
+    target?.dispatchEvent(new KeyboardEvent('keyup', { key: 'Dead', code, bubbles: true }));
+  deadKeys.set(code, setTimeout(up, DEAD_KEY_MS));
+}
+
 // Ask before unloading while a machine is live.
 function confirmLeave(e: BeforeUnloadEvent): void {
   if (!machineIsLive()) return;
@@ -56,10 +76,14 @@ function confirmLeave(e: BeforeUnloadEvent): void {
 export function startScreenKeyGuard(win: Window = window): () => void {
   win.addEventListener('keydown', suppressDefault, true);
   win.addEventListener('keyup', suppressDefault, true);
+  win.addEventListener('keydown', releaseDeadKey, true);
+  win.addEventListener('keyup', releaseDeadKey, true);
   win.addEventListener('beforeunload', confirmLeave);
   return () => {
     win.removeEventListener('keydown', suppressDefault, true);
     win.removeEventListener('keyup', suppressDefault, true);
+    win.removeEventListener('keydown', releaseDeadKey, true);
+    win.removeEventListener('keyup', releaseDeadKey, true);
     win.removeEventListener('beforeunload', confirmLeave);
   };
 }

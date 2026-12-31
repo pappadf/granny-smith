@@ -72,8 +72,10 @@
 // records written before the worker attaches are consumed when it does
 // (the module is fetched on the first print job), and a job whose open
 // outlives LASERWRITER_OPEN_TIMEOUT_NS (laserwriter_job.c) fails.  LOST
-// means the worker gave up for good (the module failed to load or the
-// worker crashed): every outstanding request fails at the next poll.
+// means the worker is gone (it or its module failed to load, or it
+// crashed; the page sets the word for a worker that never attached): every
+// outstanding request fails at the next poll, and the next open starts over
+// with empty rings and a new attach request, for a new worker.
 #define LWRING_STATUS_DETACHED 0u
 #define LWRING_STATUS_ATTACHED 1u
 #define LWRING_STATUS_LOST     2u

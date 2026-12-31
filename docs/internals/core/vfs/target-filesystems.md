@@ -591,9 +591,10 @@ Eligibility rules:
 - **Non-empty fork only.** Files with `rsrc_fork.logical_size == 0`
   resolve `<file>/rsrc` and any deeper path as ENOENT.
 - **Where a fork exists.** HFS and MFS files, ISO 9660 files with an
-  associated file, and archive members serve `rsrc`; UFS partitions and
-  host paths have no resource forks, and `<path>/rsrc/...` cleanly returns
-  ENOENT on those.
+  associated file, archive members, and host files with an AppleDouble
+  companion (`._NAME`, as `cp` out of an image writes one) serve `rsrc`;
+  UFS partitions have no resource forks, and `<path>/rsrc/...` cleanly
+  returns ENOENT there.
 - **Real HFS filenames named `rsrc` or `finf`.** Disambiguated by a
   retry path in `image_vfs.c`: the synthetic interpretation is tried
   first; on miss the full literal component list is retried.
@@ -631,7 +632,7 @@ Content access (`src/core/vfs/vfs_class.c`, `src/core/shell/cmd_cp.c`):
 | Command | Effect |
 |---------|--------|
 | `files.ls [path]` | List a directory (names to stdout) — descends into images, partitions, and HFS/UFS directories. Defaults to the cwd. |
-| `files.list [path]` | Like `files.ls`, but returns a list `[{name, kind, size, rsrc_size, mtime, expandable}]` (`expandable` nil for a compressed archive member, which `files.expandable` decides) instead of printing (`size`: a Mac file's data fork, `rsrc_size`: its resource fork, 0 where there is none and on host files; `mtime`: Unix seconds, 0 when unknown; HFS/MFS dates are converted from the 1904 epoch). Same descent rules. This is what the web Filesystem tree calls to expand a disk image. |
+| `files.list [path]` | Like `files.ls`, but returns a list `[{name, kind, size, rsrc_size, mtime, expandable}]` (`expandable` nil for a compressed archive member, which `files.expandable` decides) instead of printing (`size`: a Mac file's data fork, `rsrc_size`: its resource fork, 0 where there is none; a host file's is the one in its `._NAME` companion; `mtime`: Unix seconds, 0 when unknown; HFS/MFS dates are converted from the 1904 epoch). Same descent rules. This is what the web Filesystem tree calls to expand a disk image. |
 | `files.cat <path>` | Dump a file's bytes — data fork, or `…/rsrc` resource fork, or `…/finf` Finder info. |
 | `files.mkdir <path>` | Create a directory — **host paths only** (an image path is an error, `EROFS`). An existing directory is success. |
 | `cp <src> <dst>` | Copy a file/tree, including *out of* an image into OPFS. |
@@ -691,9 +692,8 @@ The web frontend runs these through the **Terminal console**
 >   OPFS-to-OPFS drag still *moves*; an image source can't be moved, so it
 >   copies). The drag's drop-effect shows "copy" vs "move" accordingly.
 >
-> A file in an image with a resource fork expands to its `/rsrc` directory
-> (§3.6), unless it is itself an image or archive, which expands to its
-> contents.
+> A file with a resource fork expands to its `/rsrc` directory (§3.6), unless
+> it is itself an image or archive, which expands to its contents.
 
 ---
 

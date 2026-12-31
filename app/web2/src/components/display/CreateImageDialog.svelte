@@ -10,6 +10,7 @@
   import { uniquePath } from '@/bus/vfs';
   import { blankDiskDefaultName, safeFileName } from '@/lib/fileName';
   import type { BlankDisk } from '@/bus/profile';
+  import { floppyFitRefusal } from '@/lib/media';
   import { FD_DIR, HD_DIR } from '@/lib/opfsPaths';
 
   interface Props {
@@ -22,18 +23,28 @@
      * the core knows each bus's image format and sizes.
      */
     disks?: BlankDisk[];
-    /** For kind==='fd': whether the drive reads high-density (1.4 MB) disks.
-     *  An 800K drive (the Plus, the Lisa) was offered one, and the machine
-     *  then started with the drive empty. */
-    highDensity?: boolean;
+    /** For kind==='fd': the drive's type in the machine's profile ("400k",
+     *  "800k", "hd"); only the sizes it reads are offered. */
+    drive?: string;
     onClose: () => void;
     /** Called with the bare filename of the newly created image. */
     onCreated: (name: string) => void;
   }
-  let { open, kind, disks = [], highDensity = true, onClose, onCreated }: Props = $props();
+  let { open, kind, disks = [], drive = '', onClose, onCreated }: Props = $props();
 
   let diskIndex = $state(0); // the chosen entry of `disks`
-  let fdDensity = $state<'800K' | '1440K'>('800K');
+  // The blank floppies: files.create's size, its bytes and its layout.
+  const FLOPPIES = [
+    { value: '400K', bytes: 400 * 1024, layout: 'gcr400', label: '400 KB (single-sided)' },
+    { value: '800K', bytes: 800 * 1024, layout: 'gcr800', label: '800 KB (double density)' },
+    { value: '1440K', bytes: 1440 * 1024, layout: 'mfm1440', label: '1.4 MB (high density)' },
+  ];
+  // Those the drive reads; 400 KB only where nothing larger fits.
+  const floppies = $derived.by(() => {
+    const fit = FLOPPIES.filter((f) => !floppyFitRefusal(f.layout, drive));
+    return fit.length > 1 ? fit.filter((f) => f.value !== '400K') : fit;
+  });
+  let fdSize = $state('800K');
   let creating = $state(false);
   let error = $state('');
 
@@ -42,9 +53,9 @@
     void disks;
     diskIndex = 0;
   });
-  // A drive that reads no 1.4 MB disk is never left asking for one.
+  // A drive is never left asking for a size it does not read.
   $effect(() => {
-    if (!highDensity) fdDensity = '800K';
+    if (!floppies.some((f) => f.value === fdSize)) fdSize = floppies[0].value;
   });
 
   // The disk's name (decision 28): prefilled with a readable default for
@@ -52,13 +63,12 @@
   // user types their own.  The stored file is this name plus the format's
   // extension, made OPFS-safe and unique in its folder ("Untitled 20 MB
   // 2.dmg", the Finder's scheme).
-  const FD_BYTES = { '800K': 800 * 1024, '1440K': 1440 * 1024 } as const;
   const defaultName = $derived(
     kind === 'hd'
       ? disks[diskIndex]
         ? blankDiskDefaultName(disks[diskIndex].size, disks[diskIndex].label)
         : 'Untitled'
-      : blankDiskDefaultName(FD_BYTES[fdDensity]),
+      : blankDiskDefaultName(FLOPPIES.find((f) => f.value === fdSize)!.bytes),
   );
   let name = $state('');
   let nameEdited = $state(false);
@@ -101,7 +111,7 @@
         res = await createBlankImage(disk, path);
       } else {
         path = (await uniquePath(FD_DIR, fileName('.dsk'))).path;
-        res = await createBlankImage({ kind: 'floppy', size: fdDensity }, path);
+        res = await createBlankImage({ kind: 'floppy', size: fdSize }, path);
       }
       if (res !== true) {
         error = `Failed to create the disk image: ${res}`;
@@ -133,11 +143,8 @@
       <RadioGroup
         name="fd-density"
         label="Floppy capacity"
-        bind:value={fdDensity}
-        options={[
-          { value: '800K', label: '800 KB (double density)' },
-          ...(highDensity ? [{ value: '1440K' as const, label: '1.4 MB (high density)' }] : []),
-        ]}
+        bind:value={fdSize}
+        options={floppies.map(({ value, label }) => ({ value, label }))}
       />
     {/if}
     <Field label="Name" for="create-image-name" stacked class="dlg-name" error={nameError}>

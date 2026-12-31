@@ -222,7 +222,8 @@ and a capture (`appletalk.printer.capture`) to `printer_sink_capture` as
 - **wasm**: `em_main.c` overrides the sink (the ImageWriter uses it), but
   the LaserWriter never reaches it with bytes: the ring result carries no
   PDF — the interpreter worker posts the PDF to the page, which offers it in
-  the viewer dialog (a "Printed:" notice)
+  the viewer dialog (a "Printed:" notice; "Printed only in part" or "Not
+  printed", with the error, when one ended the job)
   ("The browser path" below). The document count still moves.
 - the default (no platform override) logs and drops the document.
 
@@ -444,7 +445,9 @@ version). The pieces:
   flag), the STAT words counting jobs and feeds. A failed module load, a
   version mismatch, a framing violation or a library exception sets the
   STATUS word to LOST, after which the core fails whatever it was waiting
-  on and the session aborts with the reason in the status string.
+  on and the session aborts with the reason in the status string. The page
+  sets LOST itself for a worker that could not load, and shows the reason;
+  the next job's open resets the rings and asks for a new worker.
 * **The download** — the PDF never enters the core. At FINISH the worker
   posts `{jobId, title, name, pages, pdf}` to the page (the PDF
   transferred), and the page downloads it at once through a Blob and an
@@ -474,7 +477,15 @@ used when the OPEN creates the printer and ignored after, so the prelude
 runs once per printer, not per job. The prelude
 defines the `statusdict` timeouts, the Level 1 page-size procedures, and
 the userdict page-type names a LaserWriter provides; it is written from the
-published language reference, not from any driver. It originally lived in
+published language reference, not from any driver.  It also makes
+`languagelevel` 2: the interpreter says 3 but refuses `ImageType` 3 and 4
+with a rangecheck, and LaserWriter 8.7 (Mac OS 9) sends its icons as masked
+images to a Level 3 printer.  For the oldest drivers (LaserWriter 3.1, System 3.2) it
+redefines two operators. `flush` leaves a mark in the output, at which the
+PAP layer (`pap_try_deliver_pending_reply`) ends the message: such a driver
+reads its font list one message per name, and a list sent in one piece left it
+waiting for the rest. `file` answers `(%stdin)` with the job's own stream,
+from which that driver's bitmaps are read. It originally lived in
 gs-test-data; it now lives in the repository as the emulator's own asset.
 
 ## 4. Object-model / shell surface
@@ -498,7 +509,12 @@ build.
 Nothing of the job is saved. The printer and its interpreter belong to the
 network, which no machine checkpoints, and a restored connection has no
 PAP sessions ([appletalk_server.md](appletalk_server.md) §5), so a job in
-flight at a save does not go on after a load.
+flight at a save does not go on after a load. The connection's block does
+name the PAP connection that was open (`atalk_printer_link_connection`): at
+the workstation's first Tickle or SendData on it after the load, the printer
+sends it a CloseConn (`pap_close_stale`). Without that the driver, which
+tickles a socket that is still there, would show its last status and wait
+without end.
 
 ## 6. Testing
 

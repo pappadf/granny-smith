@@ -113,17 +113,18 @@ callbacks is emitted at its source too; the page's subscribers handle each
 
 | Event | Emitted by | Payload |
 |---|---|---|
-| `state:power` | soft power (`system_power_off`): off when the guest switches the machine off (Shut Down on a soft-power Mac, the Lisa's COPS), on when a power cycle switches it back on; the status bar says "Powered off" and the toolbar's Run button is Power on meanwhile | `{state}`, `on` or `off` |
+| `state:power` | soft power (`system_power_off`): off when the guest switches the machine off (Shut Down on a soft-power Mac, the Lisa's COPS), on when a power cycle switches it back on, and which of the two when a machine is attached (a checkpoint of a machine that was off leaves it off); the status bar says "Powered off" and the toolbar's Run button is Power on meanwhile | `{state}`, `on` or `off` |
 | `state:perf_every` | `log.perf_every` when it is set; the page's own monitor follows it | `{seconds}` |
+| `state:pacing` | `pacing.mode` was set, by whoever: the toolbar follows it | `{mode}` (`paced`, `accelerated`, `turbo`) |
 | `state:speed` | the scheduler, whenever the effective speed changes (governor step, pin, mode switch) | `{x256}` |
 | `state:breakpoint_hit` | the debugger, at the hit | `{pc, addr}` |
 | `state:assert_failed`, `state:assert_expr` | the failure hook | `{where}`, `{expr}` |
 | `state:perf` | the tick, ~1 Hz; the sample that would straddle a machine change is skipped | `{mips, tps, tick_max_ms, tick_p50_ms, poll_max_ms, engine, jit_pct, jit_sup, jit_regions, jit_kb, ppc}`: `engine` is `interpreter` (predecode off), `predecoded` or `jit` (the PowerPC translation tier on, a PowerPC machine); `jit_pct` the share of the sample's instructions that ran translated |
 | `state:renderer` | the core thread's display update, once, after the render thread gave up: no WebGL 2 context, one lost while it came up, one lost later (checked every animation frame, before any GL call), or display shaders the driver would not build; the page replaces the UI with the graphics error page | `{status, detail}`, `status` one of `no_context`, `context_dead`, `context_lost`, `shader_failed` |
-| `state:screen` | the renderer, where it consumes a shape change, once when a machine is attached (boot or restore, before any frame), and when a running machine gains or loses its display | `{present: true, width, height, par_w, par_h}`; for a machine with no display at all, `{present: false, why}` -- `why` the boot's note on a display card's seat it left empty (`system_display_note`), or `""`. The page shows a "No display" placeholder in the canvas's place and does not grab the pointer |
+| `state:screen` | the renderer, where it consumes a shape change, once when a machine is attached (boot or restore, before any frame), and when a running machine gains or loses its display | `{present: true, width, height, par_w, par_h}`; for a display whose mode is not set yet, `{present: true}` alone; for a machine with no display at all, `{present: false, why}` -- `why` the boot's note on a display card's seat it left empty (`system_display_note`), or `""`. The page shows a "No display" placeholder in the canvas's place and does not grab the pointer |
 | `state:machine_replacing` | `system_replace_begin`: a `machine.boot` or `checkpoint.load` that passed validation is about to destroy the running machine; exactly one of `machine_booted` or `machine_shut_down` follows | `{}` |
 | `state:machine_booted` | the install step (`system_install`): `machine.boot`, `checkpoint.load` (not `machine.restart`, which builds nothing); the page re-reads the machine's name, RAM and capabilities on it (`followMachineChanges`, `bus/boot.ts`), so a machine replaced from the Terminal shows too | `{model, restored}` |
-| `state:machine_shut_down` | `system_shut_down` (`machine.shutdown`), or a replace whose build failed (`system_replace_failed`): the machine is gone and none replaces it | `{}` |
+| `state:machine_shut_down` | `system_shut_down` (`machine.shutdown`), or a replace whose build failed (`system_replace_failed`): the machine is gone and none replaces it | `{}`, or `{"failed":true}` for the failed replace |
 | `state:recorder` | the screen recorder (`record.c`): a recording `started`, at most once a host second while `recording`, a new file (`segment`), the file closed while the page is hidden (`suspended`), an `error` (then `stopped`), `stopped`; `state/recorder.svelte.ts` keeps the page's copy (see "Screen recording" below) | `{state, path, segment, frames, seconds, bytes, dropped, external}`, `message` with `error` |
 | `notify:floppy` | the floppy controller, on insert, eject (guest or host) and restore | `{drive, present, path}`, `path` the controller's object path, wherever the model puts it |
 | `notify:media` | the SCSI bus, when a device's medium is inserted or ejected (guest or host) | `{bus, id, present, path}`, `path` the bus's object path |
@@ -198,10 +199,9 @@ call's error. `REQ_CANCEL` of the request — or of the script whose call it
 is — cancels the job at its next chunk (`io_cancelled`); a cancelled copy
 leaves no partial destination. Writing over, moving or removing a path a
 device has open answers `E_BUSY`; reading inside it (`files.ls`, `files.cat`,
-a copy out) reads the disk as the guest has written it, read-only. An `image.export` snapshots the disk's
-read side (its own handles, a copy of the modification bitmap) on the
-emulator thread and write-locks the device until the file is written: a
-guest write to it fails meanwhile, as a drive being copied does. Without
+a copy out) reads the disk as the guest has written it, read-only. An `image.export` snapshots the disk
+on the emulator thread and writes that moment of it, whatever the guest
+writes meanwhile (`core/storage/storage.md`, "Views"). Without
 a worker (`--io=sync`) the same work runs inline, with the same hooks.
 
 **Downloads.** `files.download path` is an I/O job that reads the file 4 MB at

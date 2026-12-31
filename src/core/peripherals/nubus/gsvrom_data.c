@@ -31,19 +31,19 @@ static const struct {
 } s_frags[GSVROM_PERSONALITIES][3] = {
     [GSVROM_JMFB] = {{gsvrom_frag_jmfb_init, sizeof(gsvrom_frag_jmfb_init)},
                      {gsvrom_frag_jmfb_drvr, sizeof(gsvrom_frag_jmfb_drvr)},
-                     {NULL, 0}                                                 },
+                     {NULL, 0}                                                   },
     [GSVROM_BOOGIE] = {{gsvrom_frag_boogie_init, sizeof(gsvrom_frag_boogie_init)},
                      {gsvrom_frag_boogie_drvr, sizeof(gsvrom_frag_boogie_drvr)},
-                     {NULL, 0}                                                 },
+                     {gsvrom_frag_boogie_sinit, sizeof(gsvrom_frag_boogie_sinit)}},
     [GSVROM_MDCGC] = {{gsvrom_frag_mdcgc_init, sizeof(gsvrom_frag_mdcgc_init)},
                      {gsvrom_frag_mdcgc_drvr, sizeof(gsvrom_frag_mdcgc_drvr)},
-                     {gsvrom_frag_mdcgc_sinit, sizeof(gsvrom_frag_mdcgc_sinit)}},
+                     {gsvrom_frag_mdcgc_sinit, sizeof(gsvrom_frag_mdcgc_sinit)}  },
     [GSVROM_SE30] = {{gsvrom_frag_se30_init, sizeof(gsvrom_frag_se30_init)},
                      {gsvrom_frag_se30_drvr, sizeof(gsvrom_frag_se30_drvr)},
-                     {NULL, 0}                                                 },
+                     {NULL, 0}                                                   },
     [GSVROM_TOBY] = {{gsvrom_frag_toby_init, sizeof(gsvrom_frag_toby_init)},
                      {gsvrom_frag_toby_drvr, sizeof(gsvrom_frag_toby_drvr)},
-                     {NULL, 0}                                                 },
+                     {NULL, 0}                                                   },
 };
 
 const uint8_t *gsvrom_frag(gsvrom_personality_t p, gsvrom_frag_kind_t k, size_t *out_size) {
@@ -249,11 +249,11 @@ static const gsvrom_traits_t s_traits[GSVROM_PERSONALITIES] = {
                      1                                                                                                               },
 };
 
-// The GC's frame buffer windows: the card's DRAM in super-slot space, and the
-// 1 MB of standard slot space a 24-bit system reaches it through
-#define GC_DRAM_BASE 0xC000000u
-#define GC_DRAM_SIZE 0x200000u
-#define GC_STD_SIZE  0x100000u
+// The GC's frame buffer window, the card's DRAM in super-slot space, and the
+// 1 MB of standard slot space a 24-bit system reaches a card through
+#define GC_DRAM_BASE  0xC000000u
+#define GC_DRAM_SIZE  0x200000u
+#define STD_SLOT_SIZE 0x100000u
 
 // Fill one declrom_vidmode_t for `bpp` under this personality's rules.
 static declrom_vidmode_t make_mode(gsvrom_personality_t p, const nubus_monitor_t *m, int bpp) {
@@ -307,9 +307,10 @@ static uint32_t window_length(gsvrom_personality_t p, const nubus_monitor_t *m) 
 }
 
 // The modes row `m`'s sResource declares: its depths[], or, for the GC, whose
-// rows list the startup depths, every depth its configuration has -- in the
-// 24-bit sister, those whose frame fits standard slot space at 8 bpp or less,
-// as the genuine ROM's do.
+// rows list the startup depths, every depth its configuration has.  A 24-bit
+// sister declares those whose frame fits standard slot space at 8 bpp or less,
+// as the genuine ROMs' do: a ROM without 32-bit QuickDraw runs it, which
+// neither draws direct depths nor reaches past the slot's 1 MB.
 static size_t row_modes(gsvrom_personality_t p, const nubus_monitor_t *m, bool sister24, declrom_vidmode_t *modes,
                         size_t max) {
     size_t n = 0;
@@ -317,13 +318,14 @@ static size_t row_modes(gsvrom_personality_t p, const nubus_monitor_t *m, bool s
         const gc824_config_t *c = gc824_config(m->srsrc_sister);
         for (int bpp = 1; c && bpp <= 32 && n < max; bpp *= 2) {
             uint32_t rb = gc824_config_row_bytes(c, bpp);
-            if (rb && !(sister24 && (bpp > 8 || c->fb_offset + rb * c->height > GC_STD_SIZE)))
+            if (rb && !(sister24 && (bpp > 8 || c->fb_offset + rb * c->height > STD_SLOT_SIZE)))
                 modes[n++] = make_mode(p, m, bpp);
         }
         return n;
     }
     for (const int *d = m->depths; d && *d && n < max; d++)
-        modes[n++] = make_mode(p, m, *d);
+        if (!sister24 || *d <= 8)
+            modes[n++] = make_mode(p, m, *d);
     return n;
 }
 
@@ -389,18 +391,18 @@ declrom_builder_t *gsvrom_generate(gsvrom_personality_t p, const nubus_monitor_t
         };
         ok = ok && declrom_add_video_srsrc(b, m->srsrc_sister, &v);
         if (ok && gsvrom_sister24(p)) {
-            // The monitor's 24-bit sister: the same modes without
+            // The monitor's 24-bit sister: its modes of 8 bpp or less without
             // f32BitMode, so the Slot Manager gives a 24-bit system the
             // device base in the $Fss00000 form its code reaches (Apple's
             // 8*24 ROM pairs its $Ax family with $Bx the same way).
             // PrimaryInit keeps the one the boot's addressing mode wants.
             declrom_vidsrsrc_t s24 = v;
             s24.flags = 2; // fOpenAtStart
+            s24.mode_count = row_modes(p, m, true, modes, 8);
             if (p == GSVROM_MDCGC) {
                 s24.use_major = false;
                 s24.base = t->fb_minor;
-                s24.length = GC_STD_SIZE;
-                s24.mode_count = row_modes(p, m, true, modes, 8);
+                s24.length = STD_SLOT_SIZE;
             }
             ok = declrom_add_video_srsrc(b, (uint8_t)(m->srsrc_sister ^ gsvrom_sister24(p)), &s24);
         }

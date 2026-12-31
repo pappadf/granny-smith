@@ -23,6 +23,7 @@ import {
 import { images, type MountInfo } from '@/state/images.svelte';
 import { showNotification } from '@/state/toasts.svelte';
 import { findRole } from '@/lib/objectFind';
+import { holdFiles, filesHeldElsewhere } from '@/lib/fileLocks';
 import { getActiveProfile } from './profile';
 import { isTaggedEnum, isTaggedObject } from '@/lib/taggedValue';
 
@@ -62,7 +63,6 @@ async function sayImageNotice(bay: string, path: string): Promise<void> {
     `${path.split('/').pop()}: ${notice}`,
     notice.includes('cannot start') ? 'warning' : 'info',
     [{ label: 'OK', action: () => {} }],
-    { wrap: true },
   );
 }
 
@@ -220,7 +220,7 @@ export async function noDriveFor(category: MediaTypeId, path: string): Promise<s
       bays.some((b) => b.type === 'cd') &&
       ((await identifyFile(gsEval, path).catch(() => null))?.fits.includes('cd') ?? false);
     return (
-      'is a hard-disk image, and a running machine takes no new hard disk: not stored. ' +
+      'is a hard-disk image, and this machine has no free place for one: not stored. ' +
       (disc
         ? 'To use it as a disc, add it in Images › CD-ROM'
         : 'Add it in Images › Hard Disk to use it in New Machine')
@@ -335,12 +335,43 @@ export async function pathsInUse(): Promise<Set<string>> {
   return out;
 }
 
-// The first image in use that is one of `paths` or lies under one of them (a
+// The first of `used` that is one of `paths` or lies under one of them (a
 // folder, an archive holding the medium), or null.
-export async function imageInUseUnder(paths: string[]): Promise<string | null> {
-  const used = await pathsInUse();
-  for (const p of paths) for (const u of used) if (u === p || u.startsWith(`${p}/`)) return u;
+function usedUnder(used: Iterable<string>, paths: string[]): string | null {
+  for (const u of used) if (paths.some((p) => u === p || u.startsWith(`${p}/`))) return u;
   return null;
+}
+
+// The first image the running machine uses that is, or lies under, one of
+// `paths`, or null.
+export async function imageInUseUnder(paths: string[]): Promise<string | null> {
+  return usedUnder(await pathsInUse(), paths);
+}
+
+// The same for the images and ROMs the machines of other tabs use.
+export async function usedByOtherTab(paths: string[]): Promise<string | null> {
+  return usedUnder(await filesHeldElsewhere(), paths);
+}
+
+// Why a file another tab's machine uses is not deleted, moved or renamed.
+export const OTHER_TAB_REFUSAL =
+  'The machine in another tab of this browser is using it: shut it down there, or close that tab, first';
+
+// What the user must do before a file this tab's machine uses at `path` can be
+// changed: a floppy or a disc can be ejected, a hard disk stays in until the
+// machine is shut down.
+export function releaseAdvice(path: string): string {
+  const kind = images.mounted[path]?.kind;
+  return kind === 'fd' || kind === 'cd' ? 'Eject it first' : 'Shut the machine down first';
+}
+
+// Tell the other tabs which images and ROMs this tab's machine uses (none
+// when `live` is false).  A later call supersedes one still asking the core.
+let claimGen = 0;
+export async function claimFilesInUse(live: boolean): Promise<void> {
+  const gen = ++claimGen;
+  const files = live ? [...(await pathsInUse()), ...(await machineRomPaths().catch(() => []))] : [];
+  if (gen === claimGen) holdFiles(files);
 }
 
 // The files the running machine's ROM was loaded from (one, or both chips
@@ -389,6 +420,14 @@ export async function fdDrivePresent(d: number): Promise<boolean> {
 // it is no floppy (files.identify).
 export async function identifyFloppy(path: string): Promise<string> {
   return (await identifyFile(gsEval, path))?.floppy ?? '';
+}
+
+// Whether the image at `path` is a floppy no Mac starts from (a data disk, a
+// PC disk, a blank one).  False for anything the core cannot say.
+export async function isDataFloppy(path: string): Promise<boolean> {
+  const id = await identifyFile(gsEval, path).catch(() => null);
+  // A MOOF's tracks may be copy-protected: what its sectors say is no proof.
+  return !!id?.floppy && !id.bootBlocks && !id.encoding.includes('moof');
 }
 
 // The kinds of drive that take the image at `path` (files.identify's
@@ -445,6 +484,30 @@ export async function imageFileName(target: string): Promise<string> {
 
 // Export an attached image to `dest`: true, or the core's raw answer (an
 // error naming why, or false).
-export async function exportImage(target: string, dest: string): Promise<unknown> {
-  return gsEval(`${target}.export`, [dest]);
+export async function exportImage(
+  target: string,
+  dest: string,
+  onProgress?: (done: number, total: number) => void,
+): Promise<unknown> {
+  return onProgress
+    ? gsEvalWithProgress(`${target}.export`, [dest], onProgress)
+    : gsEval(`${target}.export`, [dest]);
+}
+
+// The bay of this machine that holds each writable disk image, by the image's
+// path: a floppy or hard disk, which may differ from its stored file.
+export async function writableBays(): Promise<Map<string, string>> {
+  const held = await readMounts().catch(() => ({}));
+  return new Map(
+    Object.entries({ ...images.mounted, ...held })
+      .filter(([, m]) => m.kind === 'fd' || m.kind === 'hd')
+      .map(([path, m]) => [path, m.bay]),
+  );
+}
+
+// The file name for an export of the image at object path `target`, which
+// says what the export writes (`<image>.export_name`).
+export async function imageExportName(target: string): Promise<string> {
+  const r = await gsEval(`${target}.export_name`);
+  return typeof r === 'string' ? r : '';
 }

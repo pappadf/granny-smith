@@ -17,6 +17,7 @@
 #include "namespace.h"
 #include "source.h"
 #include "vbuf.h"
+#include "job/job.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -29,6 +30,9 @@
 // on first use.  Always a normalised absolute path; one inside an image
 // keeps its in-image part, which the resolver re-walks on each use.
 static char s_cwd[VFS_PATH_MAX] = "";
+
+// Whether vfs_set_cwd made s_cwd another directory than the process's.
+static bool s_cwd_moved;
 
 // The VFS lock (vfs.h, "Threading"): recursive, made once.
 static pthread_mutex_t s_vfs_mu;
@@ -129,6 +133,21 @@ static int probe_host_file(const char *path, image_mount_t **out) {
     return pr;
 }
 
+// True if the FIRST component of `rem` (which starts with '/') is a synthetic
+// fork keyword — i.e. `rem` addresses the just-matched file's own fork rather
+// than descending into it as a nested image.  Deeper "rsrc"/"finf" belong to
+// files *inside* a nested image and must not disqualify the descent.
+static bool first_component_is_fork(const char *rem) {
+    const char *p = rem;
+    while (*p == '/')
+        p++;
+    const char *start = p;
+    while (*p && *p != '/')
+        p++;
+    size_t len = (size_t)(p - start);
+    return vfs_is_fork_keyword(start, len);
+}
+
 // Walk `resolved` from left to right.  At the first intermediate segment
 // that resolves to a regular file, probe it as an image or archive; on success set
 // *out_prefix_len to the byte length of the image-file prefix and return
@@ -178,6 +197,15 @@ static image_mount_t *walk_for_descent(const char *resolved, size_t *out_prefix_
                 *out_prefix_len = j;
                 return mount;
             }
+            // A plain file's own forks: the file is the one entry of its
+            // mount, whose paths start in the directory it is in.
+            if (pr == -ENOTDIR && first_component_is_fork(resolved + j)) {
+                pr = image_vfs_acquire_host_forks(tmp, &mount);
+                if (pr == 0) {
+                    *out_prefix_len = i - 1;
+                    return mount;
+                }
+            }
             *rc = pr;
             return NULL;
         }
@@ -204,21 +232,6 @@ static bool tail_has_fork_component(const char *tail) {
             return true;
     }
     return false;
-}
-
-// True if the FIRST component of `rem` (which starts with '/') is a synthetic
-// fork keyword — i.e. `rem` addresses the just-matched file's own fork rather
-// than descending into it as a nested image.  Deeper "rsrc"/"finf" belong to
-// files *inside* a nested image and must not disqualify the descent.
-static bool first_component_is_fork(const char *rem) {
-    const char *p = rem;
-    while (*p == '/')
-        p++;
-    const char *start = p;
-    while (*p && *p != '/')
-        p++;
-    size_t len = (size_t)(p - start);
-    return vfs_is_fork_keyword(start, len);
 }
 
 // Given an outer image mount `m` and its in-image tail (starting with '/'),
@@ -641,6 +654,16 @@ static bool vfs_is_expandable_unlocked(const char *path) {
     source_t *data = vfs_open_source(path, GS_FORK_DATA, &err);
     if (!data)
         return false;
+    // A disk the machine is writing is judged as the guest has it now, which
+    // is what opening it shows: a blank floppy the Mac has initialised.
+    const char *key = source_key(data);
+    if (key && job_on_emulator_thread() && image_key_is_open_writable(key)) {
+        source_t *view = image_live_source(key, &err);
+        if (view) {
+            source_release(data);
+            data = view;
+        }
+    }
     return probe_expandable(data, open_rsrc_by_path, NULL, path, false) == 1;
 }
 
@@ -711,6 +734,8 @@ static int vfs_set_cwd_unlocked(const char *path) {
     if (!(st.mode & VFS_MODE_DIR))
         return -ENOTDIR;
     memcpy(s_cwd, abs, strlen(abs) + 1); // fits: both are VFS_PATH_MAX
+    char host[VFS_PATH_MAX];
+    s_cwd_moved = !getcwd(host, sizeof(host)) || strcmp(host, s_cwd) != 0;
     return 0;
 }
 
@@ -795,6 +820,14 @@ bool vfs_is_expandable(const char *path) {
     bool r = vfs_is_expandable_unlocked(path);
     vfs_unlock();
     return r;
+}
+
+char *vfs_path_from_moved_cwd(const char *path) {
+    vfs_lock();
+    char abs[VFS_PATH_MAX];
+    bool moved = s_cwd_moved && vfs_normalise_path(path, abs, sizeof(abs)) == 0;
+    vfs_unlock();
+    return moved ? strdup(abs) : NULL;
 }
 
 int vfs_set_cwd(const char *path) {

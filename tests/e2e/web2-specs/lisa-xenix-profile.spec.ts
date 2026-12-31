@@ -99,13 +99,13 @@ test('create a blank ProFile from the config dialog', async ({ page }) => {
   const dlg = page.getByRole('dialog', { name: 'Create Blank Hard Disk' });
   await expect(dlg).toBeVisible();
   await expect(dlg.getByText('5 MB ProFile')).toBeVisible();
-  await expect(dlg.getByText('10 MB Widget')).toBeVisible();
+  await expect(dlg.getByText('10 MB ProFile')).toBeVisible();
 
-  // Create the 10 MB Widget under the name the dialog offers for it; the
+  // Create the 10 MB ProFile under the name the dialog offers for it; the
   // dialog closes and the new image is selected in the ProFile row
-  // (files.create wrote a raw 19448×532 ProFile image, which the OPFS rescan
+  // (files.create wrote a raw 19456×532 ProFile image, which the OPFS rescan
   // now lists).
-  await dlg.getByText('10 MB Widget').click();
+  await dlg.getByText('10 MB ProFile').click();
   await expect(dlg.getByLabel('Name')).toHaveValue('Untitled 10 MB');
   await dlg.getByRole('button', { name: 'Create' }).click();
   await expect(dlg).toBeHidden();

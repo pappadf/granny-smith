@@ -29,9 +29,12 @@ LOG_USE_CLASS(machine);
 // tracking, which the seed always sets to "Very Slow" (below).  Writing the
 // whole block valid is what keeps PRAMInit from overwriting them.
 
-// Serial-port use: the printer port (port B) in use by AppleTalk.
+// Serial-port use: what the printer port (port B) is in use by.  A port in use
+// by nothing (0) is one System 7 turns AppleTalk on for as it starts, so
+// AppleTalk inactive is what the Chooser's Inactive writes: a serial driver.
 #define SPCONFIG_PORTB_MASK 0x0Fu
 #define SPCONFIG_USE_ATALK  0x01u
+#define SPCONFIG_USE_ASYNC  0x02u
 #define SYSPARAM_PHYS_HI    0x10u
 #define SYSPARAM_PHYS_LO    0x08u
 #define SYSPARAM_SPCONFIG   0x03u
@@ -70,8 +73,8 @@ static void sysparam_image(uint8_t img[256], const uint8_t sysparam[20], int ata
     uint8_t sp[20];
     memcpy(sp, sysparam, sizeof(sp));
     if (atalk >= 0)
-        sp[SYSPARAM_SPCONFIG] =
-            (uint8_t)((sp[SYSPARAM_SPCONFIG] & ~SPCONFIG_PORTB_MASK) | (atalk ? SPCONFIG_USE_ATALK : 0));
+        sp[SYSPARAM_SPCONFIG] = (uint8_t)((sp[SYSPARAM_SPCONFIG] & ~SPCONFIG_PORTB_MASK) |
+                                          (atalk ? SPCONFIG_USE_ATALK : SPCONFIG_USE_ASYNC));
     sp[SYSPARAM_SPVOLCTL] &= (uint8_t)~SPVOLCTL_TRACKING_MASK;
     sp[SYSPARAM_SPMISC2] &= (uint8_t)~SPMISC2_MOUSE_SCALING;
     memcpy(img + SYSPARAM_PHYS_HI, sp, 16);
@@ -119,17 +122,19 @@ int mac_seed_startup_scsi_id(const hw_profile_t *profile, const machine_desc_t *
 // the PDM Power Macs' poll cannot succeed (rtc.md, "PRAM at construction"), and the Open
 // Firmware machines keep the startup device in NVRAM.  After the machine
 // has run, the store is the guest's.
-void machine_startup_medium_inserted(config_t *cfg, const char *bay) {
+void machine_startup_medium_inserted(config_t *cfg, const char *bay, struct image *img) {
     machine_startup_t s;
-    if (!cfg || !cfg->machine || !cfg->desc || !cfg->cpu || !cfg->scheduler || !bay)
+    if (!cfg || !cfg->machine || !cfg->desc || !cfg->scheduler || !bay)
         return;
     if (scheduler_cpu_cycles(cfg->scheduler) != 0)
         return; // the machine has run: PRAM is the guest's
     if (!machine_desc_startup(cfg->desc, &s) || s.none || strcmp(s.bay, bay) != 0)
         return; // not the startup device's bay
+    if (cfg->machine->startup_medium)
+        cfg->machine->startup_medium(cfg, img, s.partition);
     const pram_defaults_t *pd = cfg->machine->pram;
-    if (!pd || !pd->startmgr || mac_seed_startup_scsi_id(cfg->machine, cfg->desc) < 0)
-        return; // no Start Manager record naming a SCSI ID
+    if (!cfg->cpu || !pd || !pd->startmgr || mac_seed_startup_scsi_id(cfg->machine, cfg->desc) < 0)
+        return; // not a 68k machine, or no Start Manager record naming a SCSI ID
     struct object *node = machine_find_role_node("rtc", 0);
     rtc_t *rtc = node && object_class(node) == &rtc_class ? machine_find_role("rtc", 0) : NULL;
     if (!rtc)

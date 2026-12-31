@@ -10,7 +10,9 @@ only as ROM code the NanoKernel's emulator runs.
 Models: `pmg3dt` (desktop, 266 MHz 750, 512 KB L2) and `pmg3mt` (mini tower
 and Server G3, 300 MHz, 1 MB L2), both on the Rev C logic board and the Rev C
 ROM (`$78F57389`, Open Firmware 2.4); the Rev A ROM (`$79D68D63`, 2.0f1)
-boots on the same board model.  Hardware facts live in the reference pages
+boots on the same board model, with the earlier revision of the Rage Pro
+(`$5C`; the Rev C board's Turbo is `$7C`), the newest its ATI driver knows.  The
+first Rev A boards carried a Rage II+, which is not modelled.  Hardware facts live in the reference pages
 — [g3.md](../../../reference/machines/g3/g3.md) for the family,
 [dbdma.md](../../../reference/machines/tnt/dbdma.md) and
 [grand-central.md](../../../reference/machines/tnt/grand-central.md) for
@@ -86,9 +88,11 @@ bus with a `partition` the `boot-device` that names it
 (`/pci@80000000/mac-io@10/ide@20000/@0:3`).  A G3 that has run Mac OS X
 carries the same store.  With `boot-device /AAPL,ROM` (no ATA partition,
 or a SCSI startup disk) the patch's `bootr` hands straight to the ROM's
-Mac OS boot, so Mac OS 8 and 9 start as from a factory store; a partition
-Open Firmware cannot boot falls back to that boot too.  The document's
-own `nvram` variables are applied last and win.  The Rev A ROM gets no
+Mac OS boot, so Mac OS 8 and 9 start as from a factory store.  Open
+Firmware keeps retrying a `boot-device` it cannot boot, so when the startup
+disk goes in before the first instruction and its partition holds no
+PowerPC boot code (BootX), `gos_startup_medium` puts `/AAPL,ROM` back.  The
+document's own `nvram` variables are applied last and win.  The Rev A ROM gets no
 patch: its offsets are the Rev C firmware's.
 
 ### 3.5 What the guest depends on

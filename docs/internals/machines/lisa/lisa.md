@@ -99,17 +99,17 @@ SCC is decoded across the whole `$00D000–$00D3FF` window: the boot ROM uses
 `machine.sound` is the Lisa's speaker circuit (`lisa.c`, "The speaker"):
 VIA1's shift register in SR mode 4 — shift out free-running at the T2
 rate, its byte recirculating onto CB2 one bit every 2 (N + 2) φ2 cycles
-for T2's low latch N (`via_sr_cb2`) — clocks an MC3417 continuously
-variable slope delta decoder. Each bit moves the decoder's level up (1) or
-down (0) by its step; three equal bits in a row charge the syllabic filter
-toward the maximum step (4,096 on the int16 scale), anything else lets it
-relax toward the minimum (128), with time constants of 6 ms (syllabic) and
-1 ms (integrator leak), the decoder's typical application values. The level
-is held between bits, sampled at 22,050 Hz into the shared audio stream,
-and scaled by the volume on VIA1 PB1–PB3 (VC0–VC2, *v* / 7). The ACR
+for T2's low latch N (`via_sr_cb2`) — is the TONE line, which switches the
+speaker amplifier. A pattern of bits is therefore a square wave: the Office
+System's beep is `$55`, alternating bits. The line's level is held between
+bits (±12,000 on the int16 scale, a chosen amplitude, close to a Macintosh
+Plus's startup beep), sampled at 22,050 Hz into the shared audio stream, and
+scaled by the volume on VIA1 PB1–PB3 (VC0–VC2, *v* / 7). The ACR
 leaving mode 4 (the VIA's `VIA_SR_CB2_STOP` on CB2), or a gap of more than
 20 ms between bits, ends a tone: the samples up to its last bit go out and
-the decoder rests. The record side (ENC, PB0) is not modelled.
+the speaker rests. The 1981 Hardware Manual describes a CVSD
+recorder/player on the same lines; the 1983 manual's I/O board, the Lisa
+2's, has only the volume DAC and TONE, and PB0 resets the keyboard COPS.
 
 ### 3.7 I/O board identity
 
@@ -150,7 +150,6 @@ Each chip saves its own block; see the chip pages.
 ## 7. Known debts
 
 - No expansion cards (§3.2).
-- The speaker's record side (ENC, PB0) is not modelled (§3.6).
 
 ## 8. See also
 

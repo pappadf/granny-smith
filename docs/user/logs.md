@@ -339,6 +339,8 @@ What the settings do:
 - A **class**'s own level is drawn bold and underlined (hover: *own level*). One that comes from its part
   (*from its part*) or the default is drawn muted, with a dotted underline. The class's **⋯** menu has
   **Follow its part again**, which clears its own level (**Back to default (0)** for a class of no part).
+- **0** gives a class a level of its own only while its part is above 0; otherwise it takes the class (or the
+  part) back to the default, so a profile loaded later can raise it. (`log.set … level=0` always sets an own 0.)
 - **>_** (Terminal, on by default) also prints the class's records in the Terminal as text lines. Turn it
   off to keep the Terminal for commands; the Logs panel still collects everything. When records come
   faster than the Terminal can show them (a busy logpoint at Max speed), it skips some and says so in

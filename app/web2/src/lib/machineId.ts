@@ -164,6 +164,19 @@ export async function heldByAnotherTab(dirName: string): Promise<boolean> {
   }
 }
 
+// Whether another tab runs the machine with this id, whenever it was created.
+export async function runningInAnotherTab(id: string): Promise<boolean> {
+  if (claimed?.id === id) return false;
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+  if (!locks?.query) return false;
+  try {
+    const { held } = await locks.query();
+    return (held ?? []).some((l) => l.name?.startsWith(`gs-machine:${id}-`));
+  } catch {
+    return true; // cannot tell: assume it may
+  }
+}
+
 // Tests only: forget the claim.
 export function resetMachineClaimForTests(): void {
   claimed = null;

@@ -501,6 +501,10 @@ arrived from.
   used by FPU extended-precision attributes) means "no explicit
   bound". Catches the silent truncation problem that used to hide
   in `machine.cpu.pc = 0x100000000` style writes.
+- **Paths.** A relative path in an argument marked `VFLAG_PATH` is made
+  absolute against the current directory once `files.cd` has moved it, so
+  every method that takes a path follows `cd`; `OBJ_ARG_OWN_PATH` leaves it to
+  the method (`recorder.start`'s default folder, `log.set file=off`).
 - **Non-empty strings.** Slots flagged `OBJ_ARG_NONEMPTY` require a
   non-NULL, non-empty `VK_STRING`.
 - **`none` as "unset".** A slot flagged `OBJ_ARG_NONE_OK` also takes

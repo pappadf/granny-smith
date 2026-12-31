@@ -59,12 +59,14 @@
 
 // HFS Master Directory Block fields.
 #define MDB_OFF_SIG        0 // uint16 drSigWord "BD"
+#define MDB_OFF_NM_FLS     12 // uint16 drNmFls, the files in the root folder
 #define MDB_OFF_NM_AL_BLKS 18 // uint16 drNmAlBlks
 #define MDB_OFF_AL_BLK_SIZ 20 // uint32 drAlBlkSiz
 #define MDB_OFF_AL_BL_ST   28 // uint16 drAlBlSt, in 512-byte blocks
 #define MDB_OFF_ATRB       10 // uint16 drAtrb
 #define MDB_OFF_VBM_ST     14 // uint16 drVBMSt, the volume bitmap's first 512-byte block
 #define MDB_OFF_VN         36 // Str27 drVN
+#define MDB_OFF_NM_RT_DIRS 82 // uint16 drNmRtDirs, the folders in the root folder
 #define MDB_OFF_FNDR_INFO  92 // uint32[8] drFndrInfo; [0]: the System Folder's directory ID
 #define MDB_OFF_EMBED_SIG  124 // uint16 drEmbedSigWord: "H+" in an HFS Plus volume's wrapper
 #define MDB_OFF_EMBED_ST   126 // uint16 drEmbedExtent.xdrStABN

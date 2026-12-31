@@ -84,6 +84,10 @@ built-in video where it has one.
 | Macintosh LC 520 (Performa 520) | `lc520` | 8 MB; 4, 5, 6, 8, 12, 20, 36 MB | built-in 14″, 640×480 colour (up to 256 colours) | 1.4 MB SuperDrive | SCSI; CD-ROM |
 | Macintosh LC 550 (Performa 550, 560) | `lc550` | 8 MB; 4, 5, 6, 8, 12, 20, 36 MB | built-in 14″, 640×480 colour (up to 256 colours) | 1.4 MB SuperDrive | SCSI; CD-ROM |
 
+A Plus with revision 1 or 2 of its ROM can't start from a hard disk, only
+from a floppy; the hard disk is on the desktop once the Mac is up. Revision 3
+(`4D1F8172`) starts from either.
+
 The 128K, 512K and 512K enhanced have no SCSI port: they start from a
 floppy only. The 128K and 512K read single-sided 400K disks (System 1 to
 about System 3.2 on the 128K, up to System 4.x on the 512K); the 512K
@@ -110,21 +114,25 @@ would.
 
 | Model | id | Memory (default; choices) | Video | Floppy | Slots |
 |---|---|---|---|---|---|
-| Macintosh II | `macii` | 8 MB; 1–128 MB | Macintosh II Video Card in slot 1 | internal 800K + optional second | NuBus 1–6 |
-| Macintosh II with the 68851 PMMU | `macii_pmmu` | 8 MB; 1–128 MB | Macintosh II Video Card in slot 1 | internal 800K + optional second | NuBus 1–6 |
+| Macintosh II | `macii` | 8 MB; 1–8 MB | Macintosh II Video Card in slot 1 | internal 800K + optional second | NuBus 1–6 |
+| Macintosh II with the 68851 PMMU | `macii_pmmu` | 8 MB; 1–8 MB | Macintosh II Video Card in slot 1 | internal 800K + optional second | NuBus 1–6 |
 | Macintosh II FDHD | `maciifdhd` | 8 MB; 1–128 MB | Macintosh II Video Card in slot 1 | two internal 1.4 MB | NuBus 1–6 |
 | Macintosh IIx | `iix` | 8 MB; 1–128 MB | Display Card 8•24 in slot 1 | two internal 1.4 MB | NuBus 1–6 |
 | Macintosh IIcx | `iicx` | 8 MB; 1–128 MB | Display Card 8•24 in slot 1 | internal + optional external | NuBus 1–3 |
 | Macintosh IIci | `iici` | 8 MB; 1–128 MB | built-in (13″ RGB or 15″ Portrait) | internal + optional external | NuBus 4–6 |
 | Macintosh IIsi | `iisi` | 9 MB; 1, 2, 3, 5, 9, 17, 65 MB | built-in (13″, 15″ Portrait, 12″ RGB) | internal + optional external | — |
 | Macintosh IIfx | `iifx` | 8 MB; 4–128 MB | Display Card 8•24 in slot 1 | two internal 1.4 MB | NuBus 1–6 |
-| Macintosh LC III (Performa 450) | `lciii` | 8 MB; 4, 5, 6, 8, 12, 20, 36 MB | built-in (13″ RGB 640×480 or 12″ RGB 512×384, up to 256 colours) | one internal 1.4 MB | — (PDS empty) |
-| Macintosh LC III+ (Performa 460–467) | `lciiip` | 8 MB; 4, 5, 6, 8, 12, 20, 36 MB | built-in (13″ RGB 640×480 or 12″ RGB 512×384, up to 256 colours) | one internal 1.4 MB | — (PDS empty) |
+| Macintosh LC III (Performa 450) | `lciii` | 8 MB; 4, 5, 6, 8, 12, 20, 36 MB | built-in, 512 or 768 KB VRAM (13″ RGB or VGA 640×480, 12″ RGB 512×384, 15″ Portrait 640×870, 16″ Color 832×624) | one internal 1.4 MB | — (PDS empty) |
+| Macintosh LC III+ (Performa 460–467) | `lciiip` | 8 MB; 4, 5, 6, 8, 12, 20, 36 MB | built-in, 512 or 768 KB VRAM (13″ RGB or VGA 640×480, 12″ RGB 512×384, 15″ Portrait 640×870, 16″ Color 832×624) | one internal 1.4 MB | — (PDS empty) |
 | Macintosh LC | `lc` | 10 MB; 2, 4, 6, 10 MB | built-in (13″ RGB 640×480 up to 16 colours, or 12″ RGB 512×384 up to 256) | one internal 1.4 MB | — (PDS empty) |
 | Macintosh LC II (Performa 400–430) | `lcii` | 10 MB; 4, 6, 8, 10 MB | built-in (13″ RGB 640×480 up to 16 colours, or 12″ RGB 512×384 up to 256) | one internal 1.4 MB | — (PDS empty) |
 
 All have SCSI with a hard disk at ID 0 and a CD-ROM drive at ID 3 by
 default. The NuBus cards you can add are listed in §8.
+
+The LC III and LC III+ have a **VRAM** option: 512 KB, as they shipped, or
+768 KB, which 640×480 in thousands of colours and the 15″ Portrait in 256
+colours need.
 
 The 7500, 7600, 8500 and 8600 have an extra option, **vram**: the built-in
 video's memory, 4 MB (millions of colours on a 21″ monitor, the default) or
@@ -221,6 +229,11 @@ Extra options: **keyswitch** (unlocked, service, locked) and, on the 700,
 the number of **power supplies**. Which operating system the server runs is
 decided by the ROM you choose (Mac OS, AIX or Windows NT).
 
+The **2.0 prototype** ROM, which was never sold, is the only one for Mac OS,
+and Mac OS doesn't get as far as the Finder with it: Mac OS 8.1 stops at
+"Starting Up…", System 7.6 and 7.5.3 don't start from the hard disk. To run
+Mac OS, choose a Power Macintosh.
+
 ## 7. System software known to run
 
 Combinations the project tests regularly. Others may well work too.
@@ -240,7 +253,7 @@ Combinations the project tests regularly. Others may well work too.
 | Quadra 840AV / 660AV | System 7.1 with its enabler, 7.6 (840AV) |
 | Power Mac 6100 / 7100 / 8100 | System 7.5 – 7.6, Mac OS 8.1 – 9.0.4; MkLinux DR3 |
 | Power Mac 7200 | System 7.5.3, 7.6, Mac OS 8.1 |
-| Power Mac 7500 / 8500 / 9500 | System 7.6, Mac OS 8.1; MkLinux DR3 (7500) |
+| Power Mac 7500 / 8500 / 9500 | System 7.5.3 (7500), 7.6, Mac OS 8.1; MkLinux DR3 (7500) |
 | Power Mac 7300 / 7600 / 8600 / 9600 | Mac OS 8.1 (1997 ROMs); System 7.6 (7600 with the 1995 ROM) |
 | Workgroup Server 9150 | System 7.5.3, 7.6 |
 | Power Mac G3 | Mac OS 9.2.1 (install from CD and boot); Mac OS X 10.0.3 (from ATA) |
@@ -250,8 +263,8 @@ Combinations the project tests regularly. Others may well work too.
 
 Notes:
 
-- A PCI Power Mac (7500/8500/9500) refuses a System 7.5 startup disk; use
-  7.6 or later. The 7200 starts System 7.5.2 or later (7.5.3 is tested).
+- The first PCI Power Macs (7200/7500/8500/9500) refuse a System 7.5 startup
+  disk; they need 7.5.2 or later (7.5.3 is tried on the 7200 and the 7500).
 - With the 1997 ROMs (`960E4BE9`, `960FC647`) the 7300/7600/8600/9600 also
   refuse System 7.6; use Mac OS 8 or later (7.6.1 is not tested). The
   Workgroup Server 9150 refuses System 7.5; use 7.5.3 or later.
@@ -280,6 +293,15 @@ Notes:
   converted QCOW2 image) needs nothing typed at the Open Firmware prompt.
   Mac OS X does not start from a SCSI disk yet: Open Firmware's SCSI
   driver cannot read one in the emulator.
+- Mac OS X 10.0.3 on the G3 goes to sleep after an hour without input (at
+  Max, a minute or two of your time): the screen goes black, and a single
+  click, key or short mouse movement usually doesn't wake it, because Mac OS X
+  looks for input only now and then while it sleeps. Keep moving the mouse
+  over the screen for several seconds. To avoid it, set the sleep time in the
+  **Energy Saver** pane of System Preferences to never.
+- AIX on the Network Server takes its time to start: after "bootapple: boot
+  device is …" the screen stands still for some ten minutes in **Faster**
+  before the login prompt comes. It has not stopped.
 - AIX on the Network Server shows a date in 1956. The emulator starts
   every machine's clock at your local time counted the Mac way (seconds
   since 1904), which is what Mac OS and the Windows NT HAL read; AIX reads

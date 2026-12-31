@@ -217,6 +217,7 @@ images: an image exists only as the child of a bay.
 |---|---|---|
 | `kind` | enum | `floppy` · `hd` · `cd` · `profile` |
 | `source` | string | the path the image was opened from; `""` for a blank one |
+| `export_name` | string | the file name for an export: the source's, its ending changed where the export would not write what it says (`image_export_name`) |
 | `encoding` | string | wrapper layers: `raw`, `dc42`, `bin+ndif`, `moof+dc42`… |
 | `size` | uint | data bytes = `sectors × 512` (tags excluded) |
 | `sectors` | uint | 512-byte sectors |
@@ -277,13 +278,14 @@ error.
 | Field | Type | Meaning |
 |---|---|---|
 | `opens` | bool | the image layer opens it |
-| `refusal` | string | why a container will not open, else `""` (not named `error`: a map with that key is a failure under the result contract) |
+| `refusal` | string | why a container will not open, or what the file is when nothing here reads it (a 7-Zip or RAR archive, a cut-off zip or `.dmg`), else `""` (not named `error`: a map with that key is a failure under the result contract) |
 | `notice` | string | what was repaired to read a damaged disk, or why its system cannot start ([image_recover.md](../vfs/image_recover.md)); else `""` |
 | `archive` | string | `sit`/`cpt`/`zip`/`tar`/`hqx`/`bin`/`gz` when the archive layer recognises it, else `""` |
 | `encoding` | string | wrapper layers peeled |
 | `file_size`, `size`, `sectors` | uint | host bytes; disk data bytes; 512-byte sectors |
 | `tags` | uint | tag bytes per sector the file *carries* (DiskCopy tag section, 532-byte layout), else 0 |
 | `floppy` | string | `gcr400`/`gcr800`/`mfm720`/`mfm1440` when floppy-sized, else `""` |
+| `boot_blocks` | bool | the disk opens with Mac boot blocks (`LK`), which a Mac ROM requires of a floppy it starts from |
 | `map` | string | `apm` or `""` |
 | `hybrid` | bool | ISO 9660 plus an HFS side |
 | `rom` | string | the ROM table's name for the file when it is a known CPU ROM (`rom_identify_data` over at most 4 MB), else `""`; such a file fits no drive |

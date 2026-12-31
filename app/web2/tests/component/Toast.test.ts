@@ -38,4 +38,14 @@ describe('Toast', () => {
     await fireEvent.click(closeBtn);
     expect(toasts.active.find((t) => t.id === id)).toBeUndefined();
   });
+
+  it('the buttons are not on the line of the message', () => {
+    showNotification('Recording saved: iici.mkv', 'info', [
+      { label: 'Download', action: () => {} },
+    ]);
+    const { container } = render(Toast, { toast: toasts.active[0] });
+    const actions = container.querySelector('.toast-action')?.parentElement;
+    expect(actions?.contains(container.querySelector('.msg'))).toBe(false);
+    expect(container.querySelector('.msg')?.textContent).toBe('Recording saved: iici.mkv');
+  });
 });

@@ -51,13 +51,10 @@
 #define MACH64_CLASS    0x030000u // display / VGA-compatible / no prog-if
 
 // The Rage Pro as soldered to the beige Power Macintosh G3 (Rev B/C boards):
-// PCI $1002:$4750, revision $7C.  CONFIG_CHIP_ID repeats the device ID and
-// revision; CONFIG_STAT0 = $0080001D (SGRAM, type 5) and CONFIG_CNTL =
-// $2042 (a 2 x 8 MB aperture, its location fixed by the BAR) are the
-// values a real Rev C machine reports.
+// PCI $1002:$4750, revision $7C on the Rev C board (ragepro.h).
+// CONFIG_CHIP_ID repeats the device ID and revision (ragepro_chip_id); CONFIG_STAT0 = $0080001D (SGRAM, type 5) and
+// CONFIG_CNTL = $2042 (a 2 x 8 MB aperture, its location fixed by the BAR) are the values a real Rev C machine reports.
 #define RAGEPRO_DEVICE_ID    0x4750u
-#define RAGEPRO_REVISION     0x7Cu
-#define RAGEPRO_CHIP_ID      ((uint32_t)RAGEPRO_REVISION << 24 | RAGEPRO_DEVICE_ID)
 #define RAGEPRO_CONFIG_STAT0 0x0080001Du
 #define RAGEPRO_CONFIG_CNTL  0x00002042u
 #define GUI_STAT_FIFO_FREE   32u // GUI_STAT FIFO_CNT with the command FIFO empty
@@ -523,7 +520,8 @@ uint32_t mach64_mem_size_code(const mach64_t *m);
 uint8_t *mach64_aper_host_page(void *ctx, uint32_t offset);
 uint32_t mach64_bytes_per_pixel(const mach64_t *m);
 void mach64_clut_changed(mach64_t *m);
-extern const pci_config_decl_t ragepro_decl;
+extern const pci_config_decl_t ragepro_decl; // the Rage Pro Turbo's header
+extern const pci_config_decl_t ragepro_pro_decl; // ...and the Rage Pro's
 void mach64_reset(pci_device_t *dev, config_t *cfg);
 extern const pci_device_ops_t ragepro_ops;
 extern const card_view_t ragepro_views[];
@@ -547,6 +545,7 @@ uint32_t mach64_dac_read(mach64_t *m, bool peek);
 void mach64_dac_write(mach64_t *m, uint32_t value);
 
 // ragepro.c (the Rage Pro)
+uint32_t ragepro_chip_id(const mach64_t *m); // CONFIG_CHIP_ID
 bool gp_reg_read(mach64_t *m, int dw, uint32_t *out, bool peek);
 bool gp_reg_write(mach64_t *m, int dw, uint32_t value);
 uint8_t gp_dac_read_lane(mach64_t *m, uint32_t lane, bool peek);

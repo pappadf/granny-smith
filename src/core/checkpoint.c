@@ -51,13 +51,17 @@ static const char CHECKPOINT_MAGIC[] = "GSCHKPT";
 
 // The fixed header: signature, build id, kind (u8), flags (u8) and two
 // reserved bytes, the description and files sections (offset, size: u64 each), the
-// index (offset u64, entry count u32) and four reserved bytes.
+// index (offset u64, entry count u32) and the CRC-32 of everything after the
+// header (consolidated; 0 in a quick checkpoint, which leaves this browser
+// only through a build that wrote it and is saved every few seconds).
 #define CP_HDR_KIND_OFF (CHECKPOINT_MAGIC_LEN + BUILD_ID_LEN)
 #define CP_HDR_LEN      (CP_HDR_KIND_OFF + 4 + 5 * 8 + 4 + 4)
 
-// The flag byte: the saver's annotation for whoever loads the file, never
-// machine state.  The machine was running when it was saved.
+// The flag byte.  The machine was running when it was saved: the saver's
+// annotation for whoever loads the file, not machine state.
 #define CP_FLAG_RUNNING 0x01u
+// The machine had switched itself off (system_power_off): its load leaves it off.
+#define CP_FLAG_POWERED_OFF 0x02u
 
 // An index entry: the part's name (NUL-padded), its offset and size in the
 // file, flags (none defined yet; a reader refuses any it does not know).
@@ -134,6 +138,7 @@ struct checkpoint {
     // The caller's annotation, not machine state: whether the machine was
     // running when the checkpoint was saved (the header's flag byte).
     bool was_running;
+    bool powered_off; // the machine was switched off (the same byte)
     // Write side, quick: the accumulation buffer (borrowed from
     // s_quick_write_buf; the header is laid down at its front at close).
     uint8_t *buf;
@@ -167,6 +172,10 @@ struct checkpoint {
     // Where the blocks section starts and ends (read side)
     uint64_t blocks_off;
     uint64_t blocks_end;
+    // Consolidated: the CRC-32 of the bytes after the header, as written so
+    // far or as the header says (checkpoint_contents_ok), and the file's size
+    uint32_t crc;
+    uint64_t file_end;
     // The parts: written so far, or read from the index
     cp_part_t *parts;
     uint32_t n_parts;
@@ -248,6 +257,8 @@ static bool cp_out(checkpoint_t *cp, const void *data, size_t len) {
         cp->error = true;
         return false;
     }
+    if (cp->kind == CHECKPOINT_KIND_CONSOLIDATED && cp->pos >= CP_HDR_LEN)
+        cp->crc = codec_crc32(cp->crc, data, len);
     cp->pos += len;
     return true;
 }
@@ -480,6 +491,30 @@ bool checkpoint_check_record_sizes(checkpoint_t *cp, const char *path, const uin
     return true;
 }
 
+// Whether a consolidated checkpoint's contents are the ones that were saved:
+// it leaves the browser as a file, and damage inside a block breaks nothing
+// the framing can show.
+static bool contents_ok(checkpoint_t *cp) {
+    if (cp->kind != CHECKPOINT_KIND_CONSOLIDATED)
+        return true;
+    if (!cp_seek(cp, CP_HDR_LEN, cp->file_end))
+        return false;
+    uint8_t buf[65536];
+    uint32_t crc = 0;
+    while (cp->pos < cp->end) {
+        size_t n = cp->end - cp->pos < sizeof buf ? (size_t)(cp->end - cp->pos) : sizeof buf;
+        if (!cp_in(cp, buf, n))
+            return false;
+        crc = codec_crc32(crc, buf, n);
+        checkpoint_busy_heartbeat();
+    }
+    if (crc == cp->crc)
+        return true;
+    LOG(0, "Error: the checkpoint is damaged: its contents are not the ones that were saved");
+    cp->error = true;
+    return false;
+}
+
 bool checkpoint_validate_records(checkpoint_t *cp) {
     if (!cp || cp->is_writing || cp->error)
         return false;
@@ -516,7 +551,8 @@ bool checkpoint_validate_records(checkpoint_t *cp) {
         }
     }
     cp->cur_part = -1;
-    bool ok = !cp->error;
+    // Last, so that damage to the framing is named by its block
+    bool ok = !cp->error && contents_ok(cp);
     if (ok)
         cp_seek(cp, cp->blocks_off, cp->blocks_end);
     return ok && !cp->error;
@@ -630,8 +666,8 @@ uint64_t checkpoint_write_patch_count(void) {
     return s_write_patches;
 }
 
-// Overwrite `len` bytes at offset `at`, already written
-static void cp_patch(checkpoint_t *cp, uint64_t at, const void *data, size_t len) {
+// Overwrite `len` bytes at offset `at`, already written as `old`
+static void cp_patch(checkpoint_t *cp, uint64_t at, const void *old, const void *data, size_t len) {
     if (cp->buf) {
         memcpy(cp->buf + at, data, len);
         return;
@@ -643,6 +679,10 @@ static void cp_patch(checkpoint_t *cp, uint64_t at, const void *data, size_t len
         LOG(0, "Error: cannot patch the checkpoint at offset %llu", (unsigned long long)at);
         cp->error = true;
     }
+    // A CRC is linear: the change of these bytes, carried over the ones
+    // written after them, is the change of the whole
+    uint64_t after = cp->pos - at - len;
+    cp->crc ^= codec_crc32_zeros(codec_crc32(0, old, len), after) ^ codec_crc32_zeros(codec_crc32(0, data, len), after);
 }
 
 void checkpoint_embedded_end(checkpoint_t *cp) {
@@ -652,7 +692,8 @@ void checkpoint_embedded_end(checkpoint_t *cp) {
     if (cp->error)
         return;
     uint64_t sz = cp->pos - (cp->file_size_at + sizeof sz);
-    cp_patch(cp, cp->file_size_at, &sz, sizeof sz);
+    const uint64_t begun = 0; // as checkpoint_embedded_begin wrote it
+    cp_patch(cp, cp->file_size_at, &begun, &sz, sizeof sz);
     cp->n_files++;
     cp->files_size = cp->pos - cp->files_off;
 }
@@ -1132,6 +1173,7 @@ static void write_rle(checkpoint_t *checkpoint, const uint8_t *in, size_t size) 
     if (c >= 0 && cp_out(checkpoint, &flag, 1)) {
         uint64_t size_at = checkpoint->pos;
         uint64_t comp_size = (uint64_t)c;
+        const uint64_t first_size = comp_size;
         cp_out(checkpoint, &comp_size, sizeof comp_size);
         cp_out(checkpoint, comp_buf, (size_t)c);
         for (size_t off = first; off < size && !checkpoint->error; off += RLE_PIECE_BYTES) {
@@ -1141,7 +1183,7 @@ static void write_rle(checkpoint_t *checkpoint, const uint8_t *in, size_t size) 
                 comp_size += (uint64_t)c;
         }
         if (size > first && !checkpoint->error)
-            cp_patch(checkpoint, size_at, &comp_size, sizeof comp_size);
+            cp_patch(checkpoint, size_at, &first_size, &comp_size, sizeof comp_size);
     }
     codec_enc_free(enc);
     free(comp_buf);
@@ -1238,6 +1280,7 @@ typedef struct {
     uint64_t files_off, files_size;
     uint64_t index_off;
     uint32_t index_count;
+    uint32_t crc;
 } cp_header_t;
 
 // Lay the header down in `h` (CP_HDR_LEN bytes)
@@ -1255,7 +1298,8 @@ static void header_encode(uint8_t *h, const cp_header_t *hd) {
     WR_LE64(p, hd->files_off), p += 8;
     WR_LE64(p, hd->files_size), p += 8;
     WR_LE64(p, hd->index_off), p += 8;
-    WR_LE32(p, hd->index_count);
+    WR_LE32(p, hd->index_count), p += 4;
+    WR_LE32(p, hd->crc);
 }
 
 // Read the header after the signature and build ID
@@ -1269,7 +1313,8 @@ static void header_decode(const uint8_t *h, cp_header_t *hd) {
     hd->files_off = RD_LE64(p), p += 8;
     hd->files_size = RD_LE64(p), p += 8;
     hd->index_off = RD_LE64(p), p += 8;
-    hd->index_count = RD_LE32(p);
+    hd->index_count = RD_LE32(p), p += 4;
+    hd->crc = RD_LE32(p);
 }
 
 // Read and check the header's sections and the index against the file's
@@ -1288,15 +1333,19 @@ static bool read_index(checkpoint_t *cp, const char *filename) {
     cp_header_t hd;
     header_decode(h, &hd);
     uint64_t size = (uint64_t)fsize;
-    if (hd.kind > CHECKPOINT_KIND_CONSOLIDATED || (hd.flags & ~CP_FLAG_RUNNING) || hd.desc_off < CP_HDR_LEN ||
-        hd.desc_size > size - hd.desc_off || hd.files_off < hd.desc_off + hd.desc_size || hd.files_off > size ||
-        hd.files_size > size - hd.files_off || hd.index_off < hd.files_off + hd.files_size || hd.index_off > size ||
-        hd.index_count > CP_MAX_PARTS || (uint64_t)hd.index_count * CP_INDEX_ENTRY_LEN != size - hd.index_off) {
+    if (hd.kind > CHECKPOINT_KIND_CONSOLIDATED || (hd.flags & ~(CP_FLAG_RUNNING | CP_FLAG_POWERED_OFF)) ||
+        hd.desc_off < CP_HDR_LEN || hd.desc_size > size - hd.desc_off || hd.files_off < hd.desc_off + hd.desc_size ||
+        hd.files_off > size || hd.files_size > size - hd.files_off || hd.index_off < hd.files_off + hd.files_size ||
+        hd.index_off > size || hd.index_count > CP_MAX_PARTS ||
+        (uint64_t)hd.index_count * CP_INDEX_ENTRY_LEN != size - hd.index_off) {
         LOG(0, "Error: %s has a corrupt checkpoint header (sections out of order or outside the file)", filename);
         return false;
     }
     cp->kind = hd.kind == 0 ? CHECKPOINT_KIND_QUICK : CHECKPOINT_KIND_CONSOLIDATED;
     cp->was_running = (hd.flags & CP_FLAG_RUNNING) != 0;
+    cp->powered_off = (hd.flags & CP_FLAG_POWERED_OFF) != 0;
+    cp->crc = hd.crc;
+    cp->file_end = size;
     cp->desc_off = hd.desc_off;
     cp->desc_size = hd.desc_size;
     cp->files_off = hd.files_off;
@@ -1475,6 +1524,15 @@ bool checkpoint_was_running(const checkpoint_t *checkpoint) {
     return checkpoint && checkpoint->was_running;
 }
 
+void checkpoint_set_powered_off(checkpoint_t *checkpoint, bool off) {
+    if (checkpoint)
+        checkpoint->powered_off = off;
+}
+
+bool checkpoint_powered_off(const checkpoint_t *checkpoint) {
+    return checkpoint && checkpoint->powered_off;
+}
+
 // Get the checkpoint kind (consolidated vs quick)
 checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint) {
     if (!checkpoint)
@@ -1519,7 +1577,7 @@ static void finish_write(checkpoint_t *cp) {
     cp_part_finish(cp);
     cp_header_t hd = {
         .kind = cp->kind == CHECKPOINT_KIND_QUICK ? 0 : 1,
-        .flags = cp->was_running ? CP_FLAG_RUNNING : 0,
+        .flags = (uint8_t)((cp->was_running ? CP_FLAG_RUNNING : 0) | (cp->powered_off ? CP_FLAG_POWERED_OFF : 0)),
         .desc_off = cp->desc_off,
         .desc_size = cp->desc_size,
         .files_off = cp->files_off,
@@ -1536,6 +1594,7 @@ static void finish_write(checkpoint_t *cp) {
     }
     if (cp->error)
         return;
+    hd.crc = cp->crc;
     uint8_t h[CP_HDR_LEN];
     header_encode(h, &hd);
     if (cp->buf) {

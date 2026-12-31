@@ -140,31 +140,22 @@ machine.scheduler.run(20000000)
 -- disk ("the disk attached to the parallel connector").
 mac.check("expected_installed.png")
 
--- === Reboot off the installed ProFile and cleanly power off ==================
--- The install ran from the floppy, so the running OS's boot volume is the floppy,
--- not the ProFile — pressing power-off here would be a no-op (the floppy-booted
--- installer ignores the COPS $FB switch).  To leave the ProFile cleanly unmounted
--- we must run the OS FROM it: eject the boot floppy and power-cycle with
--- machine.restart — the just-installed ProFile (delta and all) stays attached,
--- since a power cycle tears nothing down, no save-and-reattach choreography —
--- then seed the
--- parameter memory so the ROM auto-boots the ProFile with no floppy — exactly
--- suite-lisa's lisa-los31-profile row.
---
--- BootVol=2, a valid checksum, and the installer's device table -- i.e. what
--- LOS itself would have left in PRAM had it shut down cleanly.  That third
--- argument is load-bearing HERE and nowhere else: this volume has been
--- installed onto but has not yet been cleanly powered off (that happens at the
--- end of this very row), so its on-disk MDDF snapshot is not usable and the
--- rebuild-from-disk path has nothing to restore.  Booting with only a
--- fresh-battery PRAM stops at error 10738 -- ProFile not found.
---
--- suite-lisa's lisa-los31-profile row is the other case and takes the other
--- posture: its volume WAS cleanly shut down, so pram_init(2, false) is right
--- there and the OS rebuilds from the snapshot.
-machine.floppy.drive[0].eject()
-machine.restart()
-assert(machine.disk.pram_init(2, true, true), "pram_init failed")
+-- === Start up from the installed ProFile and cleanly power off ===============
+-- Finished > Start Up: the installer ejects its diskette and restarts the Lisa
+-- by a double fault (the address-error vector set to $FFFFFFFF, then an access
+-- to an odd address), which halts the CPU and so resets the board.  The ROM
+-- starts from the ProFile, which the installer left in the parameter memory.
+gs.lisa.mouse_to(601, 70)
+machine.scheduler.run(3000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(600000)
+machine.input.mouse.click(false)
+machine.scheduler.run(15000000)
+gs.lisa.mouse_to(601, 118)
+machine.scheduler.run(3000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(600000)
+machine.input.mouse.click(false)
 
 -- Boot to the clean Office System desktop (menu bar + Preferences / Wastebasket /
 -- Clipboard / Disk icons).  The COPS clock powers up at 1 January 1984, so

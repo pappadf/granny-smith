@@ -188,6 +188,16 @@ void iw_printer_network_plug(void) {}
 void atalk_printer_link_down(pap_link_t *link) {
     (void)link;
 }
+uint8_t atalk_printer_link_connection(const pap_link_t *link, atalk_socket_addr_t *client) {
+    (void)link;
+    memset(client, 0, sizeof(*client));
+    return 0;
+}
+void atalk_printer_link_set_stale(pap_link_t *link, uint8_t conn_id, const atalk_socket_addr_t *client) {
+    (void)link;
+    (void)conn_id;
+    (void)client;
+}
 const char *atalk_printer_get_status(void) {
     return "";
 }

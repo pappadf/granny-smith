@@ -120,6 +120,22 @@
 #define DISPLAY_CARD_24AC_SENSE_CLK 0x00D8000Du // sense read (bits7-5, inverted) + PLL bit-bang
 #define DISPLAY_CARD_24AC_CRTC_LO   0x00D80015u // CRTC[8] (lowest timing-file address)
 #define DISPLAY_CARD_24AC_CRTC_HI   0x00D80035u // CRTC[0] (highest); whole file is write-only
+#define DISPLAY_CARD_24AC_CRTC_REGS 9 // CRTC[0..8], a byte every 4
+
+// The CRTC file, by index, each count less one.  Decoded from what the vrom
+// writes for its rasters: 640x480 is $4F $07 $07 $0B, $1DF, $02 $02 $26, whose
+// totals are the 864 pixels and 525 lines of the 13" raster.
+enum {
+    CRTC_H_ACTIVE, // 8-pixel characters
+    CRTC_H_FRONT, // front porch, characters
+    CRTC_H_SYNC, // sync, characters
+    CRTC_H_BACK, // back porch, characters
+    CRTC_V_ACTIVE_LO, // lines, low byte
+    CRTC_V_ACTIVE_HI, // lines, high byte
+    CRTC_V_FRONT, // front porch, lines
+    CRTC_V_SYNC, // sync, lines
+    CRTC_V_BACK, // back porch, lines
+};
 
 // Slot-space pages we register device callbacks over (4 KB each).
 #define DISPLAY_CARD_24AC_CLUT_PAGE 0x00C80000u // CLUT / RAMDAC block

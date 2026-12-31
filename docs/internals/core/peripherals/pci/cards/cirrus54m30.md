@@ -130,7 +130,7 @@ them the mode: the display op returns NULL until the firmware programs one.
 
 A checkpoint stores the register files, the port latches (the index
 registers, the attribute flip-flop, the DAC's position within an entry, and
-the hidden DAC register with its `$3C6` read count), the palette and all of display memory; restore rebuilds the palette and the
+the hidden DAC register with its `$3C6` read count), the cursor's position and colours, the palette and all of display memory; restore rebuilds the palette and the
 scanout from them (`c54m30_checkpoint_restore`). The framebuffer node's base is BAR0's base plus the
 byte offset the scanout actually starts at, after the fall-back above.
 
@@ -142,6 +142,18 @@ source and the system-memory BLT, plus the memory-mapped register block at
 `$B8000`) runs synchronously into the passive VRAM model — a screen BLT is
 finished by the time the write that set the start bit returns, and a driver
 polling the busy bit sees completion on its first read.
+
+### 3.4 The hardware cursor
+
+A 32x32 or 64x64 two-plane cursor over the frame (TRM §9.7-9.10 and
+Appendix D3); Windows NT's driver draws its pointer with it. SR10 and SR11
+hold the position (its low three bits come from bits 7:5 of the index), SR12
+the enable, the size and the door to the DAC's extra entries, SR13 the
+pattern in the top 16 KB of display memory. While it is on, the display's
+`bits` is a copy of the frame with the cursor over it, marked stale at every
+VBL and built when a reader asks (`c54m30_present`, `c54m30_compose`); display
+memory keeps the guest's pixels. The two cursor colours are true colours in
+the extra entries `$0` and `$F`, shown as the nearest palette entries.
 
 ## 4. Object-model / shell surface
 
@@ -165,8 +177,8 @@ loaded registers.
 (`make -C tests/unit test-cirrus54m30`) links the card and the real
 config-space code and checks the mode derivation above (640x480, 1024x768,
 nine-dot clocks, the start address and its extension, and every "no valid
-mode" case), BAR sizing, the absent ROM and interrupt, the port behaviour and
-a checkpoint round-trip.
+mode" case), BAR sizing, the absent ROM and interrupt, the port behaviour, the
+hardware cursor and a checkpoint round-trip.
 [`tests/unit/suites/cirrus54m30_blt/`](../../../../../../tests/unit/suites/cirrus54m30_blt/test.c)
 covers the BitBLT engine, including the captured Windows NT driver register
 block. The boot-level tests are the Network Server rows of

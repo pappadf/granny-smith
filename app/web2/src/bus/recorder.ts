@@ -16,6 +16,7 @@
 import { gsEval, gsReason, isGsError } from './emulator';
 import { downloadFiles } from './fsOps';
 import { recorder, setRecordingFinishedHandler, type RecorderRate } from '@/state/recorder.svelte';
+import { STORAGE_FULL_TEXT, storageReason } from '@/lib/storageFull';
 import { storageHealth } from '@/state/storageHealth.svelte';
 import { revealInFilesystem } from '@/state/filesystem.svelte';
 import { showNotification, type ToastAction } from '@/state/toasts.svelte';
@@ -72,9 +73,12 @@ export function setRecorderAudio(on: boolean): void {
 // The actions on a finished recording's files, in the order the toast
 // shows them: Download, Export MP4 (a WebCodecs export of the .mkv, read
 // from OPFS by a worker: recorder/mp4Export.ts; disabled with the reason
-// where this browser cannot encode H.264), Show in Files.
+// where this browser cannot encode H.264), Show in Files.  The last two read
+// the browser's storage, where a file kept in memory is not.
 export function recordingActions(paths: string[]): ToastAction[] {
-  const exp = exportActionState();
+  const stored = paths.every(inOpfs);
+  const memory = { disabled: true, title: 'This file is in memory only: download it' };
+  const exp = stored ? exportActionState() : memory;
   return [
     {
       label: paths.length > 1 ? `Download (${paths.length} files)` : 'Download',
@@ -86,7 +90,11 @@ export function recordingActions(paths: string[]): ToastAction[] {
       disabled: exp.disabled,
       title: exp.title,
     },
-    { label: 'Show in Files', action: () => revealInFilesystem(paths[paths.length - 1]) },
+    {
+      label: 'Show in Files',
+      action: () => revealInFilesystem(paths[paths.length - 1]),
+      ...(stored ? {} : memory),
+    },
   ];
 }
 
@@ -106,9 +114,20 @@ export async function downloadRecording(paths: string[]): Promise<void> {
   if (failures.length) showNotification(`Download failed: ${failures.join(', ')}`, 'error');
 }
 
+// Why the recorder failed, in the user's words: a refused write ("open: I/O
+// error") is the browser's storage being full.
+function writeFailure(error: string): string {
+  return /^(open|write|close): (I\/O|input\/output) error/i.test(error)
+    ? STORAGE_FULL_TEXT
+    : storageReason(error);
+}
+
 // A recording ended (stopped, or ended by a failure): say so, and offer its files.
 export function offerRecording(paths: string[], error: string): void {
-  if (error) showNotification(`Recording stopped: ${error}`, 'error');
+  if (error) {
+    const what = paths.length ? 'Recording stopped' : 'Recording failed to start';
+    showNotification(`${what}: ${writeFailure(error)}`, 'error');
+  }
   if (!paths.length) return;
   const name =
     paths.length > 1 ? `${basename(paths[0])} and ${paths.length - 1} more` : basename(paths[0]);

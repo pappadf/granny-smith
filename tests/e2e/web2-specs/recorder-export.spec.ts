@@ -197,6 +197,21 @@ test("Export MP4 makes an MP4 that ffprobe and the page’s <video> accept", asy
   const saved = testInfo.outputPath(path.basename(mp4));
   await d.saveAs(saved);
   const bytes = fs.readFileSync(saved);
+
+  // Exported again, from Files: a second MP4, the first as it was
+  await page.locator('button.ptab[data-tab="filesystem"]').click();
+  await row(page, "recordings").first().click();
+  await row(page, path.basename(file)).first().click({ button: "right" });
+  await page
+    .locator(".context-menu .item", { hasText: "Export MP4…" })
+    .click();
+  const second = path.basename(mp4).replace(/\.mp4$/, " (2).mp4");
+  await expect(dialog).toContainText(`Saved as ${second}`, { timeout: 30_000 });
+  await page.getByRole("button", { name: "Export", exact: true }).click();
+  await expect(
+    page.locator(".toast", { hasText: `Exported: ${second}` }),
+  ).toBeVisible({ timeout: 120_000 });
+  expect(Buffer.from(await opfsBytes(page, mp4)).equals(bytes)).toBe(true);
   expect(bytes.subarray(4, 8).toString("latin1")).toBe("ftyp");
   // The index first: moov before mdat, so it streams
   expect(bytes.indexOf("moov")).toBeLessThan(bytes.indexOf("mdat"));

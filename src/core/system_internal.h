@@ -82,8 +82,8 @@ struct config {
 
     scheduler_t *scheduler;
     // The machine switched its own supply off (system_power_off) and has not
-    // been switched on again (system_machine_power_cycle).  Not
-    // checkpointed: a restored machine is on.
+    // been switched on again (system_machine_power_cycle).  Checkpointed in
+    // the file's header (checkpoint_set_powered_off).
     bool powered_off;
 
     // The 68k board's interrupt router (machine.interrupt_router), whose

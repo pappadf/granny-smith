@@ -96,11 +96,16 @@ collection is divided into folders by the first letter of each title.
 Connect to it in the Chooser as in §1.1. The volumes are read-only, and
 they are filled in as you open them: a folder takes a moment the first time
 it opens, and a file is downloaded the first time it is opened or copied.
+The Mac waits meanwhile; when archive.org cannot be reached, or sends nothing
+for 30 seconds, a notice says so. The Mac may then show the folder as empty:
+close it and open it again later.
 Archives and disk images (StuffIt, Compact Pro, zip, BinHex, MacBinary,
 disk images) up to 64 MB appear as folders of the files inside them, with
 their resource forks, so an application can be dragged to the Mac's disk
 and run without expanding anything.
 
 What has been opened once stays in the browser's storage, in
-`/opfs/afp-remote`, and opens without the network after that; delete that
-folder in the **Filesystem** panel to free the space.
+`/opfs/afp-remote`, and opens without the network after that. To free the
+space, put the Archive's volumes in the Mac's Trash, then **Delete** that
+folder in the **Filesystem** panel: it is emptied, and what the Mac opens
+next is downloaded again.

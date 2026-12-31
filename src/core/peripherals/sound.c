@@ -60,6 +60,13 @@ LOG_CLASS(pwm_sound, .role = "sound");
 // apart — the same event rate the ASC producer already runs (22,255/s).
 // While sound is disabled the chain is parked: nothing is read, and the
 // scan position is a function of the time since the VBL (sound_enable).
+//
+// A CPU running faster than the original (accelerated pacing) refills the
+// buffer in a fraction of the frame, so its write frontier overtakes a scan
+// at the authentic pace and splices the next frame into this one.  The race
+// is the software's, timed in instructions from the VBL interrupt, so the
+// reads keep the CPU's pace instead: words 352 / speed cycles apart.  The
+// words read are the ones the original's scan reads, 370 a frame either way.
 #define SCAN_WORDS       370 // scan events per frame, one word each
 #define SCAN_WORD_CYCLES 352
 
@@ -70,6 +77,7 @@ struct sound {
     uint16_t scan_idx; // next buffer word the PWM scan reads (0..369)
     uint16_t scan_left; // scan events remaining in the current frame (0: none until the VBL, or parked)
     uint64_t scan_anchor; // scheduler cycle count at the frame's VBL
+    uint32_t scan_word_x256; // cycles between the words of this frame's scan, x256
     bool main_buffer; // PA3 vSndPg2 as the chip last saw it: the main buffer, else the alternate
     // Pointers / transient state last (excluded from checkpoint)
     uint16_t *buffer;
@@ -170,7 +178,7 @@ static void sound_scan_batch_event(void *source, uint64_t data);
 // chain to overrun the frame and lose its tail words to the next VBL's
 // re-anchor (heard as a splice click every frame).
 static void sound_scan_schedule(sound_t *sound, unsigned k) {
-    uint64_t slot = sound->scan_anchor + (uint64_t)SCAN_WORD_CYCLES * k;
+    uint64_t slot = sound->scan_anchor + (((uint64_t)sound->scan_word_x256 * k) >> 8);
     uint64_t now = scheduler_cpu_cycles(sound->scheduler);
     uint64_t delay = (slot > now) ? slot - now : 1;
     scheduler_new_cpu_event(sound->scheduler, sound->ev_pwm_scan, 0, delay, 0);
@@ -206,7 +214,7 @@ static void sound_scan_batch(sound_t *sound) {
 }
 
 // Sound was enabled mid-frame: restart the parked chain at the next word
-// the hardware's scan reads, word k = (now - anchor) / 352 + 1 of the frame.
+// the scan reads, word k = (now - anchor) / (cycles per word) + 1 of the frame.
 // Past the frame's last word, nothing runs until the next VBL.
 static void sound_scan_resume(sound_t *sound) {
     if (!sound->scheduler || sound->scan_left > 0)
@@ -214,7 +222,7 @@ static void sound_scan_resume(sound_t *sound) {
     uint64_t now = scheduler_cpu_cycles(sound->scheduler);
     if (now < sound->scan_anchor)
         return;
-    uint64_t k = (now - sound->scan_anchor) / SCAN_WORD_CYCLES + 1;
+    uint64_t k = ((now - sound->scan_anchor) << 8) / sound->scan_word_x256 + 1;
     if (k >= SCAN_WORDS)
         return;
     sound->scan_idx = (uint16_t)((VBL_OFFSET + k) % BUF_SIZE);
@@ -244,8 +252,12 @@ void sound_vbl(sound_t *restrict sound) {
     GS_ASSERT(sound->buffer != NULL);
     sound->scan_idx = VBL_OFFSET;
     sound->scan_left = SCAN_WORDS;
-    if (sound->scheduler)
+    if (sound->scheduler) {
         sound->scan_anchor = scheduler_cpu_cycles(sound->scheduler);
+        // Never slower than the scanlines: the scan has to end in its frame
+        uint32_t speed = scheduler_cpu_speed_x256(sound->scheduler);
+        sound->scan_word_x256 = (SCAN_WORD_CYCLES << 16) / (speed > SPEED_X256_ONE ? speed : SPEED_X256_ONE);
+    }
     sound_scan_batch(sound);
 }
 
@@ -305,6 +317,7 @@ sound_t *sound_init(struct object *node, memory_map_t *map, scheduler_t *schedul
     // Store memory map reference
     sound->mem = map;
     sound->scheduler = scheduler;
+    sound->scan_word_x256 = SCAN_WORD_CYCLES << 8;
     if (scheduler)
         sound->ev_pwm_scan = scheduler_new_event_type(scheduler, sound, "pwm_scan", &sound_scan_batch_event);
 

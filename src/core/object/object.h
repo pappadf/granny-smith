@@ -57,6 +57,10 @@ struct class_desc;
 // polymorphic (a size given as a string or a count, say).  The doc lint
 // (shell.lint_members) flags an untyped argument without it.
 #define OBJ_ARG_POLY 0x0100u
+// OBJ_ARG_OWN_PATH — a VFLAG_PATH argument whose relative values mean
+// something of the method's own (recorder.start's default folder, log.set's
+// file=off): node_call hands it over as given (object_set_path_resolver).
+#define OBJ_ARG_OWN_PATH 0x0200u
 
 // === Member visibility category ==============================================
 //
@@ -92,8 +96,9 @@ struct class_desc;
 // Two flag fields:
 //   `validation_flags` change what the validator does (OBJ_ARG_*).
 //   `presentation_flags` steer formatters and inspectors (VFLAG_HEX,
-//      VFLAG_BIN, VFLAG_PATH) — no effect at
-//      call time on a method-arg slot, but propagated to help text.
+//      VFLAG_BIN, VFLAG_PATH) and are propagated to help text.  Of them
+//      only VFLAG_PATH acts at call time: a relative path is resolved
+//      (object_set_path_resolver).
 typedef struct arg_decl {
     const char *name;
     // Declared kind. VK_ANY accepts a value of any kind without coercion
@@ -101,7 +106,8 @@ typedef struct arg_decl {
     // "takes nothing").
     value_kind_t kind;
     uint8_t width; // 1/2/4/8 for VK_INT/VK_UINT range check; 0 = unconstrained
-    uint16_t validation_flags; // OBJ_ARG_* (OPTIONAL, REST, NONEMPTY, STRICT_KIND, TEMPLATE, GROUPED, NONE_OK, POLY)
+    uint16_t validation_flags; // OBJ_ARG_* (OPTIONAL, REST, NONEMPTY, STRICT_KIND, TEMPLATE, GROUPED, NONE_OK, POLY,
+                               // OWN_PATH)
     uint16_t presentation_flags; // VFLAG_HEX | VFLAG_BIN | VFLAG_PATH
     const char *const *enum_values; // NULL-terminated table for VK_ENUM
     const value_t *default_value; // optional default for OBJ_ARG_OPTIONAL slots
@@ -1073,6 +1079,13 @@ value_t node_get(node_t n);
 value_t object_attr_get(struct object *o, const member_t *m);
 value_t node_set(node_t n, value_t v);
 value_t node_call(node_t n, int argc, const value_t *argv);
+
+// Resolves the relative path arguments (VFLAG_PATH) of every method call: the
+// function returns the absolute path to call with (malloc'd), or NULL to pass
+// the argument as given.  The VFS installs its own, so `cd` holds for every
+// method that takes a path.
+typedef char *(*object_path_resolver_fn)(const char *path);
+void object_set_path_resolver(object_path_resolver_fn fn);
 
 // === Named-argument binder ===================================================
 

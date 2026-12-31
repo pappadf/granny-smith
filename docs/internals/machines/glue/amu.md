@@ -55,7 +55,10 @@ The AMU ([macii.md](../../../reference/machines/glue/macii.md)):
 output at 1, or the pin left an input (power-on, and every 851 board, whose
 board has no AMU), is 32-bit mode.  The level goes to `amu_set_line`, which
 does nothing while it is unchanged — the hook also runs for every PB7 timer
-edge.
+edge.  `/RESET` (the guest's RESET instruction included) turns PB3 back into an
+input; the VIA does not report its released pins, so the AMU's own reset
+(`glue_amu_life`) puts the level high.  The 851 is on the same net
+(`pmmu851_life`, translation off): the ROM sizes the RAM in 32-bit mode.
 
 ### 3.2 24-bit mode as a decode, not a translation
 

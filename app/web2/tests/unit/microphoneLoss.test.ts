@@ -208,6 +208,21 @@ describe('losing the microphone', () => {
     expect(lost()).toHaveLength(1);
   });
 
+  it('a refused permission keeps the chosen device and tries no other', async () => {
+    await setMicrophoneDevice('usb');
+    await setMicrophoneEnabled(false);
+    resetToasts();
+    const gum = vi.mocked(navigator.mediaDevices.getUserMedia);
+    gum.mockClear();
+    gum.mockRejectedValue(new DOMException('denied', 'NotAllowedError'));
+    await setMicrophoneEnabled(true);
+    expect(gum).toHaveBeenCalledOnce();
+    expect(microphone.deviceId).toBe('usb');
+    expect(all().map((t) => t.msg)).toEqual([
+      'Microphone unavailable — permission denied or no device',
+    ]);
+  });
+
   it('a device that cannot be acquired says only that', async () => {
     vi.mocked(navigator.mediaDevices.getUserMedia).mockRejectedValue(new Error('denied'));
     await setMicrophoneDevice('');

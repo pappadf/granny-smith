@@ -102,13 +102,14 @@ void glue_memory_layout(glue_state_t *st, const m68k_board_desc_t *desc) {
     // two-bank pattern repeats once more above 2A -- the wrap the ROM's
     // address test expects of every two-bank total (2, 5, 8, 32, 128 MB);
     // with bank B empty nothing answers above bank A, as that test expects
-    // of 1, 4, 16 and 64 MB.
+    // of 1, 4 and 16 MB.  A 64 MB bank A does repeat above its top: the ROM's
+    // table of totals ($3A00 in the IIx ROM) has 64 MB with the wrapping ones.
     uint32_t bank_a, bank_b;
     glue_split_ram_banks(ram_size, &bank_a, &bank_b);
     ram_window_t w[4];
     int n = 0;
-    uint32_t reach = bank_b ? 4 * bank_a : bank_a;
-    for (uint32_t base = 0; base < reach; base += 2 * bank_a) {
+    uint32_t reach = bank_b ? 4 * bank_a : bank_a == (64u << 20) ? 2 * bank_a : bank_a;
+    for (uint32_t base = 0; base < reach; base += bank_b ? 2 * bank_a : bank_a) {
         w[n++] = (ram_window_t){base, bank_a, ram_base, bank_a};
         if (bank_b)
             w[n++] = (ram_window_t){base + bank_a, bank_a, ram_base + bank_a, bank_b};
@@ -206,7 +207,14 @@ static void glue_amu_load(void *self, checkpoint_t *cp) {
     amu_set_line(amu, high);
 }
 
-static const object_life_t glue_amu_life = {.save = glue_amu_save, .load = glue_amu_load};
+// /RESET turns VIA2's PB3 back into an input, and its pull-up puts vFC3 high:
+// 32-bit mode, in which the ROM sizes the RAM.  The VIA's own reset does not
+// report its released pins (via_reset).
+static void glue_amu_reset(void *self) {
+    amu_set_line(self, true);
+}
+
+static const object_life_t glue_amu_life = {.save = glue_amu_save, .load = glue_amu_load, .reset = glue_amu_reset};
 
 // Built by the engine (machine_build.h): the AMU over the board's decode; the
 // board arms it once its 32-bit map is complete (amu_arm).

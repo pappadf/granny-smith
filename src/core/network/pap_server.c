@@ -229,6 +229,13 @@ void pap_session_close_conn(pap_session_t *s, const atp_request_callbacks_t *cb,
 }
 
 bool pap_session_hold_read(pap_session_t *s, const ddp_header_t *ddp, const atp_packet_t *atp) {
+    // A workstation whose reads are at-least-once repeats one until it is
+    // answered; it takes one answer
+    for (uint8_t i = 0; i < s->held_count; i++) {
+        const pap_held_read_t *h = &s->held[(s->held_head + i) % PAP_MAX_FLOW_QUANTUM];
+        if (h->atp.tid == atp->tid && h->ddp.llap.src == ddp->llap.src && h->ddp.src_socket == ddp->src_socket)
+            return true;
+    }
     if (s->held_count >= PAP_MAX_FLOW_QUANTUM)
         return false;
     pap_held_read_t *slot = &s->held[(s->held_head + s->held_count) % PAP_MAX_FLOW_QUANTUM];

@@ -226,6 +226,10 @@ const char *vfs_get_cwd(void);
 // not a directory; or the error stat-ing it gave.  The current directory
 // is unchanged on failure.
 int vfs_set_cwd(const char *path);
+// `path` made absolute against a current directory that vfs_set_cwd has
+// moved away from the process's own (malloc'd), or NULL when it has not been
+// moved or the path does not fit: host calls then take `path` as it is.
+char *vfs_path_from_moved_cwd(const char *path);
 
 // Normalise `input` (absolute, or relative to the current directory)
 // resolving `.` and `..`: an absolute path in `out`.  0 on success,

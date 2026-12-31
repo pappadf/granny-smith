@@ -13,8 +13,9 @@
 
 <Modal open={checkpointPrompt.shown} title="Continue from saved checkpoint?" dismissible={false}>
   <p>
-    A saved checkpoint of your previous emulator session was found. Resume from where you left off,
-    or start fresh with a cold boot.
+    A saved checkpoint of your previous emulator session was found. <b>Resume</b> continues where
+    you left off. <b>Start fresh</b> deletes that machine, with everything it wrote to its disks; your
+    stored images stay as they were loaded.
   </p>
   {#snippet actions()}
     <Button size="lg" class="btn-secondary" onclick={onDiscard}>Start fresh</Button>

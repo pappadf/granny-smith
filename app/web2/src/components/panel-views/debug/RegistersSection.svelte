@@ -75,9 +75,16 @@
       void commit(name, target.value);
     } else if (ev.key === 'Escape') {
       ev.preventDefault();
-      target.value = currentValueFor(name);
-      target.blur();
+      target.blur(); // which restores the value
     }
+  }
+
+  // Leaving a field without Enter writes nothing: it shows the register again.
+  // The input event tells InlineValueInput, which holds the typed text.
+  function restore(name: string, target: HTMLInputElement) {
+    if (target.value === currentValueFor(name)) return;
+    target.value = currentValueFor(name);
+    target.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
   function currentValueFor(name: string): string {
@@ -143,6 +150,7 @@
                 readonly={READ_ONLY.has(name)}
                 aria-label={`${name.toUpperCase()} register value`}
                 onkeydown={(ev) => onKey(name, ev)}
+                onblur={(ev) => restore(name, ev.currentTarget)}
               />
             </div>
           {/each}

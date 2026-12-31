@@ -35,6 +35,18 @@ end
 /a4small { a4 } bind def
 /11x17 { << /PageSize [792 1224] >> setpagedevice } bind def
 /tabloid { 11x17 } bind def
+% A Level 2 printer.  The interpreter reports Level 3 but refuses the Level 3
+% masked images (ImageType 3 and 4), which LaserWriter 8 sends for icons to a
+% printer that says it has them; to a Level 2 one it sends them the older way.
+/languagelevel 2 def
+% A printer sends what it has written when the program flushes, as a message of
+% its own, and the oldest LaserWriter drivers read their font list one message
+% per name.  The interpreter hands the host one run of bytes, so a flush marks
+% its place in it (PAP_FLUSH_MARK, appletalk_printer.c, takes the mark out).
+/flush { <00464C55534800> print flush } bind def
+% The printer's standard input is the job itself, and the same drivers read
+% bitmaps from it; the interpreter's is empty.
+/file { 1 index (%stdin) eq { pop pop currentfile } { file } ifelse } bind def
 % The 13 resident faces, registered so the driver's font-list query
 % reports them (findfont resolves a face but does not register it).  With
 % them the driver substitutes the printer's outline faces instead of

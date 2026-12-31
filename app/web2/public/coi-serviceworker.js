@@ -60,7 +60,9 @@ self.addEventListener("fetch", (e) => {
           headers: newHeaders,
         });
       })
-      .catch((e) => new Response("Service worker fetch failed: " + e.message,
-        { status: 502, headers: { "Content-Type": "text/plain" } }))
+      // A failed fetch (no network, or a server that does not allow the page
+      // to read the file) reaches the page as the failure it is, not as an
+      // answer of that server's.
+      .catch(() => Response.error())
   );
 });

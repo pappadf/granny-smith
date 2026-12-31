@@ -511,6 +511,7 @@ static void resize_canvas(uint32_t width, uint32_t height) {
 }
 
 static bool s_no_display; // the page was last told the machine has no display
+static bool s_shape_unknown; // the page was told of a display that had no mode yet
 
 // (core thread) Announce the display's geometry to the page (a `screen` state event):
 // the framebuffer size and the monitor's pixel aspect ratio, so the page can
@@ -519,13 +520,14 @@ static bool s_no_display; // the page was last told the machine has no display
 // machine is attached; the page holds the only copy.
 static void announce_geometry(const display_t *d) {
     s_no_display = false;
+    s_shape_unknown = false;
     event_emitf(GS_EVENT_STATE,
                 "{\"event\":\"screen\",\"present\":true,\"width\":%u,\"height\":%u,\"par_w\":%u,\"par_h\":%u}",
                 d->width, d->height, d->par_w ? d->par_w : 1u, d->par_h ? d->par_h : 1u);
 }
 
-// Tell the page the machine has no screen at all (system_display NULL: no
-// display card seated, none connected), with the boot's note on an emptied
+// Tell the page the machine has no screen at all (no display card seated,
+// none connected), with the boot's note on an emptied
 // seat when there is one, so it shows a placeholder instead of a black frame.
 static void announce_no_display(void) {
     s_no_display = true;
@@ -533,6 +535,14 @@ static void announce_no_display(void) {
     if (json_escape(system_display_note(), why, sizeof why) < 0)
         why[0] = '\0';
     event_emitf(GS_EVENT_STATE, "{\"event\":\"screen\",\"present\":false,\"why\":\"%s\"}", why);
+}
+
+// Tell the page the machine has a display that scans nothing yet (its ROM has
+// not set a mode): a black screen of no known shape, not a missing one.
+static void announce_dark_display(void) {
+    s_no_display = false;
+    s_shape_unknown = true;
+    event_emitf(GS_EVENT_STATE, "{\"event\":\"screen\",\"present\":true}");
 }
 
 // ============================================================================
@@ -944,9 +954,9 @@ void em_video_update(void) {
     display_t *d = system_display();
     // The machine gained or lost its display while running (a monitor
     // connected or disconnected): tell the page
-    if (!d && !s_no_display)
+    if (!d && !s_no_display && !system_display_connected())
         announce_no_display();
-    else if (d && s_no_display && d->width && d->height)
+    else if (d && (s_no_display || s_shape_unknown) && d->width && d->height)
         announce_geometry(d);
     if (!d || !d->bits) {
         publish_blank(); // ...and hide the overlay: nothing for it to cover
@@ -1013,6 +1023,8 @@ void em_video_machine_attached(void) {
     display_t *d = system_display();
     if (d && d->width && d->height)
         announce_geometry(d);
+    else if (system_display_connected())
+        announce_dark_display();
     else if (!d)
         announce_no_display();
 }

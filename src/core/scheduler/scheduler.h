@@ -410,6 +410,10 @@ void scheduler_set_frame_hook(scheduler_frame_hook_t hook);
 // pacing setters, so a change shows at once.
 void scheduler_apply_pacing(struct scheduler *restrict s, const host_pacing_t *pacing);
 
+// How many times the original's instructions the CPU runs in a cycle of
+// emulated time, x256: 256 at the authentic CPI (turbo included).
+uint32_t scheduler_cpu_speed_x256(const struct scheduler *s);
+
 // Run the scheduler for a specified number of instructions
 void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n);
 
@@ -439,6 +443,10 @@ void scheduler_stop_reason(struct scheduler *restrict s, sched_stop_reason_t rea
 // stopped anything -- a client's stop must not end another's run.
 bool scheduler_stop_owned(struct scheduler *restrict s, uint32_t owner);
 
+// Whether the last run ended because it was asked to (a pause, the machine
+// switching itself off), not at a budget, a breakpoint or an assert.
+bool scheduler_stopped_by_request(const struct scheduler *s);
+
 // The client that started the current (or last) mode, 0 for none.
 uint32_t scheduler_run_owner(struct scheduler *restrict s);
 
@@ -455,7 +463,8 @@ bool scheduler_mode_bounded(struct scheduler *restrict s);
 // platform's loop for scheduler.run N.  The budget is a stretch of guest time,
 // N instruction slots long: bus wait states use slots up, and at a fractional
 // effective CPI (accelerated) its end rounds to a whole cycle.
-// Returns false if the count overflows.
+// Returns false if the count overflows.  On a machine that switched itself
+// off it starts nothing, says so, and returns true: the run ends at once.
 bool scheduler_run_with_budget(struct scheduler *s, uint64_t instructions);
 
 // Run exactly `instructions` instructions, whatever the effective CPI and the
@@ -464,7 +473,7 @@ bool scheduler_run_with_budget(struct scheduler *s, uint64_t instructions);
 // that faults counts; so does a PowerPC branch, which a run folds into no
 // time: stepped, it takes a slot.  Fewer run when a breakpoint or a stop ends
 // the step, or when the CPU sleeps and nothing wakes it (SCHED_STOP_ASLEEP).
-// SCHED_STOP_NONE for a zero count.
+// SCHED_STOP_NONE for a zero count, and on a machine that switched itself off.
 sched_stop_reason_t scheduler_step(struct scheduler *s, uint64_t instructions, const host_pacing_t *pacing);
 
 // Check if the scheduler is currently running
@@ -518,12 +527,17 @@ void scheduler_set_esync_divider(struct scheduler *restrict s, uint32_t cpu_cycl
 // in every pacing mode — one guest timeline.
 void scheduler_set_cpi(struct scheduler *restrict s, uint32_t cpi);
 
-// Keep the speed governor at or above 1x for the next `instructions`
-// instructions: a guest that measures its CPU clock against a timer while
-// they run (the PDM ROM's HWInit) must see the authentic speed, or it takes a
-// sub-1x rung for a slower CPU.  Only the floor moves: a pinned speed, turbo
-// and the cap are untouched.  NULL is a no-op.
-void scheduler_hold_authentic_speed(struct scheduler *s, uint64_t instructions);
+// This machine's ROM derives the model from its own measurement of the CPU
+// clock (the PDM ROM's HWInit), so while the boot ROM runs the governor's
+// floor is 1x: a sub-1x rung would be measured as a slower CPU.  NULL is a
+// no-op.
+void scheduler_set_rom_measures_clock(struct scheduler *s);
+
+// The machine was reset (the /RESET net: a guest restart, a reset, a power
+// cycle): the boot ROM runs again.  The governor goes back to 1x and is held
+// to a speed the ROM's timing loops can count until the guest reads a disk
+// (scheduler.md 3.1.3).  A pinned speed and turbo are untouched.
+void scheduler_reset(struct scheduler *s);
 
 // Get the total number of CPU instructions executed so far
 uint64_t cpu_instr_count(void);

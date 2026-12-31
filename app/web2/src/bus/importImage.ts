@@ -18,7 +18,8 @@
 // the staged-raw flow, through the caller's `onSmall`: a stream of unknown
 // length is gathered in memory up to that size, and only goes to the writer
 // once it is bigger.  Mac archives (StuffIt, Compact Pro, BinHex, MacBinary)
-// are not unpacked here; the caller stages them as it always has.
+// and tar files are not unpacked here; they are staged and handed to the
+// caller (ImportOutcome.archive), whose extracting flow reads them in place.
 //
 // A QEMU QCOW2 image, whatever its size, cannot go through the writer as it
 // arrives: its cluster tables say where each guest cluster lives, and the
@@ -29,7 +30,7 @@
 // else keeps a QCOW2 -- the stored image is the UDIF.
 
 import { gsEval, gsEvalWithProgress, gsOk, gsReason, isGsObject } from './emulator';
-import { streamToOpfs } from './upload';
+import { writeToOpfs } from './upload';
 import { findStoredCopy, rmPath, uniquePath } from './vfs';
 import { xferChunkBytes, xferUdifAppend, xferRead } from './xfer';
 import { showNotification } from '@/state/toasts.svelte';
@@ -38,9 +39,17 @@ import { setActivityCancel, setActivityDetail } from '@/state/activity.svelte';
 import { formatSize } from '@/lib/format';
 import { sanitizeName } from '@/lib/fileName';
 import { scratchPath } from '@/lib/opfsPaths';
+import { storageReason } from '@/lib/storageFull';
 import { MEDIA_TYPES, LARGE_IMPORT_BYTES, validateUnstated, type MediaTypeId } from '@/lib/media';
 import { findMember } from '@/lib/mediaUrl';
-import { zipEntries, sniffContainer, decompressor, ZipStreamError } from '@/lib/zipStream';
+import {
+  zipEntries,
+  sniffContainer,
+  sniffDisk,
+  isTarHead,
+  decompressor,
+  ZipStreamError,
+} from '@/lib/zipStream';
 
 export type DiskCategory = Extract<MediaTypeId, 'hd' | 'cdrom'>;
 
@@ -63,6 +72,12 @@ export interface ImportOptions {
   // nothing is used from the scratch area.  Absent: small files are imported
   // as disks too.
   onSmall?: (path: string, name: string) => Promise<string | null>;
+  // Given, every medium of a zip is taken, not the first alone: this hears
+  // each disk stored from it (small files go to onSmall instead).
+  onStored?: (
+    name: string,
+    placed: { path: string; category: DiskCategory; already?: boolean },
+  ) => void;
   // Progress (bytes of the source read; its length when known; bytes stored).
   onProgress?: (read: number, total: number | null, stored: number) => void;
   // The name to store the image under, and to report it as, instead of its
@@ -75,7 +90,7 @@ export interface ImportOptions {
   // later URL boot looks for to use the stored image instead of downloading
   // it again (bus/urlMedia.ts).
   origin?: string;
-  // A Mac archive this pipeline leaves to the caller is handed back staged
+  // An archive this pipeline leaves to the caller is handed back staged
   // (ImportOutcome.archive) instead of being removed, so a download is not
   // fetched a second time to be unpacked.
   keepArchive?: boolean;
@@ -87,7 +102,7 @@ export interface ImportOptions {
 
 export interface ImportOutcome {
   // false: the source is a container this pipeline leaves to the caller (a
-  // Mac archive), and nothing was done.
+  // Mac archive, a tar), and nothing was stored.
   handled: boolean;
   // Where the image went (persisted path, or what onSmall answered); null
   // when nothing was stored (the user has been told why).
@@ -276,19 +291,14 @@ let persistAsked = false;
 // Refuse up front when even the compressed source will not fit, and ask once
 // that the origin's storage not be evicted under pressure (nothing else in
 // the app asks, and an evicted origin loses every image and checkpoint).
-// `free`: the storage free when it started (null when unknown), which a
-// failed write is measured against.
-async function preflight(
-  name: string,
-  sourceBytes: number | null,
-): Promise<{ ok: boolean; free: number | null }> {
+async function preflight(name: string, sourceBytes: number | null): Promise<boolean> {
   const storage = typeof navigator !== 'undefined' ? navigator.storage : undefined;
-  if (!storage) return { ok: true, free: null };
+  if (!storage) return true;
   if (!persistAsked && storage.persist) {
     persistAsked = true;
     storage.persist().catch(() => undefined);
   }
-  if (!storage.estimate) return { ok: true, free: null };
+  if (!storage.estimate) return true;
   try {
     const est = await storage.estimate();
     const free = est.quota !== undefined ? est.quota - (est.usage ?? 0) : null;
@@ -296,22 +306,13 @@ async function preflight(
     // source compresses to; the source's own size is the cheap bound.
     if (free !== null && sourceBytes !== null && free < Math.min(sourceBytes, 64 * 1024 * 1024)) {
       showNotification(`Not enough browser storage for ${name}: ${formatSize(free)} free`, 'error');
-      return { ok: false, free };
+      return false;
     }
-    return { ok: true, free };
+    return true;
   } catch {
     /* no estimate: try anyway */
-    return { ok: true, free: null };
+    return true;
   }
-}
-
-// Why a failed import failed, when it is the storage: it had written about
-// all that was free when it started.  The write itself fails with a bare
-// error, and its partial file is gone by the time the failure is reported,
-// so an estimate then shows space again.
-export function storageFullHint(free: number | null, stored: number): string {
-  if (free === null || stored < 0.9 * free) return '';
-  return ` (the browser's storage is full: it had ${formatSize(free)} free)`;
 }
 
 // --- The pipeline ----------------------------------------------------------------
@@ -467,7 +468,7 @@ async function writeExact(path: string, pump: Pump, opts: ImportOptions, cancell
       }
     },
   });
-  if (!(await streamToOpfs(path, all))) throw new Error('could not store the image');
+  await writeToOpfs(path, all);
 }
 
 // A UDIF staged at `part` (stored as uploaded): keep it when the emulator
@@ -510,6 +511,19 @@ async function importDecoded(
   if (first) pump.pending.push(first);
   const isQcow2 = !!first && isQcow2Head(first);
 
+  // A tar, as uploaded or out of a gzip: staged whole, for the caller.
+  if (first && isTarHead(first)) {
+    if (!opts.keepArchive) return { handled: false, path: null };
+    const staged = scratchPath(base);
+    try {
+      await writeExact(staged, pump, opts, cancelled);
+    } catch (e) {
+      await rmPath(staged);
+      throw e;
+    }
+    return { handled: false, path: null, archive: staged };
+  }
+
   // Small: everything fits under the threshold.  A known length decides at
   // once; an unknown one is gathered until it is past it.
   const known = reader.total;
@@ -535,7 +549,7 @@ async function importDecoded(
         at += p.length;
       }
       try {
-        if (!(await streamToOpfs(staged, bytes))) throw new Error('could not stage the file');
+        await writeToOpfs(staged, bytes);
         return { handled: true, path: await opts.onSmall(staged, name) };
       } finally {
         await rmPath(staged);
@@ -637,12 +651,9 @@ async function importMacArchive(
     return { handled: false, path: null, archive: staged };
   };
   try {
-    if (
-      !(await streamToOpfs(staged, body, (n) =>
-        opts.onProgress?.(n, src.kind === 'blob' ? src.blob.size : src.total, 0),
-      ))
-    )
-      throw new Error('could not stage the archive');
+    await writeToOpfs(staged, body, (n) =>
+      opts.onProgress?.(n, src.kind === 'blob' ? src.blob.size : src.total, 0),
+    );
     setActivityDetail('decoding the archive...');
     const r = (await gsEval('files.archive.import', [
       staged,
@@ -694,12 +705,9 @@ export async function importImage(
   });
   const total = src.kind === 'blob' ? src.blob.size : src.total;
   const report = opts.onProgress;
-  let storedSoFar = 0;
-  let free: number | null = null;
   opts = {
     ...opts,
     onProgress(read, t, stored) {
-      storedSoFar = Math.max(storedSoFar, stored);
       setActivityDetail(
         `${formatSize(read)}${t ? ` of ${formatSize(t)}` : ''} read, ${formatSize(stored)} stored`,
       );
@@ -707,9 +715,7 @@ export async function importImage(
     },
   };
   try {
-    const pre = await preflight(name, total);
-    free = pre.free;
-    if (!pre.ok) return { handled: true, path: null };
+    if (!(await preflight(name, total))) return { handled: true, path: null };
     const peeked = await headOf(src, 512);
     src = peeked.src;
     const kind = sniffContainer(peeked.head);
@@ -734,6 +740,7 @@ export async function importImage(
       zipCancel = () => entries.return(undefined).catch(() => undefined);
       const member = opts.member ?? null;
       const tried: string[] = [];
+      let first: ImportOutcome | null = null; // the first medium stored
       for await (const e of entries) {
         if (cancel) throw new ImportCancelled();
         if (member !== null) {
@@ -749,20 +756,48 @@ export async function importImage(
         }
         const memberOpts: ImportOptions = {
           ...opts,
+          keepArchive: true,
           onProgress: (_r, _t, stored) => opts.onProgress?.(zipRead, total, stored),
         };
-        const out = await importDecoded(
-          { kind: 'stream', stream: e.open(), total: e.size },
-          e.name.split('/').pop() || e.name,
+        const base = e.name.split('/').pop() || e.name;
+        let stream = e.open();
+        // Beside a medium already stored, a file imported as a disk must
+        // show itself to be one, by its name or its first sectors: any bytes would do.
+        const asDisk = !opts.onSmall || (e.size !== null && e.size > LARGE_IMPORT_BYTES);
+        if (first && asDisk && !RAW_EXT.test(base)) {
+          const peek = await headOf({ kind: 'stream', stream, total: e.size }, 32774);
+          stream = (peek.src as { stream: ReadableStream<Uint8Array> }).stream;
+          if (!sniffDisk(peek.head)) {
+            await stream.pipeTo(new WritableStream()); // on to the next member
+            continue;
+          }
+        }
+        let out = await importDecoded(
+          { kind: 'stream', stream, total: e.size },
+          base,
           memberOpts,
           cancelled,
           (w) => (live.reader = w),
         );
+        // A tar in the zip: probed like a small file.
+        if (out.archive) {
+          const staged = out.archive;
+          try {
+            out = { handled: true, path: (await opts.onSmall?.(staged, base)) ?? null };
+          } finally {
+            await rmPath(staged);
+          }
+        }
         // A named member is the answer whatever it came to; for a bare
         // archive, the first member that stored is (one that did not was
-        // removed, and the next is tried from the same stream).
-        if (member !== null || out.path) return out;
+        // removed, and the next is tried from the same stream) -- or each of
+        // them, for a caller that hears them all.
+        if (member !== null || (out.path && !opts.onStored)) return out;
+        if (!out.path) continue;
+        first ??= out;
+        if (out.category) opts.onStored?.(base, { ...out, path: out.path, category: out.category });
       }
+      if (first) return first;
       if (member !== null) {
         const shown = tried.slice(0, 5).join(', ');
         showNotification(
@@ -779,10 +814,7 @@ export async function importImage(
       showNotification(`Import of ${name} cancelled`, 'info');
     } else {
       const msg = e instanceof Error ? e.message : String(e);
-      showNotification(
-        `Could not import ${name}: ${msg}${storageFullHint(free, storedSoFar)}`,
-        'error',
-      );
+      showNotification(`Could not import ${name}: ${storageReason(msg)}`, 'error');
       console.error('[importImage]', e);
     }
     return { handled: true, path: null };

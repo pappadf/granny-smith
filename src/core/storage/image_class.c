@@ -180,8 +180,8 @@ static bool image_build_mount(struct object *bay, struct image *img) {
         return false;
     }
     // The startup device's medium, before the first instruction: the
-    // parameter memory's startup-drive wait follows it
-    machine_startup_medium_inserted(cfg, path);
+    // parameter memory's startup records follow it
+    machine_startup_medium_inserted(cfg, path, img);
     return true;
 }
 
@@ -356,6 +356,12 @@ static DEF_GETTER(image_attr_source) {
     return val_str(s ? s : "");
 }
 
+static DEF_GETTER(image_attr_export_name) {
+    char name[256];
+    image_export_name(image_node_image(self), name, sizeof name);
+    return val_str(name);
+}
+
 static DEF_GETTER(image_attr_encoding) {
     const char *s = image_get_format(image_node_image(self));
     return val_str(s ? s : "");
@@ -413,7 +419,7 @@ static void cleanup_export_image(io_leaf_t *j) {
 }
 
 // The export of a device's live image (base + delta) to a new file as an
-// I/O job (io_leaf.h): the disk is snapshotted and write-locked here,
+// I/O job (io_leaf.h): the disk is snapshotted here,
 // streamed to the file on the I/O worker (image_export_begin/run/end,
 // image.h), and the answer comes when it is done.  `codec` is a .dmg
 // export's (image_export_set_codec; NULL: zlib), `what` names the leaf.
@@ -471,55 +477,59 @@ static const member_t image_members[] = {
     {.kind = MK_ATTR,
      .name = "kind",
      .doc = "What its drive presents it as: floppy, hd, cd or profile",
-     .attr = {.type = VK_ENUM, .get = image_attr_kind, .set = NULL}       },
+     .attr = {.type = VK_ENUM, .get = image_attr_kind, .set = NULL}         },
     {.kind = MK_ATTR,
      .name = "source",
      .doc = "The path the image was opened from (\"\" for a blank one)",
-     .attr = {.type = VK_STRING, .get = image_attr_source, .set = NULL}   },
+     .attr = {.type = VK_STRING, .get = image_attr_source, .set = NULL}     },
+    {.kind = MK_ATTR,
+     .name = "export_name",
+     .doc = "The file name for an export of it: its source's, with the ending for what the export writes",
+     .attr = {.type = VK_STRING, .get = image_attr_export_name, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "encoding",
      .doc = "Wrapper layers peeled to reach the disk, outermost first: raw, dc42, udif, bin+ndif, moof+dc42, ...",
-     .attr = {.type = VK_STRING, .get = image_attr_encoding, .set = NULL} },
+     .attr = {.type = VK_STRING, .get = image_attr_encoding, .set = NULL}   },
     {.kind = MK_ATTR,
      .name = "notice",
      .doc = "What was repaired to use a damaged image, or why its system cannot start; \"\" for a sound one",
-     .attr = {.type = VK_STRING, .get = image_attr_notice, .set = NULL}   },
+     .attr = {.type = VK_STRING, .get = image_attr_notice, .set = NULL}     },
     {.kind = MK_ATTR,
      .name = "size",
      .doc = "The disk's data bytes (512 per sector; tags not counted)",
-     .attr = {.type = VK_UINT, .get = image_attr_size, .set = NULL}       },
+     .attr = {.type = VK_UINT, .get = image_attr_size, .set = NULL}         },
     {.kind = MK_ATTR,
      .name = "sectors",
      .doc = "512-byte sectors",
-     .attr = {.type = VK_UINT, .get = image_attr_sectors, .set = NULL}    },
+     .attr = {.type = VK_UINT, .get = image_attr_sectors, .set = NULL}      },
     {.kind = MK_ATTR,
      .name = "tag_bytes",
      .doc = "Tag bytes beside each sector: 12 on a 400K/800K GCR floppy, 20 on a ProFile, else 0",
-     .attr = {.type = VK_UINT, .get = image_attr_tag_bytes, .set = NULL}  },
+     .attr = {.type = VK_UINT, .get = image_attr_tag_bytes, .set = NULL}    },
     {.kind = MK_ATTR,
      .name = "writable",
      .doc = "True when the guest may write it (false: write-protected)",
-     .attr = {.type = VK_BOOL, .get = image_attr_writable, .set = NULL}   },
+     .attr = {.type = VK_BOOL, .get = image_attr_writable, .set = NULL}     },
     {.kind = MK_ATTR,
      .name = "capture",
      .doc = "True for a bit-level capture (a MOOF): a GCR drive reads its captured tracks, not only its sectors",
-     .attr = {.type = VK_BOOL, .get = image_attr_capture, .set = NULL}    },
+     .attr = {.type = VK_BOOL, .get = image_attr_capture, .set = NULL}      },
     {.kind = MK_ATTR,
      .name = "delta",
      .doc = "The delta+journal stem of a writable image (\"\" when read-only)",
-     .attr = {.type = VK_STRING, .get = image_attr_delta, .set = NULL}    },
+     .attr = {.type = VK_STRING, .get = image_attr_delta, .set = NULL}      },
     {.kind = MK_ATTR,
      .name = "reads",
      .doc = "Drive reads served from the image since it was opened (what lights the activity light)",
-     .attr = {.type = VK_UINT, .get = image_attr_reads, .set = NULL}      },
+     .attr = {.type = VK_UINT, .get = image_attr_reads, .set = NULL}        },
     {.kind = MK_ATTR,
      .name = "writes",
      .doc = "Drive writes to the image since it was opened",
-     .attr = {.type = VK_UINT, .get = image_attr_writes, .set = NULL}     },
+     .attr = {.type = VK_UINT, .get = image_attr_writes, .set = NULL}       },
     {.kind = MK_ATTR,
      .name = "read_errors",
      .doc = "Reads the backing image could not serve (the guest saw a read error for each)",
-     .attr = {.type = VK_UINT, .get = image_attr_read_errors, .set = NULL}},
+     .attr = {.type = VK_UINT, .get = image_attr_read_errors, .set = NULL}  },
     {.kind = MK_METHOD,
      .name = "export",
      .doc = "Save the image as it is now to a new file (Save As)",
@@ -528,7 +538,7 @@ static const member_t image_members[] = {
                 .result = VK_BOOL,
                 .fn = image_method_export,
                 .ui_flags = MM_MUTATE | MM_IO,
-                .verb_label = "Save image…"}                            },
+                .verb_label = "Save image…"}                              },
 };
 
 const class_desc_t image_class = {

@@ -24,6 +24,10 @@ side by side. Whatever the Mac prints arrives in your browser as a PDF.
 2. Select **ImageWriter** and click the port it is connected to (§1.1).
 3. Close the Chooser and print from any application.
 
+Nothing on the Mac tells you when no ImageWriter is connected to that port
+(**ImageWriter** is **None** in the New Machine dialog unless you change it):
+the application prints as usual, and no document appears. Check §1.1 then.
+
 A few seconds after the last data arrives, a notice says **Printed:** and
 the document's name (§3). Text prints in the ImageWriter II's own draft and
 correspondence fonts; colour jobs print in colour.
@@ -64,7 +68,9 @@ When AppleTalk is active, the network has a PostScript printer named
 A finished job does not interrupt what you are doing on the Mac: a notice,
 **Printed:** and the document's name, offers **Open**, which shows the
 document in the print viewer, and **Save**, which downloads the PDF. The
-mouse stays captured until you release it (Esc) to click them.
+mouse stays captured until you release it (Esc) to click them. When a
+PostScript error ends a LaserWriter job, the notice says so (**Printed only
+in part:** or **Not printed:**) and names the error.
 
 The viewer is titled with the printer, the document name and the number of
 pages. The file name starts with the printer

@@ -5,6 +5,7 @@
   import RenameDialog from './RenameDialog.svelte';
   import ConfirmDialog from '@/components/dialogs/ConfirmDialog.svelte';
   import { opfs } from '@/bus/opfs';
+  import { clearRemoteCache } from '@/bus/remoteAfp';
   import { listDir, makeDir, uniquePath } from '@/bus/vfs';
   import { acceptFilesRaw } from '@/bus/upload';
   import {
@@ -12,18 +13,20 @@
     copyOutOfImage,
     moveItems,
     deleteItems,
-    downloadFiles,
-    downloadRawImage,
     downloadMacBinary,
     unpackArchive,
     type BulkResult,
     type ProgressFn,
   } from '@/bus/fsOps';
+  import { saveFiles, saveRawImage } from '@/bus/saveAttached';
   import { isExpandable, isInImageSpace, listViaVfs } from '@/lib/diskImage';
   import {
     mountImage,
     insertFloppy,
     imageInUseUnder,
+    usedByOtherTab,
+    OTHER_TAB_REFUSAL,
+    releaseAdvice,
     romInUseUnder,
     ROM_IN_USE_REFUSAL,
     pathsInUse,
@@ -43,11 +46,12 @@
     SCRATCH_DIR,
     UPLOAD_DIR,
     VROMS_DIR,
+    AFP_REMOTE_DIR,
   } from '@/lib/opfsPaths';
   import { showNotification } from '@/state/toasts.svelte';
   import { exportActionState, openExportDialog, probeExportSupport } from '@/recorder/mp4Export';
   import { mp4Export } from '@/state/mp4Export.svelte';
-  import { images, bumpImagesRevision, setMounted } from '@/state/images.svelte';
+  import { images, bumpImagesRevision, busyUnder, setMounted } from '@/state/images.svelte';
   import { machine } from '@/state/machine.svelte';
   import { startActivity, endActivity, setActivityDetail } from '@/state/activity.svelte';
   import {
@@ -87,6 +91,8 @@
     UPLOAD_DIR,
     SCRATCH_DIR,
     '/opfs/shared',
+    '/opfs/recordings',
+    AFP_REMOTE_DIR,
   ]);
 
   // Whether `paths` may be renamed, moved or deleted (`verb`); when not, the
@@ -95,10 +101,20 @@
   // writing to that path, so a change under it made every later
   // checkpoint, Save State and Resume fail.
   async function refuseChange(paths: string[], verb: string): Promise<boolean> {
+    // The file server keeps open files in it, and an index of all the rest
+    if (paths.some((p) => p.startsWith(`${AFP_REMOTE_DIR}/`))) {
+      showNotification(
+        `Can't ${verb} what the Internet Archive server keeps. To free the space, delete '${AFP_REMOTE_DIR}' itself.`,
+        'warning',
+      );
+      return true;
+    }
     const folder = paths.find((p) => APP_FOLDERS.has(p));
     if (folder) {
       showNotification(
-        `Can't ${verb} '${folder}': the app keeps its files there. Its contents can be changed.`,
+        folder === AFP_REMOTE_DIR
+          ? `Can't ${verb} '${folder}': the app keeps its files there.`
+          : `Can't ${verb} '${folder}': the app keeps its files there. Its contents can be changed.`,
         'warning',
       );
       return true;
@@ -111,10 +127,26 @@
       );
       return true;
     }
+    const busy = busyUnder(paths);
+    if (busy) {
+      showNotification(
+        `Can't ${verb} '${busy.split('/').pop()}' while it is being compacted`,
+        'warning',
+      );
+      return true;
+    }
+    const elsewhere = await usedByOtherTab(paths);
+    if (elsewhere) {
+      showNotification(
+        `Can't ${verb} '${elsewhere.split('/').pop()}'. ${OTHER_TAB_REFUSAL}.`,
+        'warning',
+      );
+      return true;
+    }
     const used = await imageInUseUnder(paths);
     if (used) {
       showNotification(
-        `Can't ${verb} '${used.split('/').pop()}' while the machine is using it. Eject it first.`,
+        `Can't ${verb} '${used.split('/').pop()}' while the machine is using it. ${releaseAdvice(used)}.`,
         'warning',
       );
       return true;
@@ -289,6 +321,42 @@
       filesystem.reveal = null;
       treeKey++;
     });
+  });
+
+  // Folders also change without this view being told: the Mac writes to Shared,
+  // a recording or an MP4 is finished, another tab adds a file.  While the
+  // view is up, the open folders are looked at every so often and one whose
+  // names changed is listed again.
+  const WATCH_MS = 2000;
+  // The names last seen in each folder, by its pathKey
+  const seenNames: Record<string, string> = {};
+  const namesOf = (names: string[]) => names.sort().join('/');
+  async function watchFolders(): Promise<void> {
+    if (document.hidden || draggedPaths) return;
+    let changed = false;
+    for (const [k, listed] of Object.entries(childrenCache)) {
+      const dir = pathKeyToArray(k).pop() ?? '';
+      if (!filesystem.expanded[k] || listViaVfs(dir)) continue;
+      const names = namesOf(entriesToNodes(await opfs.list(dir)).map((n) => n.label));
+      const before = seenNames[k] ?? namesOf(listed.map((n) => n.label));
+      seenNames[k] = names;
+      // Listed anew by someone else meanwhile: nothing left to do
+      if (names === before || childrenCache[k] !== listed) continue;
+      delete childrenCache[k];
+      changed = true;
+    }
+    if (changed) treeKey++;
+  }
+  onMount(() => {
+    let timer = 0;
+    const next = () => {
+      timer = window.setTimeout(() => void watchFolders().finally(() => timer && next()), WATCH_MS);
+    };
+    next();
+    return () => {
+      clearTimeout(timer);
+      timer = 0;
+    };
   });
 
   // An upload elsewhere (the Welcome page, the New Machine dialog, the Images
@@ -638,7 +706,9 @@
   // offered as a floppy only.  Anything else, as each of hard disk and CD
   // the core accepts.
   async function mediaItems(target: string): Promise<ContextMenuItem[]> {
-    if (!(await machineCreated())) return [];
+    if (busyUnder([target]) || !(await machineCreated())) return [];
+    // In a drive already: a second drive would write the same disk twice over
+    if ((await pathsInUse()).has(target)) return [];
     const density = await identifyFloppy(target);
     const valid = (id: 'hd' | 'cdrom') => validateMedium(id, target);
     const items: ContextMenuItem[] = [];
@@ -696,12 +766,12 @@
     if (!result.ok) {
       // The core's reason does not reach here; the usual one is an image the
       // machine has attached writable, which it will not read under it.
-      const used = [...(await pathsInUse())].some(
+      const used = [...(await pathsInUse())].find(
         (u) => target === u || target.startsWith(`${u}/`),
       );
       showNotification(
         used
-          ? `Couldn't unpack '${name}': the running machine is using it. Eject or unmount it first.`
+          ? `Couldn't unpack '${name}': the running machine is using it. ${releaseAdvice(used)}.`
           : `Failed to unpack '${name}'`,
         'error',
       );
@@ -798,9 +868,22 @@
     else if (filesystem.selected.size === 1) void beginRename(path);
   }
 
+  // Whether `targets` is the Internet Archive server's cache folder, whose
+  // Delete empties it: the core does that, with its files closed.
+  function isRemoteCache(targets: string[][]): boolean {
+    return targets.length === 1 && targets[0][targets[0].length - 1] === AFP_REMOTE_DIR;
+  }
+
   // Open the styled confirmation; the actual delete runs on confirm.
   async function doDelete(targets: string[][]) {
     if (!targets.length) return;
+    if (isRemoteCache(targets)) {
+      confirmMessage =
+        "Empty 'afp-remote'? What the Mac opened from the Internet Archive is downloaded again when it is needed.";
+      pendingDelete = targets;
+      confirmOpen = true;
+      return;
+    }
     if (
       await refuseChange(
         targets.map((t) => t[t.length - 1]),
@@ -820,6 +903,14 @@
   async function performDelete(targets: string[][]) {
     confirmOpen = false;
     if (!targets.length) return;
+    if (isRemoteCache(targets)) {
+      const why = await clearRemoteCache();
+      clearFsSelection();
+      await refresh();
+      if (why) showNotification(`Could not empty 'afp-remote': ${why}`, 'error');
+      else showNotification("Emptied 'afp-remote'", 'info');
+      return;
+    }
     const label =
       targets.length === 1
         ? `'${targets[0][targets[0].length - 1].split('/').pop()}'`
@@ -846,15 +937,22 @@
     else showNotification(`Deleted ${label}`, 'info');
   }
 
-  // Download a stored .dmg as the flat raw disk it holds (bus/fsOps.ts).
+  // How far a save is, in the status bar.
+  function showProgress(done: number, total: number) {
+    if (total > 0) setActivityDetail(`${Math.round((100 * done) / total)} %`);
+  }
+
+  // Download a stored .dmg as the flat raw disk it holds (bus/saveAttached.ts).
   async function doDownloadRaw(target: string) {
     const name = target.split('/').pop() ?? target;
     startActivity(name, 'Saving');
     try {
-      const r = await downloadRawImage(target, (done, total) =>
-        setActivityDetail(`${Math.round((100 * done) / total)} %`),
-      );
-      if (r.ok) showNotification(`Exported '${name}' as a raw image`, 'info');
+      const r = await saveRawImage(target, showProgress);
+      if (r.ok)
+        showNotification(
+          `Exported '${name}' as a raw image${r.live ? ', as the machine has it now' : ''}`,
+          'info',
+        );
       else if (r.error !== 'cancelled')
         showNotification(`Could not export '${name}' as a raw image: ${r.error}`, 'error');
     } finally {
@@ -882,19 +980,24 @@
       showNotification('Only files can be saved', 'warning');
       return;
     }
-    let result: Awaited<ReturnType<typeof downloadFiles>>;
+    let result: Awaited<ReturnType<typeof saveFiles>>;
     try {
-      result = await downloadFiles(files, (name, i, total) =>
-        startActivity(total > 1 ? `${name} (${i + 1}/${total})` : name, 'Saving'),
+      result = await saveFiles(
+        files,
+        (name, i, total) =>
+          startActivity(total > 1 ? `${name} (${i + 1}/${total})` : name, 'Saving'),
+        showProgress,
       );
     } finally {
       endActivity();
     }
     const ok = result.total - result.failures.length;
     if (result.failures.length) {
-      showNotification(`Saved ${ok}/${result.total}`, ok ? 'warning' : 'error');
+      const why = result.firstError ? `: ${result.firstError}` : '';
+      showNotification(`Saved ${ok}/${result.total}${why}`, ok ? 'warning' : 'error');
     } else if (files.length === 1) {
-      showNotification(`Saving '${files[0].split('/').pop()}'`, 'info');
+      const live = result.live.length ? ' as the machine has it now' : '';
+      showNotification(`Saving '${files[0].split('/').pop()}'${live}`, 'info');
     } else {
       showNotification(`Saving ${files.length} files`, 'info');
     }

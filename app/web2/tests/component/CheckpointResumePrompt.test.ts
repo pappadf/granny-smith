@@ -24,6 +24,9 @@ describe('CheckpointResumePrompt', () => {
     expect(container.querySelector('.modal-title')?.textContent).toContain('checkpoint');
     const buttons = container.querySelectorAll('button');
     expect(buttons.length).toBe(2);
+    expect(container.textContent).toMatch(
+      /Start fresh deletes .*everything it wrote to its disks/s,
+    );
   });
 
   it('Resume button resolves the prompt with true', async () => {

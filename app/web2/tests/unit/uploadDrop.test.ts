@@ -28,6 +28,7 @@ vi.mock('@/bus/media', () => ({
   insertFloppy: vi.fn(async () => ({ ok: true, mount: { drive: 0 } })),
   mountImage: vi.fn(async () => ({ ok: true, mount: {} })),
   noDriveFor: vi.fn(async () => null),
+  machineDevices: vi.fn(async () => []),
 }));
 
 const { acceptFiles, acceptFilesRaw, acceptFilesIntoCategory, dropSummary } =
@@ -192,6 +193,66 @@ describe('a single file', () => {
     expect(toastText()).toContain('a.dsk added');
     expect(media.insertFloppy).toHaveBeenCalledWith('/opfs/images/fd/a.dsk', null);
     expect(scratchLeft()).toEqual([]);
+  });
+
+  describe('a hard disk', () => {
+    const disk = () => new File([new Uint8Array(1024 * 1024).fill(0x48)], 'Disk.img');
+    const bays = (...present: boolean[]) =>
+      vi.mocked(media.machineDevices).mockResolvedValue(
+        present.map((p, unit) => ({
+          bay: `b${unit}`,
+          unit,
+          position: '',
+          type: 'hd',
+          present: p,
+        })),
+      );
+    async function dropLive(files: File[]) {
+      machine.status = 'running';
+      try {
+        await acceptFiles(files);
+      } finally {
+        machine.status = 'no-machine';
+      }
+    }
+
+    it('is connected to a machine that has none', async () => {
+      bays(false);
+      await dropLive([disk()]);
+      expect(media.mountImage).toHaveBeenCalledExactlyOnceWith('hd', '/opfs/images/hd/Disk.img');
+      expect(toastText().join()).toMatch(
+        /Connected 'Disk\.img' as the hard disk\. .*starts from it/,
+      );
+    });
+
+    it('is only stored when the machine has one, and the notice says what to do', async () => {
+      bays(true, false);
+      await dropLive([disk()]);
+      expect(files.has('/opfs/images/hd/Disk.img')).toBe(true);
+      expect(media.mountImage).not.toHaveBeenCalled();
+      expect(toastText().join()).toMatch(
+        /'Disk\.img' is stored, not connected: .*already has a hard disk\. To add it, choose Mount/,
+      );
+    });
+
+    it('says why the machine did not take it', async () => {
+      bays(false);
+      vi.mocked(media.mountImage).mockResolvedValueOnce({ ok: false, reason: 'no such file' });
+      await dropLive([disk()]);
+      expect(toastText().join()).toContain("'Disk.img' is stored, not connected: no such file");
+    });
+
+    it('is only stored with no machine, or when added to the Images section', async () => {
+      bays(false);
+      await acceptFiles([disk()]);
+      machine.status = 'running';
+      try {
+        await acceptFilesIntoCategory([disk()], 'hd');
+      } finally {
+        machine.status = 'no-machine';
+      }
+      expect(media.mountImage).not.toHaveBeenCalled();
+    });
   });
 
   it('after Shut down a floppy is stored, not inserted into the stopped machine', async () => {
@@ -573,6 +634,47 @@ describe('a dropped disk image in a MacBinary wrapper', () => {
   });
 });
 
+// Files nothing here can open say what they are, whichever way they come in.
+describe('an archive that cannot be opened', () => {
+  const file = (name: string) => new File([new Uint8Array(3000).fill(0x37)], name);
+  const identify = (over: Record<string, unknown>) =>
+    bridge.reply('files.identify', (a: unknown) => ({
+      ...fakeIdentify((a as [string])[0]),
+      opens: false,
+      ...over,
+    }));
+
+  it('of an unsupported format is named, with what to do', async () => {
+    identify({ refusal: 'a 7-Zip archive: extract it first' });
+    await acceptFiles([file('Disk.7z')]);
+    await acceptFilesIntoCategory([file('Disk.7z')], 'hd');
+    await acceptFilesIntoCategory([file('Disk.7z')], 'rom');
+    expect(toastText().every((m) => m === "'Disk.7z' is a 7-Zip archive: extract it first")).toBe(
+      true,
+    );
+    expect(toastText().length).toBeGreaterThan(0);
+    expect(scratchLeft()).toEqual([]);
+  });
+
+  it('is said to be damaged when it does not list, without its scratch path', async () => {
+    identify({ archive: 'sit' });
+    bridge.reply('files.list', (a: unknown) => ({
+      error: `files.list: cannot open directory '${(a as [string])[0]}': Not a directory`,
+    }));
+    await acceptFiles([file('Game.sit')]);
+    await acceptFilesIntoCategory([file('Game.sit')], 'fd');
+    const damaged = "'Game.sit' is incomplete or damaged: download or copy it again";
+    expect(new Set(toastText())).toEqual(new Set([damaged]));
+  });
+
+  it('is said to be damaged when its one file cannot be read', async () => {
+    identify({ archive: 'hqx' });
+    bridge.reply('files.list', [{ name: 'Game.sit', kind: 'file', size: 2000 }]);
+    await acceptFiles([file('Game.hqx')]);
+    expect(toastText()).toEqual(["'Game.hqx' is incomplete or damaged: download or copy it again"]);
+  });
+});
+
 // The same disk loaded again, under another name or from
 // another place, is the copy stored already -- nothing new is stored, and the
 // user is told so.
@@ -624,5 +726,117 @@ describe('an archive of several ROMs', () => {
       toastText().some((m) => m === "'roms.zip' holds 2 ROMs, all stored: se.rom, classic.rom"),
     ).toBe(true);
     expect(bridge.paths()).not.toContain('machine.boot');
+  });
+
+  // The members of a fake zip at `kit.zip`: its media in the zip's own order.
+  const serveZip = (members: Record<string, Uint8Array>) => {
+    const isArchive = (p: string) => /kit\.zip$/.test(p);
+    bridge.reply('files.identify', (a: unknown) => {
+      const p = (a as [string])[0];
+      if (isArchive(p)) return { ...fakeIdentify(p), opens: false, archive: 'zip' };
+      // A file of a disk's size, with nothing in it a disk has.
+      if (/\.mov$/.test(p)) return { ...fakeIdentify(p), fits: ['hd'], kind: 'hd' };
+      return fakeIdentify(p);
+    });
+    bridge.reply('files.list', (a: unknown) => {
+      const dir = (a as [string])[0];
+      if (!isArchive(dir)) return [];
+      for (const [name, bytes] of Object.entries(members)) files.set(`${dir}/${name}`, bytes);
+      return Object.keys(members).map((name) => ({ name, kind: 'file' }));
+    });
+    return new File([new TextEncoder().encode('PK not really')], 'kit.zip');
+  };
+  const romBytes = (id: number) => new Uint8Array(64 * 1024).fill(0x52).fill(id, 1, 2);
+  const images = () => [...files.keys()].filter((p) => p.startsWith('/opfs/images/')).sort();
+
+  it('stores a ROM and disks from one zip, and no other file, and lists them', async () => {
+    const zip = serveZip({
+      'intro.mov': new Uint8Array(500 * 1024),
+      'mac.rom': romBytes(1),
+      'disk 1.img': new Uint8Array(819200).fill(0xa1),
+      'disk 2.img': new Uint8Array(819200).fill(0xa2),
+    });
+    await acceptFiles([zip], { autoBootOnRom: false });
+    expect(images()).toEqual([
+      '/opfs/images/fd/disk 1.img',
+      '/opfs/images/fd/disk 2.img',
+      '/opfs/images/rom/ROM1',
+    ]);
+    expect(toastText()).toContain(
+      "'kit.zip' holds 3 media (1 ROM, 2 floppies), all stored: mac.rom, disk 1.img, disk 2.img",
+    );
+  });
+
+  it('names what it did not store, with the reason', async () => {
+    bridge.reply('catalog.proms.identify', (a: unknown) =>
+      /x86/.test((a as [string])[0])
+        ? { recognised: false, reason: 'an expansion ROM for a PC' }
+        : { recognised: false },
+    );
+    const zip = serveZip({
+      'x86.bin': new Uint8Array(32768),
+      'disk 1.img': new Uint8Array(819200).fill(0xa1),
+    });
+    await acceptFiles([zip], { autoBootOnRom: false });
+    expect(images()).toEqual(['/opfs/images/fd/disk 1.img']);
+    expect(toastText()).toContain(
+      "'kit.zip': 1 stored (1 floppy): disk 1.img; not stored: 'x86.bin' is an expansion ROM for a PC",
+    );
+  });
+});
+
+// A tar file's bytes are a whole number of sectors, which a hard-disk drive
+// would take as they are.
+describe('a disk in a tar', () => {
+  const MB = 1024 * 1024;
+  // A tar header for `name`, then `size` bytes of data it declares.
+  const tar = (name: string, size: number) => {
+    const out = new Uint8Array(512 + size);
+    const put = (at: number, t: string) => out.set(new TextEncoder().encode(t), at);
+    put(0, name);
+    put(124, size.toString(8).padStart(11, '0'));
+    out[156] = 0x30;
+    out.fill(0x20, 148, 156);
+    const sum = out.subarray(0, 512).reduce((a, b) => a + b, 0);
+    put(148, sum.toString(8).padStart(6, '0') + '\0 ');
+    return out;
+  };
+  // The core sees the staged tar as an archive with one 20 MB HFS disk.
+  const serveTar = () => {
+    const isTar = (p: string) => files.has(p) && /\.tar$/.test(p);
+    bridge.reply('files.identify', (a: unknown) => {
+      const p = (a as [string])[0];
+      if (isTar(p)) return { ...fakeIdentify(p), opens: true, archive: 'tar', fits: ['hd'] };
+      if (/\.tar\/big\.img$/.test(p))
+        return { ...fakeIdentify(p), opens: true, fits: ['hd', 'cd'], kind: 'hd', size: 20 * MB };
+      return { ...fakeIdentify(p), opens: true };
+    });
+    bridge.reply('files.list', (a: unknown) => {
+      const dir = (a as [string])[0];
+      return isTar(dir) ? [{ name: 'big.img', kind: 'file' }] : [];
+    });
+    bridge.reply('files.convert', (a: unknown) => {
+      const [, to] = a as [string, string];
+      files.set(to, new TextEncoder().encode('koly-udif'));
+      return { bytes_in: 20 * MB, stored_bytes: MB };
+    });
+  };
+  const images = () => [...files.keys()].filter((p) => p.startsWith('/opfs/images/')).sort();
+  const bytes = tar('big.img', 4096);
+  // A file of `bytes` that says it is over the streamed import's size.
+  const big = () =>
+    Object.defineProperty(new File([bytes], 'Disk.tar'), 'size', { value: 17 * MB });
+
+  it('is what is stored, whether the tar is dropped, gzipped or added to a section', async () => {
+    serveTar();
+    await acceptFiles([big()]);
+    expect(images()).toEqual(['/opfs/images/hd/big.dmg']);
+    files.clear();
+    await acceptFiles([new File([gzipSync(bytes)], 'Disk.tar.gz')]);
+    expect(images()).toEqual(['/opfs/images/hd/big.dmg']);
+    files.clear();
+    await acceptFilesIntoCategory([big()], 'hd');
+    expect(images()).toEqual(['/opfs/images/hd/big.dmg']);
+    expect(scratchLeft()).toEqual([]);
   });
 });

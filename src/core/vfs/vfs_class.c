@@ -76,19 +76,32 @@ value_t files_method_ls(struct object *self, const member_t *m, int argc, const 
     return val_none();
 }
 
+// Whether host directory `path` has any "._" companion file (AppleDouble),
+// so that its files are worth asking for a resource fork.
+static bool has_companions(const vfs_backend_t *be, const char *path) {
+    vfs_dir_t *dir = NULL;
+    const vfs_backend_t *dbe = NULL;
+    if (vfs_opendir(path, &dir, &dbe) < 0 || dbe != be)
+        return false;
+    vfs_dirent_t entry;
+    bool found = false;
+    while (!found && be->readdir(dir, &entry) > 0)
+        found = strncmp(entry.name, "._", 2) == 0;
+    be->closedir(dir);
+    return found;
+}
+
 // `files.list([path])` — like `files.ls`, but returns a structured listing the
 // GUI can render instead of printing names to stdout. Result is a list of
 //   {name: "...", kind: "file"|"directory", size: <bytes>, rsrc_size: <bytes>,
 //    mtime: <secs>, expandable: <bool>}
 // maps.  `size` is a Mac file's data fork and `rsrc_size` its resource fork
-// (0 where there is none, and on every host file).  `mtime` is the modification time in Unix seconds, 0 when the
-// backend does not know it.  `expandable` is true for a file the format registry recognises as an
-// image or archive the VFS can descend into -- the GUI routes on it rather
-// than guessing from the file's extension.  Descends into disk images and
-// archives through the same resolver as `files.ls`, so a bare image path
-// lists its partitions and a partition path lists the HFS/UFS volume.
-// Read-only throughout. Returns VK_ERROR (falsy via the bridge) when the path
-// can't be opened as a directory.
+// (0 where there is none; a host file's is in its "._" companion).  `mtime` is the modification time in Unix seconds, 0
+// when the backend does not know it.  `expandable` is true for a file the format registry recognises as an image or
+// archive the VFS can descend into -- the GUI routes on it rather than guessing from the file's extension.  Descends
+// into disk images and archives through the same resolver as `files.ls`, so a bare image path lists its partitions and
+// a partition path lists the HFS/UFS volume. Read-only throughout. Returns VK_ERROR (falsy via the bridge) when the
+// path can't be opened as a directory.
 value_t files_method_list(struct object *self, const member_t *m, int argc, const value_t *argv) {
     (void)self;
     (void)m;
@@ -106,6 +119,8 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
     // (the open directory holds its mount meanwhile).
     vfs_listing_t listing;
     bool have_listing = vfs_listing_init(&listing, path) == 0;
+
+    bool companions = be == vfs_host_backend() && has_companions(be, path);
 
     vfs_dirent_t entry;
     int r;
@@ -130,6 +145,8 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
                 size = st.size;
                 rsrc_size = st.rsrc_size;
                 mtime = st.mtime;
+                if (companions && (mode & VFS_MODE_FILE) && strncmp(entry.name, "._", 2) != 0)
+                    rsrc_size = source_host_sidecar_rsrc_size(child);
             }
         }
         // Expandable: a non-empty file the registry recognises, read from a
@@ -690,9 +707,7 @@ static value_t identify_volumes(image_t *img) {
         val_map_put(b, "partition", val_uint(4, p->index));
         val_map_put(b, "name", val_str(vname && vname[0] ? vname : p->name));
         val_map_put(b, "filesystem", val_str(fs));
-        // Boot code for a PowerPC in the partition's boot fields: the
-        // XCOFF BootX Mac OS X installs on an Old World Mac.
-        val_map_put(b, "powerpc_booter", val_bool(p->boot_size > 0 && strcasecmp(p->processor, "powerpc") == 0));
+        val_map_put(b, "powerpc_booter", val_bool(apm_partition_boots_powerpc(p)));
         if (vol)
             hfs_close(vol);
         val_list_push(&items, &len, &cap, val_map_finish(b));
@@ -747,6 +762,29 @@ static const rom_info_t *identify_rom(image_t *img, uint64_t size) {
     return row;
 }
 
+// What the file at `path` is when it is one nothing here reads, as a
+// `refusal` ("a 7-Zip archive, ..."), or NULL: an archive format with no
+// reader, or a zip whose end, where its directory is, is missing.
+// `arch` is the archive it was recognised as, or NULL.
+static const char *identify_unreadable(const char *path, const char *arch) {
+    if (arch)
+        return NULL;
+    int err = 0;
+    source_t *s = source_open_path(path, GS_FORK_DATA, &err);
+    uint8_t head[6] = {0};
+    int64_t n = s ? source_read(s, 0, head, sizeof head) : 0;
+    source_release(s);
+    if (n != (int64_t)sizeof head)
+        return NULL;
+    if (memcmp(head, "7z\xBC\xAF\x27\x1C", 6) == 0)
+        return "a 7-Zip archive, which Granny Smith cannot open: extract it on your computer first";
+    if (memcmp(head, "Rar!\x1A\x07", 6) == 0)
+        return "a RAR archive, which Granny Smith cannot open: extract it on your computer first";
+    if (memcmp(head, "PK\x03\x04", 4) == 0)
+        return "an incomplete or damaged zip archive: download or copy it again";
+    return NULL;
+}
+
 // `files.identify(path)` -- what a file is, as one map: whether the image
 // layer opens it (and why not), the archive it is, its wrapper layers, its
 // size and tags, the floppy layout its size implies, its partition map and
@@ -758,16 +796,22 @@ static DEF_METHOD(files_method_identify) {
     value_map_builder_t *b = val_map_new();
     const char *arch = archive_identify_file(path);
     uint64_t file_size = identify_file_size(path);
-    image_t *img = image_open_readonly(path);
+    // Not opened as raw sectors when it is a known kind of something else.
+    const char *unreadable = identify_unreadable(path, arch);
+    image_t *img = unreadable ? NULL : image_open_readonly(path);
     char error[256];
-    snprintf(error, sizeof error, "%s", img ? "" : image_open_error());
+    snprintf(error, sizeof error, "%s", unreadable ? unreadable : img ? "" : image_open_error());
     // A raw ProFile file of 532-byte blocks need not be a whole number of
     // 512-byte sectors: open it as one.
     bool profile_open = false;
-    if (!img && file_size && file_size % (512 + 20) == 0) {
+    if (!img && !unreadable && file_size && file_size % (512 + 20) == 0) {
         img = image_open_kind(path, &(image_open_opts_t){.kind = IMAGE_KIND_PROFILE}, NULL, 0);
         profile_open = img != NULL;
     }
+    // A UDIF is known by the trailer at its end, which a cut-off one lacks.
+    const char *dot = strrchr(path, '.');
+    if (!img && !arch && !error[0] && file_size && dot && strcasecmp(dot, ".dmg") == 0)
+        snprintf(error, sizeof error, "an incomplete or damaged disk image: download or copy it again");
     image_facts_t f = {.opens = img && !profile_open};
     val_map_put(b, "opens", val_bool(img != NULL));
     val_map_put(b, "refusal", val_str(img ? "" : error)); // not "error": a map with one is a failure (result contract)
@@ -781,6 +825,10 @@ static DEF_METHOD(files_method_identify) {
     val_map_put(b, "sectors", val_uint(8, size / 512));
     val_map_put(b, "tags", val_uint(4, img ? img->file_tag_bytes : 0));
     val_map_put(b, "floppy", val_str(f.opens ? identify_floppy_name(image_layout(img)) : ""));
+    // The Mac ROMs' own test of a floppy to start from: boot blocks open with 'LK'.
+    uint8_t boot[2] = {0};
+    bool boots = f.opens && image_read_bytes(img, 0, boot, sizeof boot) == 0 && boot[0] == 'L' && boot[1] == 'K';
+    val_map_put(b, "boot_blocks", val_bool(boots));
     bool apm = false, hybrid = false;
     if (f.opens) {
         // The classifier the VFS mounts with, so a disc reported as a hybrid
@@ -1366,7 +1414,11 @@ static const member_t files_members[] = {
      .name = "rm",
      .examples = EXAMPLES("files.rm \"/opfs/images/hd/old.img\""),
      .doc = "Recursively remove a file or directory (keeps the worker FS coherent)",
-     .method = {.ui_flags = MM_IO, .args = files_rm_args, .nargs = 1, .result = VK_NONE, .fn = files_method_rm}},
+     .method = {.ui_flags = MM_IO | MM_DESTRUCTIVE | MM_MUTATE,
+                .args = files_rm_args,
+                .nargs = 1,
+                .result = VK_NONE,
+                .fn = files_method_rm}},
     {.kind = MK_METHOD,
      .name = "mv",
      .examples = EXAMPLES("files.mv \"/opfs/images/hd/new.img\" \"/opfs/images/hd/work.img\""),
@@ -1382,8 +1434,8 @@ static const member_t files_members[] = {
      .examples = EXAMPLES("files.identify \"/opfs/upload/disk.img\""),
      .doc = "What a file is: whether it opens as a disk image (and why not), its archive, wrapper layers, size, "
             "tags, floppy layout, partition map, Mac OS volumes, and which kinds of drive take it", .method = {.result_doc =
-                    "{opens, refusal, archive, encoding, file_size, size, sectors, tags, floppy, map, hybrid, "
-                    "fits, kind, rom, volumes}",
+                    "{opens, refusal, archive, encoding, file_size, size, sectors, tags, floppy, boot_blocks, "
+                    "map, hybrid, fits, kind, rom, volumes}",
                 .args = files_path_arg,
                 .nargs = 1,
                 .result = VK_MAP,
@@ -1651,4 +1703,5 @@ void files_init(void) {
     archive_init(s_files_object);
     files_cache_attach(s_files_object);
     vfs_init(); // namespace formats, and the VFS as the path opener
+    object_set_path_resolver(vfs_path_from_moved_cwd); // relative path arguments follow files.cd
 }

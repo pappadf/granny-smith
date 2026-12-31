@@ -924,6 +924,23 @@ TEST(test_media_sector_bounds) {
     ASSERT_TRUE(!floppy_media_write_sector(&m, 0, 0, 0, buf)); // read-only image
 }
 
+// Apple's driver asks whether a SWIM is in ISM mode by writing the phase
+// register and reading it back: with no drive enabled the IWM registers read
+// all ones there, and only the ISM's give the value back.
+TEST(test_swim_iwm_mode_does_not_read_back_a_write) {
+    static floppy_t fd;
+    iwm_t *iwm = iwm_init(&fd, true);
+    ASSERT_TRUE(iwm != NULL);
+    iwm->mode = 0x17; // asynchronous, as the driver runs it
+    iwm_reg_write(iwm, 4, 0xF5);
+    ASSERT_EQ_INT(0xFF, iwm_reg_read(iwm, 12, false));
+
+    iwm->in_ism_mode = true;
+    iwm_reg_write(iwm, 4, 0xF5);
+    ASSERT_EQ_INT(0xF5, iwm_reg_read(iwm, 12, false));
+    iwm_delete(iwm);
+}
+
 int main(void) {
     RUN(test_sectors_per_track);
     RUN(test_track_rpm);
@@ -948,6 +965,7 @@ int main(void) {
     RUN(test_register_strides);
     RUN(test_swim_enables_follow_the_mode_register);
     RUN(test_swim_motor_off_timer_holds_the_enable);
+    RUN(test_swim_iwm_mode_does_not_read_back_a_write);
     printf("All floppy tests passed\n");
     return 0;
 }

@@ -88,6 +88,10 @@ apm_table_t *image_apm_parse_buffer(const uint8_t *buf, size_t buf_size, const c
 // Release a parsed table.  Safe on NULL.
 void image_apm_free(apm_table_t *table);
 
+// True when the partition's boot fields hold PowerPC code: the XCOFF BootX
+// Mac OS X installs on an Old World Mac.
+bool apm_partition_boots_powerpc(const apm_partition_t *p);
+
 // Map a pmParType string to an apm_fs_kind.  Useful for direct probing
 // of individual entries when the full table isn't needed.
 enum apm_fs_kind image_apm_classify_type(const char *type_string);

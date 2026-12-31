@@ -1512,6 +1512,13 @@ static void pmmu_life_load(void *self, checkpoint_t *cp) {
 }
 static const object_life_t pmmu_life = {.save = pmmu_life_save, .load = pmmu_life_load};
 
+// The MC68851 is a chip of its own on the board's /RESET net, so the 68020's
+// RESET instruction reaches it (MC68851UM 4.1.1); the 68030's PMMU is inside
+// the CPU, which that instruction leaves alone.
+OBJECT_LIFE_RESET_THUNK(pmmu851_life, mmu_state_t, mmu851_reset)
+static const object_life_t pmmu851_life = {
+    .save = pmmu_life_save, .load = pmmu_life_load, .reset = pmmu851_life_reset_};
+
 // Built by the engine as the CPU's child (cpu_build_children): the PMMU at
 // power-on, the memory map's translation unit (g_mmu) from here on.  The
 // board straps it (mmu_set_board_strap) in its own construct.  The class
@@ -1543,7 +1550,7 @@ const class_desc_t pmmu030_class = {
 
 const class_desc_t pmmu851_class = {
     .build = &pmmu_build,
-    .life = &pmmu_life,
+    .life = &pmmu851_life,
     .name = "pmmu851",
     .doc = "The MC68851 PMMU: translation and access-control registers; translate, walk, map, descriptor and peek",
     .members = pmmu851_members,

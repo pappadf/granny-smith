@@ -20,7 +20,7 @@
 # writes nothing.
 
 TEST_NAME := LaserWriter Print (platen)
-TEST_DESC := Chooser -> LaserWriter -> Finder Print Directory -> a PDF via the platen interpreter; idle afterward.
+TEST_DESC := Chooser -> LaserWriter -> Finder Print Directory -> a PDF via the platen interpreter; idle afterward; a checkpoint loaded mid-job.
 
 TEST_ROM := roms/plus-v3-4d1f8172.rom
 

@@ -18,6 +18,7 @@
 #   maciipmmu-71-hd    the MC68851 in place of the AMU, 7.1 off SCSI
 #   maciifdhd-71-fd    Macintosh II FDHD, 7.1 off the 1.4 MB Disk Tools (SWIM)
 #   maciifdhd-608-hd   Macintosh II FDHD, 6.0.8 off SCSI
+#   macii-restart, maciipmmu-restart  Special > Restart from 7.1 comes back
 #   macii-checkpoint   a checkpoint round trip in the AMU's 24-bit mode
 #
 #   make integration-test-suite-macii

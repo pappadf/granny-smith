@@ -290,8 +290,9 @@ void machine_destroy_child(struct config *cfg, struct object *node);
 
 // A medium went into the bay at path `bay` (a run-time insert, not a
 // restore).  When that is the configuration's startup device and the machine
-// has not run yet, the Start Manager is let wait for it (config_seed.c).
-void machine_startup_medium_inserted(struct config *cfg, const char *bay);
+// has not run yet, the Start Manager is let wait for it (config_seed.c) and
+// the profile's startup_medium hook sees it.
+void machine_startup_medium_inserted(struct config *cfg, const char *bay, struct image *img);
 
 // The `nth` object (0: the first) under the machine node whose class carries
 // the role tag `role` (class_desc_t.role), in the tree's depth-first order:
@@ -492,6 +493,12 @@ typedef struct hw_profile {
     // NVRAM a configuration can set -- every 68k Mac, the PDM boards, and
     // the Network Servers, whose store starts blank.
     const char *(*of_nvram_check)(int n, const char *packed, const char **bad);
+
+    // The startup device's medium went in before the first instruction
+    // (machine_startup_medium_inserted): `partition` of `img` is the one to
+    // start from (0: the disk).  The board corrects what its store was seeded
+    // with before the disk could be read.  NULL: nothing to correct.
+    void (*startup_medium)(struct config *cfg, struct image *img, int partition);
 
     // The programmer's interrupt switch (machine.interrupt_switch): held down
     // while `down`.  NULL: the model drives no interrupt switch.

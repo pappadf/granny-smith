@@ -16,7 +16,7 @@ The Macintosh II is the 68020 ancestor of the GLUE family: the same GLUE, the sa
 | Box flag (`$0CB3`) | 0 on all three ROMs (*observed* [3]) | [3] |
 | About This Macintosh (System 7.1) | "Macintosh II" on both models (*observed* [3]) | [3] |
 
-The spec appendix lists 1 MB of RAM expandable to 128 MB, one internal 800 KB drive with an optional second, six NuBus slots, ADB, two serial ports, SCSI and stereo sound [1] p. 476.
+The spec appendix lists 1 MB of RAM expandable to 128 MB, one internal 800 KB drive with an optional second, six NuBus slots, ADB, two serial ports, SCSI and stereo sound [1] p. 476. The two 800K ROMs stop in their memory test with 16 MB or more (4 MB SIMMs in bank A); the universal ROM of the FDHD upgrade starts with any total (*observed* [3]).
 
 ## 2. Deltas vs the family doc
 

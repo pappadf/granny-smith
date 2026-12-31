@@ -7,7 +7,8 @@
 
   const isRunning = $derived(machine.status === 'running');
   const isPaused = $derived(machine.status === 'paused');
-  const stepDisabled = $derived(!isPaused);
+  // A machine that switched itself off executes nothing until Restart.
+  const stepDisabled = $derived(!isPaused || machine.poweredOff);
   // Continue, Stop and Restart need a machine.
   const noMachine = $derived(!isRunning && !isPaused);
 
@@ -34,7 +35,7 @@
       icon="play"
       iconSize="md"
       label="Continue"
-      disabled={noMachine}
+      disabled={noMachine || machine.poweredOff}
       onclick={onContinueOrPause}
     />
   {/if}

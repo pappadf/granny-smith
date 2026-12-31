@@ -104,6 +104,13 @@ static const uint8_t cuda_rejected_cmds[] = {0x04, 0x05, 0x06, 0x0F, 0x15, 0x17,
 // CudaInit waits for TREQ HIGH here with a 10 ms timeout, so a few
 // microseconds of latency is invisible to it.
 #define CUDA_SYNC_TREQ_NS 8000.0
+// How long Cuda leaves the link alone after an idle acknowledge before it
+// presents a waiting packet.  The CudaMgr spins for that byte's SR interrupt
+// at the end of its handler; an attention byte clocked on its heels lands in
+// the same interrupt, is read as the acknowledge, and both sides then wait
+// for each other.  A packet waits like that when the host was masked for
+// longer than a poll period: Mac OS 8.1 sending a LocalTalk frame.
+#define CUDA_IDLE_GAP_NS 500000.0
 // How long after a RESET SYSTEM command the reset line is asserted.  A real
 // Cuda takes milliseconds; what matters here is only that it is not zero,
 // so the guest instruction that asked for it has retired first (see
@@ -128,25 +135,20 @@ struct cuda {
     uint8_t onesec_mode; // Wr1SecMode value; 3 = Mode3Clock (tick carries RTC)
     // TREQ negation owed at the end of a sync cycle (see CUDA_SYNC_TREQ_NS).
     bool treq_release_pending;
+    bool idle_gap; // an idle acknowledge just went out (see CUDA_IDLE_GAP_NS)
 
     // --- connections and pointers (not checkpointed) ---
     // To the host's VIA1: TREQ on PB3 (a computed line: treq_high) and each
     // byte clocked into its shift register.
     line_t treq;
     pulse_t sr_out;
-    sched_event_t ev_push, ev_reset, ev_treqrel; // its own event types (scheduler handles)
+    sched_event_t ev_push, ev_reset, ev_treqrel, ev_gap; // its own event types (scheduler handles)
     // The I2C bus behind $22/$25 (cuda_connect_i2c): a slave it does not
     // answer for gets the error packet a real Cuda returns for a NAK.
     cuda_i2c_ops_t i2c;
     void *i2c_ctx;
     // Firmware 2.40's wider pseudo-command table (cuda_set_firmware_240).
     bool fw240;
-
-    // Fixed machine property (config, not guest state): whether the one-second
-    // tick may carry the RTC in the Mode3Clock RdTime form.  Enabled on every
-    // machine: the AV Quadras' System 7.1 sends no RdTime at boot, only
-    // Wr1SecMode mode 3, and seeds lowmem Time from the ticks.
-    bool mode3_clock;
     struct object *object; // machine.cuda, once attached
     // The transport: buffers, auto-poll, tick, the clock and PRAM it keeps,
     // the soft-power-off request (its own block, after this one's).  A
@@ -216,9 +218,21 @@ static void cuda_push_event(void *source, uint64_t data) {
         cuda_set_treq(cuda, true); // the last response byte carries TREQ negated
     cuda->push_last = false;
     pulse_fire(&cuda->sr_out, cuda->push_byte);
-    // The idle acknowledge has gone out: the link to the host is free.
-    if (cuda->mcu.state == ADB_MCU_IDLE)
-        adb_mcu_service(&cuda->mcu);
+    // The idle acknowledge has gone out: the link to the host is free once
+    // the host has had time to read it.
+    if (cuda->mcu.state == ADB_MCU_IDLE) {
+        cuda->idle_gap = true;
+        remove_event(cuda->mcu.sched, cuda->ev_gap);
+        scheduler_new_cpu_event(cuda->mcu.sched, cuda->ev_gap, 0, 0, (uint64_t)CUDA_IDLE_GAP_NS);
+    }
+}
+
+// The gap after an idle acknowledge is over: a waiting packet goes out.
+static void cuda_gap_event(void *source, uint64_t data) {
+    (void)data;
+    cuda_t *cuda = (cuda_t *)source;
+    cuda->idle_gap = false;
+    adb_mcu_service(&cuda->mcu);
 }
 
 // Push the tx_buf byte at `idx`, raising TREQ with the last byte (the
@@ -436,10 +450,11 @@ static bool cuda_link_free(void *chip) {
 // carrying the 32-bit BE seconds, so the OS's CudaTickHandler seeds lowmem
 // Time from the real clock every second instead of merely incrementing a
 // counter that began at zero (always the RdTime form; the handler accepts
-// both).
+// both).  The ROMs of the LC 475 family and the AV Quadras send no RdTime
+// at startup: these ticks are where their clock comes from.
 static int cuda_tick(void *chip, uint8_t *tx) {
     cuda_t *cuda = (cuda_t *)chip;
-    if (cuda->onesec_mode == 3 && cuda->mode3_clock) {
+    if (cuda->onesec_mode == 3) {
         uint32_t secs = cuda->mcu.rtc.ops->get_seconds(cuda->mcu.rtc.peer);
         int n = adb_mcu_put_header(tx, ADB_MCU_PKT_PSEUDO, 0, CMD_RDTIME);
         LOG_OBJ(cuda->object, 3, "tick pkt (Mode3Clock, secs=$%08X)", secs);
@@ -668,9 +683,9 @@ void cuda_via1_pb_input(cuda_t *cuda, uint8_t port_b) {
 static bool cuda_bus_idle(cuda_t *cuda) {
     // Only initiate unsolicited traffic when both we and the host are idle
     // AND the previous transaction's idle acknowledge has actually been
-    // clocked out.  A pending push means CudaMgr's @waitIdleAck is still
-    // spinning on that byte; cuda_begin_send() cancels it, so the host would
-    // consume our attention byte as the acknowledge, finish the old
+    // clocked out and read (CUDA_IDLE_GAP_NS).  A pending push means CudaMgr's
+    // @waitIdleAck is still spinning on that byte; cuda_present() cancels it,
+    // so the host would consume our attention byte as the acknowledge, finish the old
     // transaction and go idle — while we sit in ADB_MCU_SENDING with TREQ
     // asserted, waiting for a TIP that never comes.  Both sides then wait
     // for each other forever.
@@ -684,7 +699,7 @@ static bool cuda_bus_idle(cuda_t *cuda) {
     // Reaps that pile up are a symptom of something starving VIA1 service
     // (a DMA charging a frame's wire time twice, say); the 8.1 AFP copy runs
     // with zero packets reaped.
-    return cuda->mcu.state == ADB_MCU_IDLE && !cuda->push_pending && (cuda->last_pb & PB_TIP) != 0;
+    return cuda->mcu.state == ADB_MCU_IDLE && !cuda->push_pending && !cuda->idle_gap && (cuda->last_pb & PB_TIP) != 0;
 }
 
 // The deferred half of CMD_RESET (see there): assert the system reset line
@@ -710,14 +725,13 @@ void cuda_adb_data_in(void *rx, uint32_t word) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(cuda_t, treq);
 
-cuda_t *cuda_init(struct adb *adb, struct scheduler *sched, bool mode3_clock) {
+cuda_t *cuda_init(struct adb *adb, struct scheduler *sched) {
     cuda_t *cuda = (cuda_t *)calloc(1, sizeof(*cuda));
     if (!cuda)
         return NULL;
     // Unconnected until the board connects it (cuda.h, Connections)
     cuda->treq = (line_t){.compute = treq_level, .drv = cuda};
     cuda_connect_i2c(cuda, NULL, NULL); // no slave answers
-    cuda->mode3_clock = mode3_clock; // config; lives outside the checkpointed region
     cuda->treq_high = true; // TREQ idles high (no request)
     cuda->last_pb = PB_TIP | PB_BYTEACK; // host idle state
     // The transport, its events and the RTC's (unconnected) store.  Async
@@ -729,6 +743,7 @@ cuda_t *cuda_init(struct adb *adb, struct scheduler *sched, bool mode3_clock) {
         cuda->ev_push = scheduler_new_event_type(sched, cuda, "push", &cuda_push_event);
         cuda->ev_reset = scheduler_new_event_type(sched, cuda, "reset", &cuda_reset_event);
         cuda->ev_treqrel = scheduler_new_event_type(sched, cuda, "treqrel", &cuda_treq_release_event);
+        cuda->ev_gap = scheduler_new_event_type(sched, cuda, "gap", &cuda_gap_event);
     }
 
     LOG(2, "Cuda init (firmware 2.37 unless cuda_set_firmware_240 follows)");
@@ -751,8 +766,10 @@ void cuda_host_power_cycle(cuda_t *cuda) {
     remove_event(cuda->mcu.sched, cuda->ev_push);
     remove_event(cuda->mcu.sched, cuda->ev_reset);
     remove_event(cuda->mcu.sched, cuda->ev_treqrel);
+    remove_event(cuda->mcu.sched, cuda->ev_gap);
     adb_mcu_host_power_cycle(&cuda->mcu);
     cuda->push_pending = false;
+    cuda->idle_gap = false;
     cuda->treq_release_pending = false;
     cuda->onesec_mode = 0;
     cuda->last_pb = PB_TIP | PB_BYTEACK; // host idle state
@@ -820,6 +837,7 @@ OBJECT_LIFE_SAVE_LOAD(cuda_life, cuda_t, cuda_checkpoint, cuda_load, .power_on =
 // are the engine's, adb_mcu_link.h)
 static const event_decl_t cuda_events[] = {
     {"adb_talk", true },
+    {"gap",      true },
     {"push",     true },
     {"resend",   true },
     {"reset",    true },

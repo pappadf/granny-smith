@@ -203,6 +203,18 @@ __attribute__((weak)) void system_reset_devices(void) {
     object_reset_tree(machine_object(), machine_object_life, cfg);
 }
 
+static bool s_reset_cpu_runs_on; // a RESET instruction's pulse (system_reset_cpu_runs_on)
+
+__attribute__((weak)) void system_reset_instruction(void) {
+    s_reset_cpu_runs_on = true;
+    system_reset_devices();
+    s_reset_cpu_runs_on = false;
+}
+
+bool system_reset_cpu_runs_on(void) {
+    return s_reset_cpu_runs_on;
+}
+
 uint32_t system_reset_count(void) {
     return s_reset_count;
 }
@@ -469,7 +481,7 @@ void system_replace_failed(void) {
     system_forget_machine();
     recorder_machine_gone();
     LOG(0, "No machine: the replacement could not be built");
-    event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_shut_down\"}");
+    event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_shut_down\",\"failed\":true}");
 }
 
 // Announce a built machine: the running machine was built in place
@@ -517,6 +529,8 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     scheduler_announce_speed(cfg->scheduler);
     event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_booted\",\"model\":\"%s\",\"restored\":%s}",
                 cfg->machine->id ? cfg->machine->id : "", restored ? "true" : "false");
+    // On, or restored switched off: either way the page may have shown the other
+    event_emitf(GS_EVENT_STATE, "{\"event\":\"power\",\"state\":\"%s\"}", cfg->powered_off ? "off" : "on");
     platform_machine_attached();
     // Host-observed state is pulled now, from the new machine's objects: its
     // devices push only a run-time change, never from a constructor or a
@@ -525,6 +539,14 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     platform_audio_in_state(host_observed("audio_in", "listening"));
     // A recording carries on over the new machine: a cut, or its next segment
     recorder_machine_attached(restored);
+}
+
+uint64_t system_disk_reads(void) {
+    uint64_t reads[DRIVE_KIND_COUNT], writes[DRIVE_KIND_COUNT], sum = 0;
+    system_drive_io_counts(reads, writes);
+    for (int k = 0; k < DRIVE_KIND_COUNT; k++)
+        sum += reads[k];
+    return sum;
 }
 
 // Shut the active machine down (system.h): the destroy step of a replace
@@ -762,6 +784,7 @@ static status_t checkpoint_save(const char *filename, checkpoint_kind_t kind, co
     // Whether it was running is the caller's annotation, not machine state.
     checkpoint_set_was_running(checkpoint,
                                global_emulator->scheduler && scheduler_is_running(global_emulator->scheduler));
+    checkpoint_set_powered_off(checkpoint, global_emulator->powered_off);
     write_description(global_emulator, checkpoint);
     machine_save_blocks(global_emulator, checkpoint);
 
@@ -1006,6 +1029,7 @@ int system_checkpoint_load(const char *filename) {
         return -EINVAL;
     }
     s_loaded_was_running = checkpoint_was_running(checkpoint);
+    new_config->powered_off = checkpoint_powered_off(checkpoint);
     checkpoint_close(checkpoint);
     LOG_CLASS_OBJ(checkpoint, NULL, 2, "Checkpoint restored from %s", filename);
 

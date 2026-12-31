@@ -72,6 +72,7 @@ typedef struct v8_board {
     bool crt_mono; // the CRT shows one gun (the compact 1-bit screen)
 
     uint8_t asc_version; // the sound block's ASC version byte
+    bool asc_stereo; // the sound block plays both FIFOs (false: channel A alone)
 
     // The ADB/clock/power microcontroller on VIA1's shift register: Egret
     // (LC II, Classic II) or Cuda (Color Classic -- its ROM opens with Cuda's

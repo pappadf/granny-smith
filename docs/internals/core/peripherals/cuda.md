@@ -113,6 +113,16 @@ before the Cuda Manager exists) legitimately consumes an in-flight byte as its
 idle acknowledge and moves straight on. Any new bus activity — a shift-out, or
 starting a fresh response — therefore cancels whatever push is pending.
 
+Two rules keep a host that masked interrupts for longer than a poll period in
+step (Mac OS 8.1's LocalTalk driver, 21 ms for each frame it sends):
+
+- The idle acknowledge is followed by a gap (`CUDA_IDLE_GAP_NS`) before a
+  waiting packet is presented. Its attention byte on the heels of the
+  acknowledge would share one SR interrupt with it, and be lost.
+- An unsolicited packet — auto-poll data, the tick — keeps TREQ asserted until
+  the host takes it, as the chip does; the send watchdog withdraws it after a
+  second only (`ADB_MCU_UNSOLICITED_ABANDON_NS`), a solicited reply after 20 ms.
+
 ### 3.3 Command surface
 
 (Reference: [cuda.md](../../../reference/hardware/cuda.md) §3.6 for the
@@ -204,8 +214,8 @@ packet over the waiting one instead would lose a report: with
 The chip is a `cuda` object, built by the AV Quadras, the boards that use
 `rbv_board.c` with a Cuda, and every PowerPC board. It has no attributes
 or methods; it declares its timers as scheduler events — `adb_talk`,
-`resend`, `sendto` and `tick` are the shared engine's, `push`, `reset` and
-`treqrel` Cuda's own — so they are saved and shown under its node. The ADB
+`resend`, `sendto` and `tick` are the shared engine's, `push`, `gap`, `reset`
+and `treqrel` Cuda's own — so they are saved and shown under its node. The ADB
 devices it polls are the shared ADB device nodes ([adb.md](adb.md)).
 
 ## 5. Checkpointing

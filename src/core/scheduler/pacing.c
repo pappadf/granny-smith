@@ -19,6 +19,7 @@
 #include "object_order.h"
 #include "system.h"
 #include "value.h"
+#include "event/event.h"
 
 #include <math.h>
 #include <string.h>
@@ -122,6 +123,8 @@ value_t pacing_write_mode(scheduler_t *s, const char *attr, value_t in) {
         return val_err("%s: expected paced, accelerated or turbo", attr);
     }
     platform_pacing()->mode = pacing_mode_values[in.enm.idx];
+    // The page's speed buttons follow a mode set anywhere else
+    event_emitf(GS_EVENT_STATE, "{\"event\":\"pacing\",\"mode\":\"%s\"}", pacing_mode_names[in.enm.idx]);
     value_free(&in);
     pacing_reaches(s); // shows at once, not at the next frame
     return val_none();

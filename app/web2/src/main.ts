@@ -33,7 +33,7 @@ import {
 } from '@/bus/diagnostics';
 import { routePrintLine } from '@/bus/logSink';
 import { emulatorHealth } from '@/state/emulatorHealth.svelte';
-import { claimScratch } from '@/bus/scratch';
+import { claimScratch, removeUnfinishedCheckpoints } from '@/bus/scratch';
 import { installRemoteAfp } from '@/bus/remoteAfp';
 import { checkStoragePersistence } from '@/bus/storageHealth';
 import {
@@ -263,6 +263,7 @@ async function bootApp(target: HTMLElement): Promise<unknown> {
 
     // This tab's scratch area, before anything writes to it.
     await claimScratch();
+    void removeUnfinishedCheckpoints();
     // The Internet Archive file server, beside Shared Folders;
     // not awaited: a slow network must not hold up the page.
     void installRemoteAfp();

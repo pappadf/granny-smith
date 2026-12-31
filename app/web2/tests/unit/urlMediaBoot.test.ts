@@ -208,6 +208,27 @@ describe('URL media: an unvalidated download is rejected, never attached from sc
     });
   });
 
+  // Drives named by a bus id, as links once did: the boot would come up
+  // without them.
+  it.each([
+    ['storage=ata0:0:hd,scsi:3:cd', 'storage=ata0:0:hd'],
+    ['startup=ata0:0:3', 'startup=ata0:0:3'],
+    [`config=${btoa('{"storage":[{"bus":"scsi","unit":0,"type":"hd"}]}')}`, 'config='],
+  ])('a link with %s stops before it downloads', async (param, named) => {
+    served['plus.rom'] = PLUS_ROM;
+    const { beginUrlBoot, urlBoot, _resetUrlBootForTests } = await import('@/state/urlBoot.svelte');
+    beginUrlBoot(null);
+    try {
+      expect(await processUrlMedia(new URLSearchParams(`rom=plus.rom&${param}`))).toBe(false);
+      expect(urlBoot.stage).toBe('failed');
+    } finally {
+      _resetUrlBootForTests();
+    }
+    expect(toastText()).toContain(`names its disk drives in an old way (${named})`);
+    expect(bridge.paths()).not.toContain('machine.boot');
+    expect(files.size).toBe(0);
+  });
+
   // A file that is not a zip, named as one with a member path.
   it('a member of a file that is not a zip says so', async () => {
     served['plus.rom'] = PLUS_ROM;
@@ -394,6 +415,20 @@ describe("the URL's vROM is the boot's", () => {
       vrom: '/opfs/images/vrom/d1629664',
     });
     expect(scratchLeft()).toEqual([]);
+  });
+
+  it('one for a card the machine lacks is left out, saying so', async () => {
+    served['plus.rom'] = PLUS_ROM;
+    served['card.vrom'] = VROM;
+    bridge.reply('machine.boot', (args: unknown) =>
+      (args as { vrom?: string }).vrom
+        ? { error: "machine.boot: '/opfs/images/vrom/d1' no" }
+        : true,
+    );
+    expect(await processUrlMedia(new URLSearchParams('rom=plus.rom&vrom=card.vrom'))).toBe(true);
+    const boots = bridge.calls.filter((c) => c.path === 'machine.boot');
+    expect(boots.length).toBe(2);
+    expect(toastText()).toMatch(/Video card ROM: not attached: 'd1' no/);
   });
 
   it('one that is not a vROM is rejected, and the boot goes ahead without it, saying so', async () => {

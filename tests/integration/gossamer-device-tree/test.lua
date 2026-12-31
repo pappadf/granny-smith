@@ -515,5 +515,30 @@ gos_send(".properties")
 p = gos_go()
 assert(gs.contains(p, "reg                     00000000  04000000"), "G6: /memory reg != 64 MB at 0")
 
+-- --- The Rage Pro follows the board the ROM is from -------------------------
+-- The ATI driver of the Rev A ROM knows revision $5C and not the Turbo's $7C.
+assert(machine.board.grackle.display.regs.chip_id == 0x7C004750, "the Rev C board's chip is not the Rage Pro Turbo")
+local rev_a = "../../data/roms/pmg3dt-pmg3mt-reva-79d68d63.rom"
+if mac.have_media(rev_a) then
+    machine.boot{model = "pmg3dt", ram = 65536, rom = rev_a}
+    assert(machine.board.grackle.display.regs.chip_id == 0x5C004750, "the Rev A board's chip is not the Rage Pro")
+end
+
+-- --- The startup record of an ATA disk Open Firmware cannot boot -----------
+-- A Mac OS 9 volume has no PowerPC boot code: its partition as the
+-- configuration's startup device leaves the ROM to start it (the partition
+-- with BootX is row g3-osx-10-0-finder's).
+local disk = "../../data/systems/mac_os_9_2_1_516mb_g3.img"
+if mac.have_media(disk) then
+    local bay = "machine.board.grackle.heathrow.ata.channel[0].device[0]"
+    local volume = nil
+    for _, v in ipairs(files.identify(disk).volumes) do volume = volume or v.partition end
+    machine.boot{model = "pmg3dt", rom = vars.ROM,
+        config = F'{"model":"pmg3dt","options":{"memory":"65536"},"storage":[{"bay":"${bay}","type":"hd"}],"startup":{"bay":"${bay}","partition":${volume}}}'}
+    machine.board.grackle.heathrow.ata.channel[0].device[0].insert(disk)
+    local boot_device = machine.board.grackle.heathrow.nvram.getenv("boot-device")
+    assert(boot_device == "/AAPL,ROM", "boot-device is " .. gs.str(boot_device))
+end
+
 echo("gossamer-device-tree: G6 — the tree matches the real machine's dump")
 quit()

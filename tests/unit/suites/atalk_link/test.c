@@ -1400,6 +1400,28 @@ TEST(the_echoer_answers_over_ethertalk) {
     link_delete();
 }
 
+// An ASP write over EtherTalk: the server's WriteContinue goes to the guest's
+// real network number, the guest's answer from there matches the request, and
+// the write is carried out.
+TEST(a_write_over_ethertalk_takes_its_data) {
+    ether_boot();
+    uint8_t open[8] = {ATP_TREQ | ATP_XO, 0x01, 0x10, 0x01, 4 /* OpenSess */, 100, 0x01, 0x00};
+    guest_ext_ddp(k_host_mac, GUEST_NET, HOST_NODE, AFP_SOCKET, 200, 3, open, sizeof open);
+    ASSERT_EQ_INT(1, g_neth);
+    uint8_t sid = g_eth[0][22 + 13 + 5];
+    uint8_t wr[] = {ATP_TREQ | ATP_XO, 0x01, 0x20, 0x01, 6 /* Write */, sid, 0, 1, 0x21 /* FPWrite */, 0};
+    guest_ext_ddp(k_host_mac, GUEST_NET, HOST_NODE, AFP_SOCKET, 200, 3, wr, sizeof wr);
+    ASSERT_EQ_INT(2, g_neth);
+    const uint8_t *wc = g_eth[1] + 22 + 13;
+    ASSERT_EQ_INT(ASP_WRITE_CONTINUE, wc[4]);
+    ASSERT_EQ_INT((int)GUEST_NET, (g_eth[1][22 + 4] << 8) | g_eth[1][22 + 5]);
+    int calls = g_afp_calls;
+    uint8_t data[] = {ATP_TRESP | 0x10 /* EOM */, 0, wc[2], wc[3], 0, 0, 0, 0, 'd'};
+    guest_ext_ddp(k_host_mac, GUEST_NET, HOST_NODE, AFP_SOCKET, 100, 3, data, sizeof data);
+    ASSERT_EQ_INT(calls + 1, g_afp_calls);
+    link_delete();
+}
+
 // What is not EtherTalk Phase 2 for the host is ignored: a frame for another
 // station (the guest's own loopback self-test frame), an Ethernet II frame,
 // a datagram for another node; and nothing goes out with no port attached or
@@ -1468,6 +1490,7 @@ int main(void) {
     RUN(aarp_defends_and_resolves_the_host_address);
     RUN(an_nbp_lookup_over_ethertalk_is_answered_with_extended_ddp);
     RUN(the_echoer_answers_over_ethertalk);
+    RUN(a_write_over_ethertalk_takes_its_data);
     RUN(ethertalk_ignores_what_is_not_its_own);
     printf("[PASS] All atalk_link tests passed\n");
     return 0;

@@ -95,8 +95,12 @@ every 30 seconds of guest time (`asp_tickle_sessions`).  Guest time can run
 much faster than the host's in turbo mode, so a few seconds of downloading
 was enough to lose the session before both.
 
-Requests time out after ten minutes of host time; host-side work (a
-`dir://` read, an unpacking) does not.
+While a command waits, so does the Finder that sent it, and with it the
+whole Mac.  So the page gives up a request archive.org has sent no byte for
+in 30 seconds (`SILENCE_MS`, `bus/remoteAfp.ts`); a download whose data keeps
+coming may take longer.  The core's own limit, ten minutes of host time, is
+for a page that went away; host-side work (a `dir://` read, an unpacking) has
+none.
 
 #### 3.1.2 Listings
 
@@ -129,6 +133,9 @@ Compact Pro, zip (merging macOS's `__MACOSX` resource forks), tar, gzip,
 BinHex, MacBinary and HFS, MFS and ISO 9660 images, and each file arrives
 with both forks and its Finder info.  A container holding one container is
 opened in turn, up to three levels (`.sit.hqx`, a disk image in a zip).
+In a zip every archive and disk image is opened the same way, into a folder
+beside its neighbours: a collection's zip looks the same whether it was
+small enough to unpack or is browsed through archive.org's listing.
 Then the tree is tidied before it is moved into the folder: the bookkeeping
 of a copied disk (Desktop DB / DF, DeskTop, Trash, `.DS_Store`, ...) is left
 out, and a lone folder is collapsed into its parent (twice at most), so
@@ -147,8 +154,11 @@ The cache is the volume's directory; remote bookkeeping lives under its
 | `req-<id>`, `unpack-<id>` | a request's result, or an unpacking, in progress |
 
 A folder listed or a file fetched once is served from the cache from then
-on, after a reload too, and with no network.  Removing the cache directory
-forgets it.
+on, after a reload too, and with no network.  `appletalk.remote.clear_cache`
+forgets it: each volume is withdrawn, which closes its catalog's files, its
+directory deleted, and the volume published again.  It is refused while the
+guest has one mounted.  Files deleted under the server instead leave volumes
+that take their folders for listed, and empty.
 
 ### 3.2 Who answers requests
 
@@ -164,7 +174,8 @@ mirror).  Every other request is the event
 (`notify:afp_remote_request` on the web), answered with
 `appletalk.remote.complete(id, status, [message])` once `dest` holds the
 listing or the file.  `appletalk.remote.requests` lists the pending ones,
-for a page that missed an event.
+for a page that missed an event.  A request that failed is also a notice on
+the page: a Finder may show the folder it was refused as an empty one.
 
 On the web the page answers them (`app/web2/src/bus/remoteAfp.ts`).  At
 startup it adds one server:
@@ -202,6 +213,7 @@ appletalk.remote
   add_server(name), remove_server(name)
   volumes          ro  list    every remote volume: {server, name, uri, path}
   add_volume(server, name, uri, cache), remove_volume(server, name)
+  clear_cache()            empty every remote volume's cache (§3.1.4)
   requests         ro  list    pending requests: {id, op, uri, dest}
   complete(id, status, [message])
   unpack_limit     rw  uint    containers up to this many bytes are folders

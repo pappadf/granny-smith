@@ -171,11 +171,15 @@ struct scheduler {
     // never checkpointed: it picks the speed rung behind cpi_eff_x256 when
     // the pacing's speed is auto.
     governor_t governor;
-    // Instruction count below which the governor may not go under 1x: the
-    // guest is measuring its own CPU clock against a timer (the PDM ROM's
-    // HWInit), and a sub-1x rung there would be measured as a slower CPU.
-    // Set by scheduler_hold_authentic_speed; live state, never checkpointed.
-    uint64_t authentic_until;
+    // The boot ROM is running: from power-on or a reset until the guest's
+    // first disk read.  The governor stays within what the ROM's timing loops
+    // can count (boot_rom_speed_max_x256) and, on a machine that measures its
+    // own clock, at or above 1x.  Live state, never checkpointed.
+    bool in_boot_rom;
+    bool speed_changed; // the governor was put back mid-sprint: re-derive the effective CPI before the next one
+    bool rom_measures_clock; // scheduler_set_rom_measures_clock
+    bool boot_reads_known; // boot_reads holds a sample
+    uint64_t boot_reads; // the drives' read count while in_boot_rom
 
     // The step in progress (scheduler_step).  Live run-loop state, so never
     // checkpointed: a step runs to its end inside one call.

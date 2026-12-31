@@ -87,6 +87,9 @@ row{label = "q605-753-hd", model = "q605", ram = 6144, hd = hd_753, box = 88, sy
 mac.media_row("q605-checkpoint", function()
     mac.boot_finder(fill(mac.with(q605_71_hd, {label = "q605-checkpoint"})))
     mac.check("goldens/q605-7.1-hd-finder.png")
+    -- This ROM takes the time from the Cuda's one-second packets alone
+    local lag = machine.rtc.time - machine.debug.mac.globals.read("Time")
+    assert(lag >= 0 and lag <= 2, F"q605-checkpoint: the Mac's clock is ${lag} s behind the real-time clock")
     assert(checkpoint.save(F"${vars.WORK_DIR}/suite-memcjr.gsc"), "q605-checkpoint: save failed")
     machine.boot{model = "q605", ram = 8192, rom = rom}
     assert(checkpoint.load(F"${vars.WORK_DIR}/suite-memcjr.gsc"), "q605-checkpoint: load failed")

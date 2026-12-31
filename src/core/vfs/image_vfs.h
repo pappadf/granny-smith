@@ -61,6 +61,11 @@ const vfs_backend_t *vfs_image_backend(void);
 // mount of a file attached since refuses with -EBUSY.
 int image_vfs_acquire_mount(const char *host_path, image_mount_t **out_mount);
 
+// Mount the host file `host_path`, no image, as the one file of a namespace
+// (ns_open_host_forks), so that `<file>/rsrc` reads its resource fork.
+// -ENOTDIR when it has none.
+int image_vfs_acquire_host_forks(const char *host_path, image_mount_t **out_mount);
+
 // Mount forks already open (a file inside another mount).  `path` is the
 // VFS path that reached them, shown in listings.  Same results as above.
 int image_vfs_acquire_mount_source(const char *path, source_t *data, source_t *rsrc, image_mount_t **out_mount);

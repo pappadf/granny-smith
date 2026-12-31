@@ -57,6 +57,23 @@ describe('PivotTable component', () => {
     ]);
   });
 
+  it('closes the popup on Escape and on a press outside, not inside', async () => {
+    render(PivotTable, {
+      props: { source: fromObjects(rows), config: cfg({ rows: ['task'] }) },
+    });
+    const open = () => fireEvent.click(screen.getByLabelText('Filter task'));
+    const popup = () => screen.queryByRole('dialog');
+    await open();
+    expect(document.activeElement).toBe(popup());
+    await fireEvent.pointerDown(screen.getByPlaceholderText('Search values'));
+    expect(popup()).not.toBeNull();
+    await fireEvent.keyDown(popup()!, { key: 'Escape' });
+    expect(popup()).toBeNull();
+    await open();
+    await fireEvent.pointerDown(document.body);
+    expect(popup()).toBeNull();
+  });
+
   it('moves an attribute by drag and drop', async () => {
     const onchange = vi.fn();
     const { container } = render(PivotTable, {

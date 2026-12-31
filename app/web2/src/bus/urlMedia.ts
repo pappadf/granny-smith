@@ -84,6 +84,7 @@ import { floppyDriveType, identifyRom, MEDIA_TYPES, type MediaTypeId } from '@/l
 import {
   addUrlConfigParam,
   applyUrlConfig,
+  busNamedDrive,
   emptyUrlConfigParams,
   isUrlConfigParam,
   type UrlConfigParams,
@@ -101,7 +102,7 @@ import {
   type BlankPlan,
   type BlankSpec,
 } from '@/lib/blankMedia';
-import { plainCoreError } from '@/lib/gsResult';
+import { gsReason, plainCoreError } from '@/lib/gsResult';
 import {
   getActiveProfile,
   getProfile,
@@ -345,6 +346,18 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   userCancelled = false;
   stalledUrls.clear();
 
+  // A Mac started without the drives its link means shows a black screen or a
+  // "?": the link stops here, before anything is downloaded.
+  const outdated = params.rom ? busNamedDrive(params.settings, params.config) : null;
+  if (outdated) {
+    const why =
+      `it names its disk drives in an old way (${outdated}) that no longer works. ` +
+      'Ask for a new link, or start the Mac from New Machine';
+    showNotification(`The link was not started: ${why}`, 'error');
+    setUrlBootStage('failed', `The link is out of date: ${why}.`);
+    return false;
+  }
+
   // Slot -> the path to attach it from: its persisted path, or undefined
   // when the fetch failed or the file was rejected.  One download at a time:
   // in parallel, every large image was in flight at once.
@@ -507,12 +520,23 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   // Cancelled while the last disk was made: no machine for a page that
   // went back to Home.
   if (cancelled()) return false;
-  const booted = await gsEval('machine.boot', {
+  const bootArgs = {
     model: chosen,
     rom: romPath,
-    ...(vrom ? { vrom } : {}),
     ...(config ? { config: JSON.stringify(config) } : {}),
-  });
+  };
+  let booted = await gsEval('machine.boot', vrom ? { ...bootArgs, vrom } : bootArgs);
+  if (booted !== true && vrom) {
+    // The ROM of a card this machine does not have is left out, as every
+    // other setting that does not fit is.
+    const refused = booted;
+    booted = await gsEval('machine.boot', bootArgs);
+    if (booted === true) {
+      const cards = Object.fromEntries((profile?.cards ?? []).map((c) => [c.id, c.label]));
+      routePrintLine(`URL boot: vrom= refused: ${gsErrorText(refused)}`);
+      notAttached('vrom', gsReason(refused, { [chosen]: name, ...cards }));
+    }
+  }
   if (booted !== true) {
     // A rejected document leaves the previous machine (or none) in place:
     // do not attach media to it or report a boot.

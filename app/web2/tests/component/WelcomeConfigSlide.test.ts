@@ -8,7 +8,7 @@ import WelcomeConfigSlide from '@/components/display/WelcomeConfigSlide.svelte';
 import { machine } from '@/state/machine.svelte';
 import { layout, setWelcomeSlide } from '@/state/layout.svelte';
 import { _resetForTests, toasts } from '@/state/toasts.svelte';
-import { setOpfsBackend } from '@/bus/opfs';
+import { opfs, setOpfsBackend } from '@/bus/opfs';
 import { clearProfileCache, type ConfigDocument } from '@/bus/profile';
 import { MockOpfs } from '../helpers/mockOpfs';
 import { modelValue } from '../helpers/modelSelect';
@@ -20,6 +20,8 @@ const fake = vi.hoisted(() => ({
   calls: [] as Array<{ path: string; args: unknown }>,
   patch: null as null | ((id: string, t: Record<string, unknown>) => void),
   families: null as null | Array<{ label: string; models: string[] }>,
+  bootBlocks: true, // files.identify's boot_blocks of every floppy
+  refuse: '', // machine.boot's error, when it refuses
 }));
 
 vi.mock('@/bus/emulator', async (importOriginal) => {
@@ -44,8 +46,12 @@ vi.mock('@/bus/emulator', async (importOriginal) => {
         if (t && fake.patch) fake.patch(id, t);
         return t ?? null;
       }
+      if (path === 'files.identify')
+        return String(a[0]).includes('/fd/')
+          ? { opens: true, floppy: 'gcr800', fits: ['floppy'], boot_blocks: fake.bootBlocks }
+          : null;
       if (path === 'catalog.families' && fake.families) return fake.families;
-      if (path === 'machine.boot') return true;
+      if (path === 'machine.boot') return fake.refuse ? { error: fake.refuse } : true;
       // The booted Plus: one floppy drive and its SCSI CD-ROM drive's bay at
       // ID 3, each an object reference that find answers by role.
       if (path === 'machine.id') return 'plus';
@@ -89,6 +95,8 @@ beforeEach(() => {
   fake.calls = [];
   fake.patch = null;
   fake.families = null;
+  fake.refuse = '';
+  fake.bootBlocks = true;
   setWelcomeSlide('configuration');
 });
 
@@ -137,6 +145,18 @@ const button = (c: HTMLElement, text: string) =>
 
 const sectionTitles = (c: HTMLElement) =>
   Array.from(c.querySelectorAll('.config-section')).map((n) => n.textContent?.trim());
+
+describe('the preselected model', () => {
+  it('is the one the ROM lists first, not the oldest: the 7500, not the 9500', async () => {
+    fake.other = ['pm7500', 'pm9500'];
+    fake.families = [{ label: 'Power Macintosh (PCI)', models: ['pm9500', 'pm7500', 'plus'] }];
+    const { container } = render(WelcomeConfigSlide);
+    await waitFor(() => {
+      if (!$(container, '#cfg-opt-memory')) throw new Error('document not loaded');
+    });
+    expect($(container, '#cfg-model')!.value).toBe('pm7500');
+  });
+});
 
 describe('WelcomeConfigSlide: the tree, rendered', () => {
   it('names each model as the core does', async () => {
@@ -379,11 +399,14 @@ describe('WelcomeConfigSlide: storage', () => {
       { bay: 'machine.scsi.bus.device[3]', type: 'cd' },
     ]);
     expect(boot.config.startup).toBeNull();
+    // The CD and the floppy were chosen to start from: an empty hard disk is
+    // not worth a word.
+    await waitFor(() => expect(layout.welcomeSlide).toBe('home'));
     expect(
       [...toasts.active, ...toasts.queued].some((t) =>
         t.msg.includes('no disk in the hard disk at'),
       ),
-    ).toBe(true);
+    ).toBe(false);
     // Nothing is inserted into the empty bay.
     expect(fake.calls.some((x) => x.path === 'machine.scsi.bus.device[0].insert')).toBe(false);
     await waitFor(() => {
@@ -391,6 +414,46 @@ describe('WelcomeConfigSlide: storage', () => {
       expect(attach?.args).toEqual(['/opfs/images/cd/system7.iso']);
     });
     expect(fake.calls.some((x) => x.path === 'machine.floppy.drive[0].insert')).toBe(true);
+  });
+});
+
+describe('WelcomeConfigSlide: a floppy without a System', () => {
+  it.each([
+    [false, true],
+    [true, false],
+  ])('boot blocks %s: warned %s', async (boots, warned) => {
+    fake.bootBlocks = boots;
+    const c = await open('plus');
+    choose($(c, '#cfg-fd0')!, 'Disk_Tools.dsk');
+    await new Promise((r) => setTimeout(r, 0));
+    await start(c);
+    await waitFor(() => expect(layout.welcomeSlide).toBe('home'));
+    const said = [...toasts.active, ...toasts.queued].map((t) => t.msg);
+    expect(said.some((m) => m.startsWith("'Disk_Tools.dsk' is not a startup disk"))).toBe(warned);
+  });
+});
+
+describe('WelcomeConfigSlide: a refused Start', () => {
+  const said = () => [...toasts.active, ...toasts.queued].map((t) => t.msg);
+
+  it('stays on the form with the reason alone', async () => {
+    const c = await open('plus');
+    fake.refuse = 'machine.boot: no';
+    await start(c);
+    await waitFor(() => expect(said()).toEqual(['Could not start the Macintosh Plus: no']));
+    expect(layout.welcomeSlide).toBe('configuration');
+  });
+
+  it('a ROM that is gone is named, and nothing is started', async () => {
+    const c = await open('plus');
+    await opfs.delete('/opfs/images/rom/plus-v3-4d1f8172.rom');
+    await fireEvent.submit(c.querySelector('form') as HTMLFormElement);
+    await waitFor(() =>
+      expect(said()).toEqual([
+        "Not started: the Macintosh Plus ROM is no longer in this browser's storage",
+      ]),
+    );
+    expect(fake.calls.some((x) => x.path === 'machine.boot')).toBe(false);
   });
 });
 

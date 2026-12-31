@@ -235,6 +235,33 @@ function M.wait_until(cond, step, ceiling, what)
   return spent
 end
 
+-- The Finder is the current application (CurApName at $910 = "\6Finder").
+-- $910 survives a restart in RAM: ask for the ticks to run as well.
+function M.finder_current()
+  return machine.memory.peek.l(0x910) == 0x0646696E and machine.memory.peek.w(0x914) == 0x6465
+end
+
+-- Choose Restart from the Finder's Special menu -- the title at `x`, the item
+-- at `y` -- and wait for the Finder to come back up: the ticks start again
+-- from zero, and run on once the Finder stands.
+function M.guest_restart(label, x, y)
+  local function ticks() return machine.debug.mac.globals.read("Ticks") end
+  local before = ticks()
+  machine.input.mouse.move(x, 10, "global")
+  M.run_ticks(20)
+  machine.input.mouse.click(true)
+  M.run_ticks(30)
+  machine.input.mouse.move(x + 10, y, "global")
+  M.run_ticks(20)
+  machine.input.mouse.click(false)
+  M.wait_until(function() return ticks() > 60 and ticks() < before end, 2000000, 600000000,
+    F"${label}: the Mac did not start again after Restart")
+  M.wait_until(M.finder_current, 5000000, 1500000000, F"${label}: the Finder did not come back after Restart")
+  local back = ticks()
+  M.wait_until(function() return ticks() > back + 600 end, 2000000, 1000000000,
+    F"${label}: the Mac stands still after Restart")
+end
+
 -- Run until the screen checksum is unchanged for 3 consecutive polls of
 -- `step` instructions, up to `ceiling` (the field-proven iifx-install-76
 -- settle()).  Returns the instructions spent.

@@ -128,6 +128,7 @@ const EVENT_DROPS: Record<string, string | null> = {
   'state:mode_ended': null,
   'state:breakpoint_hit': null,
   'state:speed': null,
+  'state:pacing': null,
   'notify:drive_activity': null,
 };
 

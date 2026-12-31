@@ -139,6 +139,13 @@ static DEF_METHOD(remote_method_complete) {
     return val_bool(true);
 }
 
+static DEF_METHOD(remote_method_clear_cache) {
+    char err[192] = "";
+    if (afp_remote_cache_clear(err, sizeof err) != 0)
+        return remote_err("cannot empty the cache", err);
+    return val_bool(true);
+}
+
 static const arg_decl_t remote_name_args[] = {
     {.name = "name",
      .kind = VK_STRING,
@@ -222,6 +229,10 @@ static const member_t remote_members[] = {
                 .result = VK_BOOL,
                 .fn = remote_method_remove_volume,
                 .ui_flags = MM_DESTRUCTIVE | MM_MUTATE}                                                         },
+    {.kind = MK_METHOD,
+     .name = "clear_cache",
+     .doc = "Delete what every remote volume has cached; refused while the Mac has one mounted",
+     .method = {.result = VK_BOOL, .fn = remote_method_clear_cache, .ui_flags = MM_DESTRUCTIVE | MM_MUTATE}     },
     {.kind = MK_METHOD,
      .name = "complete",
      .doc = "Answer a request: its result is at its dest (status 0), or it failed",

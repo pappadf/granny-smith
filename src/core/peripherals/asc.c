@@ -279,6 +279,10 @@ struct asc {
     // state -- the FIFOs always drain at the sample rate.  A board fact.
     bool fifo_only;
 
+    // A FIFO-only block that plays channel A alone (asc_set_fifo_only).  A
+    // board fact.
+    bool mono;
+
     // The Enhanced ASC (asc_set_easc).  A board fact.
     bool easc;
 
@@ -308,15 +312,17 @@ static bool easc_irq_wanted(const asc_t *asc);
 
 // The interrupt output.  The discrete ASC asserts it while a latched status
 // bit is set (latch-on-transition).  A FIFO-only block (V8) drives it from
-// the FIFO levels as well: while either FIFO holds fewer than 512 bytes in
-// FIFO mode, matching the level status its FIFO_IRQ register reports --
-// the Sound Manager on those machines starts a sound by waiting for that
+// the FIFO levels as well: while a FIFO it plays holds fewer than 512 bytes
+// in FIFO mode, matching the level status its FIFO_IRQ register reports.  A
+// mono block plays FIFO A alone and FIFO B's level does not reach the output:
+// Sound Manager 3 fills only channel A there and answers only its bit.  The
+// Sound Manager on those machines starts a sound by waiting for that
 // interrupt on a FIFO that was never filled past half.  The EASC's is
 // level-sensitive and maskable per channel (easc_irq_wanted).
 static void asc_update_irq(asc_t *asc) {
     bool should_assert = (asc->fifo_irq_status != 0);
     if (asc->fifo_only && asc->mode == MODE_FIFO &&
-        (asc->fifo_count[0] < FIFO_HALF_THRESHOLD || asc->fifo_count[1] < FIFO_HALF_THRESHOLD))
+        (asc->fifo_count[0] < FIFO_HALF_THRESHOLD || (!asc->mono && asc->fifo_count[1] < FIFO_HALF_THRESHOLD)))
         should_assert = true;
     if (asc->easc)
         should_assert = easc_irq_wanted(asc);
@@ -1515,8 +1521,9 @@ void asc_set_easc(asc_t *asc) {
     audio_out_open(asc_rate_hz(asc), 1); // the stream at the fixed output rate
 }
 
-void asc_set_fifo_only(asc_t *asc) {
+void asc_set_fifo_only(asc_t *asc, bool mono) {
     asc->fifo_only = true;
+    asc->mono = mono;
     asc->mode = MODE_FIFO; // running from power-on (asc_power_on)
     asc_update_irq(asc);
 }

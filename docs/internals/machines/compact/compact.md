@@ -51,7 +51,9 @@ RAM from offset 0, wrapping on a board smaller than the 2 MB window — and
 the range is empty again once the ROM drops the overlay; the overlay
 object's `on_change` hook (`compact_pal_overlay_changed`) maps and clears
 it. Both generations re-arm the overlay in the board's /RESET share (its
-class's reset; the other devices reset themselves), and in both a dropped overlay
+class's reset; the other devices reset themselves) when the CPU is reset with
+it, not for a guest's RESET instruction, whose code runs on in low RAM until it
+jumps to the ROM (`board_life_reset`). In both a dropped overlay
 declines its pages, so the board's RAM claim answers at zero again.
 
 **BBU boards** (SE, SE FDHD, Classic) differ in four wired facts:
@@ -83,6 +85,10 @@ A2), the 5380 (`$580000`, A6..A4, with A9 at register 0's offsets the /DACK
 alias) and the floppy controller (`$D80000`, A12..A9).  A 16/32-bit cycle to
 the SCC, the 5380 or the floppy controller reads open bus, as their own
 handlers do.
+
+Without a 5380 (128K, 512K, 512K enhanced) the board answers `$580000`
+itself, reading zeros: revision 1 of the Plus ROM tests the 5380's IRQ bit
+there at every VIA interrupt, on the 512K enhanced too, and must find it clear.
 
 ## 2. Key types & files
 

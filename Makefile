@@ -229,6 +229,9 @@ FLAGS_STAMP := $(OBJ_DIR)/flags-$(FLAGS_HASH).stamp
 
 # -- Link flags (objects -> final binary) --
 
+# Reports a refused browser storage to main() (em_main.c)
+OPFS_ROOT_JS := $(PLATFORM_DIR)/opfs_root.js
+
 # ALLOW_MEMORY_GROWTH has no MAXIMUM_MEMORY, so the heap stays at wasm32's
 # 2 GB default.  Keep it there: every JS shared-heap transport (camera, mic,
 # audio out, Voodoo2, printer) turns a pointer into a word index with a signed
@@ -245,6 +248,7 @@ LDFLAGS := $(MODE_CFLAGS) -Wno-pthreads-mem-growth \
            -sWASMFS \
            -sFORCE_FILESYSTEM \
            -lopfs.js \
+           --js-library $(OPFS_ROOT_JS) \
            -pthread \
            -sPROXY_TO_PTHREAD \
            -sALLOW_TABLE_GROWTH \
@@ -342,7 +346,7 @@ $(LDFLAGS_STAMP):
 $(OBJ): $(FLAGS_STAMP) $(PLATEN_PREREQS) | check-emcc
 
 # Link all objects into the final WASM module
-$(OUTPUT): $(OBJ) | check-emcc
+$(OUTPUT): $(OBJ) $(OPFS_ROOT_JS) | check-emcc
 	@mkdir -p $(dir $@)
 	@echo "Linking ($(MODE)) with $(CC)"
 	$(CC) $(LDFLAGS) $(OBJ) $(PLATEN_LDLIBS) -o $@

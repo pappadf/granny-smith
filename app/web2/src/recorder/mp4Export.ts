@@ -8,10 +8,16 @@
 // (bus/recorder.ts recordingActions) and on a .mkv in the Filesystem
 // panel; both open the dialog here.  Each recording -- each segment of a
 // recording that spans several files -- becomes `<name>.mp4` beside it in
-// /opfs/recordings/, offered for download when done.
+// /opfs/recordings/ (`<name> (2).mp4` when that is there), offered for download when done.
 
 import { exportSupport, type ExportSupport } from './probe';
-import type { ExportJob, ExportOutput, WorkerIn, WorkerOut } from './exportProtocol';
+import {
+  mp4PathFor,
+  type ExportJob,
+  type ExportOutput,
+  type WorkerIn,
+  type WorkerOut,
+} from './exportProtocol';
 import { mp4Export } from '@/state/mp4Export.svelte';
 import { recorder } from '@/state/recorder.svelte';
 import { showNotification } from '@/state/toasts.svelte';
@@ -20,11 +26,6 @@ import { downloadFiles } from '@/bus/fsOps';
 import { scratchPath } from '@/lib/opfsPaths';
 
 const basename = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
-
-// The .mp4 written for a recording: its name with the extension replaced.
-export function mp4PathFor(path: string): string {
-  return /\.mkv$/i.test(path) ? path.replace(/\.mkv$/i, '.mp4') : `${path}.mp4`;
-}
 
 // Runs the probe once and keeps its answer in the store, so the toast and
 // the menu can say at once whether the export is there.

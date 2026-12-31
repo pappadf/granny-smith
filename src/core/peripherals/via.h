@@ -152,7 +152,7 @@ port8_t *via_port(via_t *via, unsigned port);
 line_t *via_irq(via_t *via);
 pulse_t *via_sr_out(via_t *via);
 // CB2 in SR mode 4 (shift out free-running at the T2 rate): each bit (0 or
-// 1) as it goes out, a pulse to the device CB1 clocks (the Lisa's CVSD),
+// 1) as it goes out, a pulse to the device CB1 clocks (the Lisa's speaker),
 // and VIA_SR_CB2_STOP when the ACR leaves the mode and the clock stops.
 #define VIA_SR_CB2_STOP 2u
 pulse_t *via_sr_cb2(via_t *via);

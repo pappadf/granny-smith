@@ -334,6 +334,15 @@ int image_wrap_volume(image_t *image, bool cd) {
     uint64_t largest = p.n_parts ? 0 : p.volume_blocks;
     for (uint32_t i = 0; i < p.n_parts; i++)
         largest = p.parts[i].blocks > largest ? p.parts[i].blocks : largest;
+    // A partitioned disk needs the driver for Mac OS 9 and earlier only: it
+    // is presented as it is, and Mac OS X and other systems read its own map.
+    if (largest > IMAGE_WRAP_MAX_VOLUME_BLOCKS && p.kind != IMAGE_WRAP_BARE) {
+        LOG(1, "not wrapping %s: a volume of %llu blocks, past the driver's 32-bit byte range", name,
+            (unsigned long long)largest);
+        image_add_notice(image, "The disk has no driver that Mac OS 9 or earlier can load, and none can be supplied "
+                                "for a volume over 4 GB: only Mac OS X can use it.");
+        return IMAGE_WRAP_NONE;
+    }
     if (largest > IMAGE_WRAP_MAX_VOLUME_BLOCKS) {
         out_printf("image: '%s' holds a %llu MB HFS volume; the GSDisk driver addresses volumes under 4 GB only, "
                    "so it cannot be attached as a bare volume\n",

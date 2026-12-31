@@ -21,7 +21,7 @@ import {
   setPerfStats,
   type SchedulerMode,
 } from '@/state/machine.svelte';
-import { onFloppyDriveChange } from '@/state/images.svelte';
+import { onFloppyDriveChange, onScsiMediaChange } from '@/state/images.svelte';
 import { onVideoInReady, onVideoInState } from '@/state/camera.svelte';
 import { onAudioInReady, onAudioInState, onAudioInInjected } from '@/state/microphone.svelte';
 import { showNotification } from '@/state/toasts.svelte';
@@ -265,7 +265,7 @@ async function bootstrapModule(canvas: HTMLCanvasElement): Promise<void> {
     mainScriptUrlOrBlob: url,
     locateFile: (p: string) =>
       p.endsWith('.wasm') ? new URL(`main.wasm?v=${bust}`, document.baseURI).href : p,
-    print: routePrintLine,
+    print: (line: string) => routePrintLine(line),
     printErr: routeErrLine,
     onAbort: (what: unknown) => markBridgeDead(`Aborted(${String(what ?? '')})`),
     onVideoInReady,
@@ -902,6 +902,12 @@ function routeCoreEvent(ev: CoreEvent): void {
         machine.poweredOff = false;
       }
       break;
+    case 'state:pacing': {
+      // Set from anywhere: the toolbar, the Terminal, the System view
+      const mode = (Object.keys(CORE_MODE) as SchedulerMode[]).find((m) => CORE_MODE[m] === d.mode);
+      if (mode && mode !== machine.scheduler) setSchedulerMode(mode);
+      break;
+    }
     case 'state:speed':
       setCpuSpeed(num(d.x256) / 256);
       break;
@@ -947,6 +953,9 @@ function routeCoreEvent(ev: CoreEvent): void {
       break;
     case 'notify:floppy':
       onFloppyDriveChange(num(d.drive), d.present === true);
+      break;
+    case 'notify:media':
+      onScsiMediaChange(typeof d.path === 'string' ? d.path : '', num(d.id), d.present === true);
       break;
     case 'notify:drive_activity':
       setDriveActivity(num(d.kind), num(d.state));
@@ -1051,6 +1060,8 @@ export function setRunStateMirror(running: boolean): void {
 function handleScreenResize(w: number, h: number, parW: number, parH: number): void {
   machine.screen.present = true;
   machine.screen.why = '';
+  // A display whose mode is not set yet: the last shape stays
+  if (!w || !h) return;
   machine.screen.width = w | 0;
   machine.screen.height = h | 0;
   // Pixel aspect ratio (display pixel width:height). 0 => square 1:1.

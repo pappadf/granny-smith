@@ -1003,7 +1003,7 @@ static inline int quick_data(uint16_t op) {
 // A core may bind CPU_RESET_INSTRUCTION to model what its prefetch does
 // across the pulse (cpu_68000.c).
 #ifndef CPU_RESET_INSTRUCTION
-#define CPU_RESET_INSTRUCTION() system_reset_devices()
+#define CPU_RESET_INSTRUCTION() system_reset_instruction()
 #endif
 #define OP_RESET OP(SUPER(CPU_RESET_INSTRUCTION()))
 // STOP: load SR and halt instruction fetch until an interrupt.  Set the stopped

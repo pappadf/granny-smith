@@ -177,6 +177,30 @@ describe('ConsoleView', () => {
     expect(keys).toEqual(['adb', 'floppy', 'scsi']);
   });
 
+  it('a table is shown as printed, its items to expand under it', async () => {
+    const { container } = view();
+    const table = 'name   size\na.img   800\nb.img  1440';
+    job(7, [
+      { kind: 'value_begin', job: 7 },
+      { kind: 'output', job: 7, text: `${table}\n` },
+      {
+        kind: 'value',
+        job: 7,
+        json: [
+          { name: 'a.img', size: 800 },
+          { name: 'b.img', size: 1440 },
+        ],
+      },
+    ]);
+    const entry = await waitFor(() => {
+      const e = container.querySelector('.entry.value');
+      expect(e).not.toBeNull();
+      return e as HTMLElement;
+    });
+    expect(entry.querySelector('.table > div')?.textContent).toBe(table);
+    expect(entry.querySelector('summary')?.textContent?.trim()).toBe('2 items');
+  });
+
   it('Copy as commands copies the clicked command; Copy output its job', async () => {
     const { container } = view();
     const m = con.model;

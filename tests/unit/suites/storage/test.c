@@ -1712,6 +1712,85 @@ TEST(storage_read_view_follows_moved_blocks) {
     teardown_sandbox();
 }
 
+// An export's reader that writes to the disk as it goes.
+typedef struct {
+    storage_t *storage;
+    uint32_t blocks, next;
+} live_export_t;
+
+// Check a streamed block, then rewrite, commit or roll back behind the export.
+static int live_export_cb(void *ctx, const void *data, size_t size) {
+    live_export_t *x = ctx;
+    ASSERT_EQ_INT(STORAGE_BLOCK_SIZE, (int)size);
+    uint32_t lba = x->next++;
+    expect_block(lba, lba % 2 ? 0x55 : 0x11, data);
+    uint8_t b[STORAGE_BLOCK_SIZE];
+    for (uint32_t k = 0; k < 3; k++) {
+        uint32_t at = (lba * 37 + k * 211) % x->blocks;
+        fill_block(at, (uint8_t)(0x80 + lba % 64), b);
+        ASSERT_OK(storage_write_block(x->storage, (uint64_t)at * STORAGE_BLOCK_SIZE, b));
+    }
+    if (lba % 50 == 49) {
+        ASSERT_OK(lba % 100 == 99 ? storage_apply_rollback(x->storage) : storage_clear_rollback(x->storage));
+        storage_published(x->storage);
+    }
+    return 0;
+}
+
+// An export is of the moment it began, while the guest writes, commits and
+// rolls back; the guest's own disk is right afterwards.
+TEST(storage_export_view_is_one_moment_of_a_disk_in_use) {
+    for (int committed = 0; committed < 2; committed++) {
+        setup_sandbox();
+        const uint32_t blocks = 64 * 16;
+        create_base_image(BASE_FILE, blocks, 0x55);
+        storage_config_t config = make_config(BASE_FILE, DELTA_FILE, JOURNAL_FILE, blocks);
+        storage_t *storage = NULL;
+        ASSERT_OK(storage_new(&config, &storage));
+        uint8_t b[STORAGE_BLOCK_SIZE];
+        for (uint32_t lba = 0; lba < blocks; lba += 2) {
+            fill_block(lba, 0x11, b);
+            ASSERT_OK(storage_write_block(storage, (uint64_t)lba * STORAGE_BLOCK_SIZE, b));
+        }
+        if (committed)
+            ASSERT_OK(storage_clear_rollback(storage));
+        storage_export_view_t *v = storage_export_view_begin(storage);
+        ASSERT_TRUE(v != NULL);
+        live_export_t x = {storage, blocks, 0};
+        ASSERT_EQ_INT(STATUS_OK, storage_export_view_write(v, &x, live_export_cb, NULL, NULL));
+        ASSERT_EQ_INT((int)blocks, (int)x.next);
+        storage_export_view_end(v);
+        for (uint32_t lba = 0; lba < blocks; lba++) {
+            fill_block(lba, 0x33, b);
+            ASSERT_OK(storage_write_block(storage, (uint64_t)lba * STORAGE_BLOCK_SIZE, b));
+        }
+        for (uint32_t lba = 0; lba < blocks; lba++) {
+            ASSERT_OK(storage_read_block(storage, (uint64_t)lba * STORAGE_BLOCK_SIZE, b));
+            expect_block(lba, 0x33, b);
+        }
+        ASSERT_OK(storage_delete(storage));
+        teardown_sandbox();
+    }
+}
+
+// An export outlives its storage, but not the reopening of its files.
+TEST(storage_export_view_fails_once_the_files_are_reopened) {
+    setup_sandbox();
+    storage_config_t config = make_config(NULL, DELTA_FILE, JOURNAL_FILE, TEST_BLOCKS);
+    storage_t *storage = NULL;
+    ASSERT_OK(storage_new(&config, &storage));
+    storage_export_view_t *v = storage_export_view_begin(storage);
+    ASSERT_TRUE(v != NULL);
+    ASSERT_OK(storage_delete(storage));
+    size_t got = 0;
+    ASSERT_EQ_INT(STATUS_OK, storage_export_view_write(v, &got, null_write_cb, NULL, NULL));
+    ASSERT_OK(storage_new(&config, &storage));
+    ASSERT_EQ_INT(STATUS_E_IO, storage_export_view_write(v, &got, null_write_cb, NULL, NULL));
+    storage_export_view_end(v);
+    ASSERT_OK(storage_delete(storage));
+    teardown_sandbox();
+}
+
 int main(void) {
     RUN(storage_invalid_arguments);
     RUN(storage_basic_read_write);
@@ -1746,6 +1825,8 @@ int main(void) {
     RUN(storage_write_runs_read_back);
     RUN(storage_read_view_sees_the_delta_without_locking);
     RUN(storage_read_view_follows_moved_blocks);
+    RUN(storage_export_view_is_one_moment_of_a_disk_in_use);
+    RUN(storage_export_view_fails_once_the_files_are_reopened);
 #if defined(RLIMIT_FSIZE) && !defined(__EMSCRIPTEN__)
     RUN(storage_write_run_failure_is_reported_and_kept);
 #endif

@@ -99,6 +99,8 @@ export function applyRecorderEvent(d: Record<string, unknown>): void {
       const was = recorder.active;
       recorder.active = false;
       recorder.suspended = false;
+      // Files that could not be begun do not count, and are gone
+      recorder.paths = recorder.paths.slice(0, num(d.segment));
       if (was) onFinished?.([...recorder.paths], recorder.error);
       break;
     }

@@ -2,6 +2,9 @@
 local d = "../../data/systems/System_2_0_1.dsk"
 assert(files.identify(d).opens, "the MFS floppy is recognised as a disk")
 assert(files.identify(d).floppy == "gcr400", "it is a 400K floppy")
+assert(files.identify(d).boot_blocks, "a System floppy has boot blocks")
+assert(files.create(F"${vars.WORK_DIR}/blank.img", "floppy", "400K"), "make a blank floppy")
+assert(not files.identify(F"${vars.WORK_DIR}/blank.img").boot_blocks, "a blank floppy has none")
 local names = ""
 for _, e in ipairs(files.list(F"${d}/partition1")) do
     names = F"${names}|${e.name}"

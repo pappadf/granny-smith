@@ -279,6 +279,56 @@ static image_mount_t *find_free_slot(void) {
 
 // ---- Mounting -------------------------------------------------------------
 
+// Another mount of `path` goes now if nothing holds it, else it is marked
+// stale (its last handle to close drops it).
+static void mount_replace(const char *path) {
+    image_mount_t *old = find_mount_by_path(path);
+    if (old && !old->unmounting) {
+        if (old->refcount == 0)
+            mount_destroy(old);
+        else
+            old->stale = true;
+    }
+}
+
+// Record the namespace `ns` (owned: closed on failure) as the mount of `path`
+// under `key`; `fmt` names it when it is neither a disk nor an archive.
+static int mount_add(const char *path, const char *key, ns_t *ns, const char *fmt, image_mount_t **out_mount) {
+    image_mount_t *m = find_free_slot();
+    if (!m) {
+        ns_close(ns);
+        return -ENOSPC;
+    }
+    char *k = gs_strdup(key), *p = gs_strdup(path);
+    if (!k || !p) {
+        free(k);
+        free(p);
+        ns_close(ns);
+        return -ENOMEM;
+    }
+    // What listings call it: a disk's partitioning, else the format.
+    const char *kind = ns_disk_kind(ns);
+    uint32_t n_root = 0;
+    ns_dirent_t *root = NULL;
+    int count = 0;
+    if (ns_list(ns, "", &root, &count) == 0)
+        n_root = (uint32_t)count;
+    free(root);
+    vfs_lock();
+    memset(m, 0, sizeof(*m));
+    m->in_use = true;
+    m->key = k;
+    m->path = p;
+    m->ns = ns;
+    m->format = kind ? kind : (ns_archive_format(ns) ? ns_archive_format(ns) : fmt);
+    m->n_root = n_root;
+    m->serial = s_next_serial++;
+    m->used = ++s_use_clock;
+    vfs_unlock();
+    *out_mount = m;
+    return 0;
+}
+
 static int image_vfs_acquire_mount_source_unlocked(const char *path, source_t *data, source_t *rsrc,
                                                    image_mount_t **out_mount);
 
@@ -331,58 +381,48 @@ static int image_vfs_acquire_mount_source_unlocked(const char *path, source_t *d
     // carries size and mtime): the old mount goes now if nothing holds it,
     // else it is marked stale -- its open handles keep reading what they
     // opened, nothing new finds it, and the last handle to close drops it.
-    image_mount_t *old = find_mount_by_path(path);
-    if (old && !old->unmounting) {
-        if (old->refcount == 0)
-            mount_destroy(old);
-        else
-            old->stale = true;
-    }
+    mount_replace(path);
 
     int err = 0;
     const char *fmt = NULL;
     ns_t *ns = format_open_namespace(data, rsrc, &fmt, &err);
     if (!ns)
         return err ? err : -ENOTDIR;
-    m = find_free_slot();
-    if (!m) {
-        ns_close(ns);
-        return -ENOSPC;
-    }
-    char *k = gs_strdup(key), *p = gs_strdup(path);
-    if (!k || !p) {
-        free(k);
-        free(p);
-        ns_close(ns);
-        return -ENOMEM;
-    }
-    // What listings call it: a disk's partitioning, else the format.
-    const char *kind = ns_disk_kind(ns);
-    uint32_t n_root = 0;
-    ns_dirent_t *root = NULL;
-    int count = 0;
-    if (ns_list(ns, "", &root, &count) == 0)
-        n_root = (uint32_t)count;
-    free(root);
-    vfs_lock();
-    memset(m, 0, sizeof(*m));
-    m->in_use = true;
-    m->key = k;
-    m->path = p;
-    m->ns = ns;
-    m->format = kind ? kind : (ns_archive_format(ns) ? ns_archive_format(ns) : fmt);
-    m->n_root = n_root;
-    m->serial = s_next_serial++;
-    m->used = ++s_use_clock;
-    vfs_unlock();
-    *out_mount = m;
-    return 0;
+    return mount_add(path, key, ns, fmt, out_mount);
 }
 
 // image_vfs_acquire_mount_source, under the VFS lock.
 int image_vfs_acquire_mount_source(const char *path, source_t *data, source_t *rsrc, image_mount_t **out_mount) {
     vfs_lock();
     int r = image_vfs_acquire_mount_source_unlocked(path, data, rsrc, out_mount);
+    vfs_unlock();
+    return r;
+}
+
+static int image_vfs_acquire_host_forks_unlocked(const char *host_path, image_mount_t **out_mount) {
+    source_t *rsrc = source_open_host_path(host_path, GS_FORK_RSRC, NULL);
+    if (!rsrc)
+        return -ENOTDIR;
+    // The fork's key names its companion file with its size and mtime
+    char *key = str_printf("%s#file", source_key(rsrc));
+    image_mount_t *m = key ? find_mount_by_key(key) : NULL;
+    int rc = key ? 0 : -ENOMEM;
+    if (m) {
+        m->used = ++s_use_clock;
+        *out_mount = m;
+    } else if (key) {
+        mount_replace(host_path);
+        ns_t *ns = ns_open_host_forks(host_path, rsrc);
+        rc = ns ? mount_add(host_path, key, ns, "file", out_mount) : -ENOMEM;
+    }
+    free(key);
+    source_release(rsrc);
+    return rc;
+}
+
+int image_vfs_acquire_host_forks(const char *host_path, image_mount_t **out_mount) {
+    vfs_lock();
+    int r = image_vfs_acquire_host_forks_unlocked(host_path, out_mount);
     vfs_unlock();
     return r;
 }

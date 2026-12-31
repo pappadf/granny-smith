@@ -272,7 +272,7 @@ describe('bus/media: one attach helper over the core verbs', () => {
       /1\.4 MB disk; this drive reads 400K and 800K disks: not stored/,
     );
     expect(await noDriveFor('cdrom', '/x.iso')).toMatch(/no CD-ROM drive: not stored/);
-    expect(await noDriveFor('hd', '/x.img')).toMatch(/takes no new hard disk: not stored/);
+    expect(await noDriveFor('hd', '/x.img')).toMatch(/has no free place for one: not stored/);
     expect(await noDriveFor('rom', '/x.rom')).toBeNull();
   });
 

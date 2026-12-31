@@ -75,9 +75,11 @@
   $effect(() => {
     if (!view) return;
     const el = view;
+    // With the scrollbars' room: a fit that makes them appear must not
+    // measure less area and fit again.
     const measure = () => {
-      viewW = el.clientWidth;
-      viewH = el.clientHeight;
+      viewW = el.offsetWidth;
+      viewH = el.offsetHeight;
     };
     measure();
     if (typeof ResizeObserver === 'undefined') return;

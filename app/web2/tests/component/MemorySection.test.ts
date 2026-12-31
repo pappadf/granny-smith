@@ -20,10 +20,14 @@ vi.mock('@/bus/debug', () => ({
     },
   ),
 }));
-// The row labels ask the core for translations; answer "unknown".
+// The row labels ask the core for translations; answer "unknown" unless a
+// test wants them.
+let translated = false;
 vi.mock('@/bus/mmu', () => ({
-  translateMany: vi.fn(async () => ({})),
-  addrLabel: (addr: number) => `$${addr.toString(16)}`,
+  translateMany: vi.fn(async (addrs: number[]) =>
+    Object.fromEntries(translated ? addrs.map((a) => [a, 'yes']) : []),
+  ),
+  addrLabel: (addr: number, t?: unknown) => `$${addr.toString(16)}${t ? ' translated' : ''}`,
 }));
 
 beforeEach(() => {
@@ -52,6 +56,21 @@ describe('MemorySection', () => {
     await waitFor(() => {
       expect(container.querySelectorAll('.mem-row').length).toBe(8);
     });
+  });
+
+  it('labels the upper half of the address space with its translation too', async () => {
+    translated = true;
+    debug.memoryAddress = 0x7ffffff0;
+    try {
+      const { container } = render(MemorySection);
+      await waitFor(() => {
+        const rows = Array.from(container.querySelectorAll('.mem-row'));
+        expect(rows[0].textContent).toContain('$7ffffff0 translated');
+        expect(rows[1].textContent).toContain('$80000000 translated');
+      });
+    } finally {
+      translated = false;
+    }
   });
 
   it('the Mode toggle passes the space to the core', async () => {

@@ -165,6 +165,9 @@ bool card_slots_rom(struct config *cfg, int slot, const uint8_t **data, size_t *
 // configuration connected it to (its seat's `connected`), else NULL.
 struct display *card_slots_display(struct config *cfg);
 
+// Whether a card of the machine has the monitor, showing something or not.
+bool card_slots_display_connected(struct config *cfg);
+
 // A power cycle, every card in slot order: its own power_on, or the
 // default -- a card with VRAM comes up as a cold one does (power-on
 // registers, VRAM lost, the raster black) rather than showing the last

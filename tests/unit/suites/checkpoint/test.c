@@ -906,6 +906,53 @@ TEST(a_missing_or_repeated_part_is_an_error) {
 // The description and the files come before the first part, are found by
 // the header and by content id, and are bounded like everything else off
 // disk.
+// === A saved file's contents ===================================================
+//
+// The header's CRC covers everything after it, the sizes the writer patches in
+// behind itself included: an embedded stream's, and a block's encoded in
+// several pieces.
+TEST(damaged_contents_are_refused) {
+    enum { BIG = 5 * 1024 * 1024 };
+    uint8_t *big = calloc(1, BIG);
+    ASSERT_TRUE(big != NULL);
+    for (int i = 0; i < BIG; i += 4096)
+        big[i] = (uint8_t)(i >> 12);
+    cp_unlink();
+    checkpoint_t *cp = checkpoint_open_write(CP_PATH, CHECKPOINT_KIND_CONSOLIDATED);
+    ASSERT_TRUE(cp != NULL);
+    checkpoint_embedded_begin(cp, "medium");
+    uint32_t a = BLOCK_A;
+    system_write_checkpoint_data(cp, &a, sizeof a);
+    checkpoint_embedded_end(cp);
+    uint64_t patches = checkpoint_write_patch_count();
+    checkpoint_part_begin(cp, "ram");
+    system_write_checkpoint_data(cp, big, BIG, "ram");
+    system_write_checkpoint_data(cp, &a, sizeof a, "a");
+    ASSERT_TRUE(checkpoint_write_patch_count() > patches);
+    ASSERT_TRUE(checkpoint_close(cp));
+
+    cp = checkpoint_open_read(CP_PATH);
+    ASSERT_TRUE(cp != NULL);
+    ASSERT_TRUE(checkpoint_validate_records(cp));
+    checkpoint_close(cp);
+
+    // One bit in the last block's payload, ahead of the index's one entry:
+    // the framing is whole
+    FILE *f = fopen(CP_PATH, "r+b");
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ_INT(fseek(f, -(64 + 8 + 8 + 4 + 4) - 1, SEEK_END), 0);
+    int c = fgetc(f);
+    ASSERT_EQ_INT(fseek(f, -1, SEEK_CUR), 0);
+    fputc(c ^ 0x10, f);
+    fclose(f);
+    cp = checkpoint_open_read(CP_PATH);
+    ASSERT_TRUE(cp != NULL);
+    ASSERT_TRUE(!checkpoint_validate_records(cp));
+    checkpoint_close(cp);
+    cp_unlink();
+    free(big);
+}
+
 // === Seeks, reading and writing ===============================================
 //
 // A consolidated checkpoint carries a disk as one record per 512-byte block,
@@ -1178,6 +1225,7 @@ int main(void) {
     RUN(a_part_bounds_its_reads);
     RUN(a_part_left_partly_unread_is_an_error);
     RUN(a_missing_or_repeated_part_is_an_error);
+    RUN(damaged_contents_are_refused);
     RUN(record_walk_does_not_seek_per_record);
     RUN(description_and_files_round_trip_and_are_bounded);
     RUN(matching_tags_round_trip);

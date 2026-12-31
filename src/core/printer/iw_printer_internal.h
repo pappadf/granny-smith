@@ -78,6 +78,7 @@ typedef struct {
     uint64_t dropped; // bytes lost to a full buffer
     uint32_t buffer_peak; // the most bytes waiting at once, since the last job began
     char title[PRINTER_TITLE_MAX + 1]; // the current (or last) job's title
+    uint32_t title_votes; // how far ahead that name is (job_retitle)
     int64_t drain_credit_ns; // print time available (negative: still printing what was taken)
     double drain_last_ns; // guest time the credit was last brought up to date
 } iw_job_state_t;

@@ -11,10 +11,12 @@
   import { layout } from '@/state/layout.svelte';
   import { appConsole, type Console } from '@/state/console.svelte';
   import {
+    chunkEntries,
     commandsText,
     entryById,
     jobOutputText,
     normalisePaste,
+    type ConsoleChunk,
     type ConsoleEntry,
   } from '@/lib/consoleModel';
   import { openContextMenu, type ContextMenuItem } from '@/components/common/ContextMenu.svelte';
@@ -35,6 +37,12 @@
   let { console: con = appConsole, autofocus = true }: { console?: Console; autofocus?: boolean } =
     $props();
   const consoleState = $derived(con.state);
+  // The entries as drawn: in chunks, of which a flush redraws the changed ones
+  let lastChunks: ConsoleChunk[] = [];
+  const chunks = $derived.by(() => {
+    lastChunks = chunkEntries(consoleState.entries, lastChunks);
+    return lastChunks;
+  });
 
   let outputEl = $state<HTMLDivElement | null>(null);
   let inputHost = $state<HTMLDivElement | null>(null);
@@ -301,24 +309,30 @@
     role="log"
     aria-live="polite"
   >
-    {#each consoleState.entries as e (e.id)}
-      <div
-        class="entry {e.kind}"
-        class:find-hit={find.hitSet.has(e.id)}
-        class:find-current={find.current === e.id}
-        data-id={e.id}
-      >
-        {#if e.kind === 'value' && e.json !== undefined}
-          <ValueTree value={e.json} text={e.text} onlink={onObjectLink}>
-            {#snippet label(t)}{@render marked(t)}{/snippet}
-          </ValueTree>
-        {:else if e.kind === 'command' && e.spans && !find.active}
-          {#each highlightParts(e.text, e.spans) as p, i (i)}{#if p.cls}<span class="hl-{p.cls}">
-                {p.text}
-              </span>{:else}{p.text}{/if}{/each}
-        {:else}
-          {@render marked(e.text)}
-        {/if}
+    {#each chunks as chunk (chunk.key)}
+      <div class="chunk">
+        {#each chunk.entries as e (e.id)}
+          <div
+            class="entry {e.kind}"
+            class:find-hit={find.hitSet.has(e.id)}
+            class:find-current={find.current === e.id}
+            data-id={e.id}
+          >
+            {#if e.kind === 'value' && e.json !== undefined}
+              <ValueTree value={e.json} text={e.text} onlink={onObjectLink}>
+                {#snippet label(t)}{@render marked(t)}{/snippet}
+              </ValueTree>
+            {:else if e.kind === 'command' && e.spans && !find.active}
+              {#each highlightParts(e.text, e.spans) as p, i (i)}{#if p.cls}<span
+                    class="hl-{p.cls}"
+                  >
+                    {p.text}
+                  </span>{:else}{p.text}{/if}{/each}
+            {:else}
+              {@render marked(e.text)}
+            {/if}
+          </div>
+        {/each}
       </div>
     {/each}
     {#if progressText}
@@ -368,9 +382,11 @@
   .entry {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    /* Off-screen entries skip layout and paint: 5 000 of them stay cheap. */
+  }
+  /* Off-screen chunks skip layout and paint: 5 000 entries stay cheap. */
+  .chunk {
     content-visibility: auto;
-    contain-intrinsic-size: auto 1.4em;
+    contain-intrinsic-size: auto 140em;
   }
   .entry.command::before {
     content: '› ';

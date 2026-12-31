@@ -7,7 +7,13 @@
 import type { RecordingInfo } from './recdec';
 import type { AudioCodec } from './probe';
 
-// One recording to export: the .mkv, the .mp4 to write, and the scratch
+// The .mp4 written for a recording: its name with the extension replaced.
+export function mp4PathFor(path: string): string {
+  return /\.mkv$/i.test(path) ? path.replace(/\.mkv$/i, '.mp4') : `${path}.mp4`;
+}
+
+// One recording to export: the .mkv, the .mp4 to write (numbered when there
+// is one of that name: the worker says which in its output), and the scratch
 // file the samples wait in.
 export interface ExportJob {
   src: string;
@@ -28,6 +34,8 @@ export interface ExportFileInfo {
   path: string;
   info?: RecordingInfo;
   error?: string;
+  // The .mp4 an export would write now
+  dst?: string;
   sizes: ExportSizeOption[];
   // The audio it would be encoded as; null for video only (no encoder, or
   // no sound in the recording).

@@ -589,7 +589,11 @@ static atp_request_handle_t *atp_match_request(atalk_conn_t *c, const ddp_header
             continue;
         if (req->src_socket != ddp->dst_socket)
             continue;
-        if (req->dest.socket != ddp->src_socket || req->dest.node != ddp->llap.src || req->dest.net != ddp->src_net)
+        if (req->dest.socket != ddp->src_socket || req->dest.node != ddp->llap.src)
+            continue;
+        // A request to network 0 ("this network") is answered from the
+        // network's real number on EtherTalk
+        if (req->dest.net != 0 && req->dest.net != ddp->src_net)
             continue;
         return req;
     }

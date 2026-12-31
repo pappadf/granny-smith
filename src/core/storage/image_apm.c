@@ -158,6 +158,10 @@ apm_table_t *image_apm_parse_buffer(const uint8_t *buf, size_t buf_size, const c
     return table;
 }
 
+bool apm_partition_boots_powerpc(const apm_partition_t *p) {
+    return p->boot_size > 0 && strcasecmp(p->processor, "powerpc") == 0;
+}
+
 void image_apm_free(apm_table_t *table) {
     if (!table)
         return;

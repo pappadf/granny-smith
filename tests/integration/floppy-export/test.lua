@@ -35,4 +35,25 @@ machine.floppy.drive[0].insert(F"${vars.WORK_DIR}/disk.moof")
 assert(machine.floppy.drive[0].format == "gcr800", "MOOF export did not mount as 800K")
 assert(machine.floppy.drive[0].image.export(F"${vars.WORK_DIR}/disk-from-moof.img"), "raw export of the MOOF returned false")
 assert(files.path_compare("../../data/systems/System_6_0_5.dsk", F"${vars.WORK_DIR}/disk-from-moof.img") == -1, "MOOF round trip differs from the source")
+
+-- export_name says what an export writes: the source's name where that does,
+-- a DiskCopy name for a disk with tags, never a wrapper's ending.
+machine.floppy.drive[0].eject()
+files.mkdir(F"${vars.WORK_DIR}/names")
+for _, c in ipairs{
+    {"disk.moof", "disk.moof", "disk.moof"},
+    {"disk.dc42", "disk.image", "disk.image"},
+    {"disk.dc42", "Tagged.dsk", "Tagged.dc42"},
+    {"disk.img", "Plain.dsk", "Plain.dsk"},
+    {"disk.img", "Plain", "Plain.img"},
+    {"disk.img", "Plain.img.bin", "Plain.img"},
+} do
+    local from, name, want = c[1], c[2], c[3]
+    local path = F"${vars.WORK_DIR}/names/${name}"
+    files.cp(F"${vars.WORK_DIR}/${from}", path)
+    machine.floppy.drive[0].insert(path)
+    local got = machine.floppy.drive[0].image.export_name
+    machine.floppy.drive[0].eject()
+    assert(got == want, F"${name} would be exported as ${got}, not ${want}")
+end
 quit()

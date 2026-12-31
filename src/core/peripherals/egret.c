@@ -108,7 +108,7 @@ static void egret_finish_tx(egret_t *eg) {
     adb_mcu_send_progress(&eg->mcu); // the only exit from SENDING
     eg->mcu.state = ADB_MCU_IDLE;
     egret_set_xcvr(eg, true);
-    adb_mcu_service(&eg->mcu); // the link to the host is free
+    adb_mcu_service(&eg->mcu); // the link is free, unless the host has yet to drop sysSes
 }
 
 // Advance to and push the next response byte, or finish if none remain.
@@ -122,9 +122,13 @@ static void egret_advance_tx(egret_t *eg) {
 
 // === The engine's hooks (adb_mcu_ops_t) ========================================
 
-// Send an unsolicited packet (tick/autopoll) iff the bus is idle.
+// Send an unsolicited packet (tick/autopoll) iff the bus is idle and the host
+// has closed the last session.  A host may drop viaFull for the last byte
+// before it drops sysSes, in two writes: an attention byte sent in between
+// would be cut off by the sysSes edge that belongs to the packet before.
 static bool egret_link_free(void *chip) {
-    return ((egret_t *)chip)->mcu.state == ADB_MCU_IDLE;
+    const egret_t *eg = (const egret_t *)chip;
+    return eg->mcu.state == ADB_MCU_IDLE && !(eg->last_pb & PB_SYSSES);
 }
 
 // The attention byte goes out at once: the host's ifSR is Egret's to set.
@@ -209,6 +213,9 @@ void egret_via1_pb_input(egret_t *eg, uint8_t port_b) {
             // Host is starting a command packet.
             eg->mcu.state = ADB_MCU_RECEIVING;
             eg->mcu.rx_len = 0;
+        } else if (sys_fall) {
+            // The host closes the session of a packet already sent: the link is free.
+            adb_mcu_service(&eg->mcu);
         }
         break;
 

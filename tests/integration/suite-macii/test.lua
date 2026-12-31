@@ -88,9 +88,7 @@ row{label = "macii-generic-71-hd", model = "macii", rom_rev = "v2", hd = hd_71, 
 row{label = "macii-v1-generic-608-fd", model = "macii", rom_rev = "v1", fd = ssw_608, system = "6.0.8",
     feature = "fd-boot iwm 800k-gcr amu v1-rom generic-vrom about", card = "mac_ii_video_card_generic",
     boot = {config = GENERIC}, check = generic_check("macii-v1-generic-608-fd"),
-    -- the System heap holds the generic driver, not Apple's: 1K moves
-    -- from the Finder's figure to the System's
-    finder = "goldens/macii-v1-608-fd-finder.png", about = "goldens/macii-v1-generic-608-fd-about.png"}
+    finder = "goldens/macii-v1-608-fd-finder.png", about = "goldens/macii-v1-608-fd-about.png"}
 
 -- The MC68851 in the PMMU socket: the ROM finds it and programs it for the
 -- 24-bit map; SwapMMUMode turns it off for 32-bit mode.
@@ -109,6 +107,18 @@ row{label = "maciifdhd-71-fd", model = "maciifdhd", rom_rev = "universal", fd = 
 row{label = "maciifdhd-608-hd", model = "maciifdhd", rom_rev = "universal", hd = hd_608, system = "6.0.8",
     feature = "hd-boot scsi amu about",
     finder = "goldens/maciifdhd-608-hd-finder.png", about = "goldens/maciifdhd-608-hd-about.png"}
+
+-- ---- macii-restart, maciipmmu-restart -----------------------------------------
+-- Special > Restart: the guest's RESET puts the 24-bit address unit (the AMU,
+-- the MC68851) back to 32-bit addresses, where the ROM's memory test expects
+-- RAM at $800000 and up.
+for _, t in ipairs{{"macii-restart", "macii"}, {"maciipmmu-restart", "macii_pmmu"}} do
+    local label, model = t[1], t[2]
+    mac.row(label, function()
+        mac.boot_finder(fill{label = label, model = model, rom_rev = "v2", hd = hd_71})
+        mac.guest_restart(label, 215, 124)
+    end)
+end
 
 -- ---- macii-checkpoint -------------------------------------------------------
 -- The AMU's mode is not saved: a restore re-derives it from VIA2's restored

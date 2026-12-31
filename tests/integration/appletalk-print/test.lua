@@ -78,22 +78,26 @@ machine.input.mouse.click(false)
 mac.wait_mouse_taken(100000000)
 machine.scheduler.run(40000000)
 
--- File -> Print Directory...
-machine.input.mouse.move(53, 10)
-machine.scheduler.run(2000000)
-machine.input.mouse.click(true)
-machine.scheduler.run(4000000)
-machine.input.mouse.move(100, 203)
-machine.scheduler.run(4000000)
-machine.input.mouse.click(false)
-machine.scheduler.run(60000000)
+-- File -> Print Directory..., then the Print button
+local function press_print()
+    machine.input.mouse.move(53, 10)
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(true)
+    machine.scheduler.run(4000000)
+    machine.input.mouse.move(100, 203)
+    machine.scheduler.run(4000000)
+    machine.input.mouse.click(false)
+    machine.scheduler.run(60000000)
 
--- Print button
-machine.input.mouse.move(452, 45)
-machine.scheduler.run(2000000)
-machine.input.mouse.click(true)
-machine.input.mouse.click(false)
-mac.wait_mouse_taken(100000000)
+    -- Print button
+    machine.input.mouse.move(452, 45)
+    machine.scheduler.run(2000000)
+    machine.input.mouse.click(true)
+    machine.input.mouse.click(false)
+    mac.wait_mouse_taken(100000000)
+end
+
+press_print()
 
 -- Let the job stream, run, and finish; the driver splits it into query jobs
 -- (PatchPrep, font list) and the document.  Poll until a document lands.
@@ -113,6 +117,30 @@ assert(appletalk.printer.status == "status: idle", "the printer is not idle afte
 assert(appletalk.printer.stats.jobs >= 1, "the finished job was not counted")
 assert(appletalk.printer.stats.aborts == 0, "a job was counted as cut off")
 assert(appletalk.printer.stats.bytes > 1000, "the job's PostScript was not counted")
+
+-- A checkpoint saved in the middle of a job.  The printer is not in it, so
+-- after the load nothing reads the rest of the job; the printer closes the
+-- connection, and the Finder says that the directory could not be printed.
+-- Return dismisses that, and the next print goes through -- which it cannot
+-- while the driver still waits on the old connection.
+local before = appletalk.printer.stats.bytes
+press_print()
+for _ = 1, 4000 do
+    if appletalk.printer.stats.bytes > before then break end
+    machine.scheduler.run(20000)
+end
+assert(appletalk.printer.stats.bytes > before, "the second job did not start")
+assert(appletalk.printer.status ~= "status: idle", "the second job is over before the checkpoint")
+local documents = appletalk.printer.documents
+checkpoint.save(F"${vars.WORK_DIR}/printing.checkpoint")
+checkpoint.load(F"${vars.WORK_DIR}/printing.checkpoint")
+machine.scheduler.run(300000000)
+assert(appletalk.printer.documents == documents, "the interrupted job printed")
+machine.input.keyboard.press("return")
+machine.scheduler.run(60000000)
+press_print()
+machine.scheduler.run(600000000)
+assert(appletalk.printer.documents == documents + 1, "no print after a load in the middle of a job")
 
 echo("done")
 quit()

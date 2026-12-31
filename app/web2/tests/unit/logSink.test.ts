@@ -30,9 +30,9 @@ describe('log print events (S1018-04)', () => {
     routeLogPrint('[via] 9 one\n');
     routeLogPrint('[via] 9 two\nthree\n');
     expect(push.mock.calls.map((c) => c[0])).toEqual([
-      { kind: 'print', line: '[via] 9 one' },
-      { kind: 'print', line: '[via] 9 two' },
-      { kind: 'print', line: 'three' },
+      { kind: 'print', line: '[via] 9 one', log: true },
+      { kind: 'print', line: '[via] 9 two', log: true },
+      { kind: 'print', line: 'three', log: true },
     ]);
     push.mockRestore();
   });

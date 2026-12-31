@@ -7,16 +7,28 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import WelcomeConfigSlide from '@/components/display/WelcomeConfigSlide.svelte';
 import { machine } from '@/state/machine.svelte';
 import { setWelcomeSlide } from '@/state/layout.svelte';
-import { _resetForTests } from '@/state/toasts.svelte';
+import { bumpImagesRevision } from '@/state/images.svelte';
+import { _resetForTests, toasts } from '@/state/toasts.svelte';
 import { setOpfsBackend } from '@/bus/opfs';
 import { MockOpfs } from '../helpers/mockOpfs';
 
-const pick = vi.hoisted(() => ({ result: null as string | null, calls: 0 }));
+const pick = vi.hoisted(() => ({
+  result: null as string | null,
+  calls: 0,
+  floppy: '', // files.identify's layout of the picked file
+  wait: null as Promise<void> | null, // the load, while it runs
+}));
 let opfs: MockOpfs;
 
 vi.mock('@/bus/upload', () => ({
-  pickAndUploadAs: async () => {
+  pickAndUploadAs: async (
+    _category: string,
+    _accept: string,
+    opts: { onPicked?: (name: string) => void },
+  ) => {
     pick.calls++;
+    if (pick.result) opts.onPicked?.(pick.result.split('/').pop()!);
+    await pick.wait;
     if (pick.result) opfs.addFile(pick.result, 40 << 20);
     return pick.result;
   },
@@ -42,6 +54,7 @@ vi.mock('@/bus/emulator', async (importOriginal) => {
           };
         return null;
       }
+      if (path === 'files.identify') return { opens: true, floppy: pick.floppy, fits: ['hd'] };
       if (path === 'catalog.profile') {
         const { tree } = await import('../helpers/configTree');
         return tree('plus');
@@ -58,6 +71,8 @@ beforeEach(() => {
   machine.status = 'no-machine';
   pick.result = null;
   pick.calls = 0;
+  pick.floppy = '';
+  pick.wait = null;
   setWelcomeSlide('configuration');
 });
 
@@ -100,5 +115,45 @@ describe('WelcomeConfigSlide upload', () => {
     choose(sel, 'Load image...');
     await waitFor(() => expect(pick.calls).toBe(1));
     await waitFor(() => expect(hdValue(container)).toBe('hd2.img'));
+  });
+
+  it('Start waits for a disk that is still loading, and the menu names it', async () => {
+    const { container } = render(WelcomeConfigSlide);
+    const sel = await hdSelect(container);
+    let done = () => {};
+    pick.wait = new Promise((r) => (done = r));
+    pick.result = '/opfs/images/hd/uploaded.img';
+    const startButton = container.querySelector('.primary-button') as HTMLButtonElement;
+    expect(startButton.disabled).toBe(false);
+    choose(sel, 'Load image...');
+    await waitFor(() => expect(startButton.disabled).toBe(true));
+    expect(sel.selectedOptions[0].textContent?.trim()).toBe('Loading uploaded.img…');
+    done();
+    await waitFor(() => expect(hdValue(container)).toBe('uploaded.img'));
+    await waitFor(() => expect(startButton.disabled).toBe(false));
+  });
+
+  it('a floppy the drive cannot read is refused when picked, and the pick kept', async () => {
+    const { container } = render(WelcomeConfigSlide);
+    await hdSelect(container);
+    const fd = () => container.querySelector('#cfg-fd0') as HTMLSelectElement;
+    pick.result = '/opfs/images/fd/hd-floppy.img';
+    pick.floppy = 'mfm1440';
+    choose(fd(), 'Load image...');
+    await waitFor(() => expect(toasts.active.length).toBe(1));
+    expect(toasts.active[0].msg).toMatch(
+      /^'hd-floppy.img' is a 1.4 MB disk; this drive reads 400K and 800K disks/,
+    );
+    expect(fd().value).toBe('(no disk)');
+  });
+
+  it('an image deleted while the form is open is chosen no more', async () => {
+    const { container } = render(WelcomeConfigSlide);
+    choose(await hdSelect(container), 'hd2.img');
+    await waitFor(() => expect(hdValue(container)).toBe('hd2.img'));
+    const scan = opfs.scanImages.bind(opfs);
+    opfs.scanImages = async (cat) => (await scan(cat)).filter((e) => e.name !== 'hd2.img');
+    bumpImagesRevision();
+    await waitFor(() => expect(hdValue(container)).toBe('Choose image…'));
   });
 });

@@ -3,6 +3,7 @@
 // panel menu).  The power button sits next to Run/Pause, so a slip of the
 // mouse would end the session outright.  It always asks: Shut
 // down discards the machine's work, so there is no "Don't ask again".
+// Loading a checkpoint over a live machine discards it as well, and asks too.
 
 import { askConfirm } from './dialogs.svelte';
 import { machine } from './machine.svelte';
@@ -24,6 +25,20 @@ export async function confirmPowerAction(action: PowerAction): Promise<boolean> 
       ? `Shut down ${name}? Its automatic checkpoint is discarded, with everything it wrote to its disks, so it cannot be resumed. To keep it, use Save State or Create Checkpoint first.`
       : `Restart ${name}? Anything not saved in the guest is lost.`,
     confirmText: shutdown ? 'Shut Down' : 'Restart',
+    danger: true,
+  });
+}
+
+// Resolve true when the checkpoint named `label` may be loaded: confirmed, or
+// no live machine to replace.  The load takes the live machine's place, its
+// automatic checkpoint included: the next autosave is the loaded machine's.
+export async function confirmLoadCheckpoint(label: string): Promise<boolean> {
+  if (machine.status !== 'running' && machine.status !== 'paused') return true;
+  const name = machine.model ?? 'the machine';
+  return askConfirm({
+    title: 'Load Checkpoint',
+    message: `Load '${label}' in place of ${name}? The Mac that is on now is discarded, with its automatic checkpoint and everything it wrote to its disks. To keep it, use Save State or Create Checkpoint first.`,
+    confirmText: 'Load',
     danger: true,
   });
 }

@@ -255,16 +255,17 @@ block, and closes the muxer (Cues, sizes, Duration); `recorder.stop`
 returns once the recorder thread has done so. A write that fails (a full
 disk) finalises what exists and marks the coder failed; the emulator thread
 notices at the next frame-unit, ends the recording, and emits `error` then
-`stopped`. Inline, a file that cannot be opened fails `recorder.start`
-itself.
+`stopped`; a file that could not take even its header is removed and not
+counted in the event's `segment`. Inline, a file that cannot be opened
+fails `recorder.start` itself.
 
 ### 3.7 The container
 
 - **Layout.** The EBML header (DocType `matroska`); a Segment whose size
   is written as unknown and patched at close; a 64-byte Void that close
   overwrites with a SeekHead (Info, Tracks, Cues); Info (TimestampScale
-  1 ms, the muxing and writing app, an 11-byte Void that close turns into
-  the Duration); Tracks — video `V_MS/VFW/FOURCC` with a
+  1 ms, the muxing and writing app, an 11-byte Void that the first
+  cluster turns into the Duration, updated with every one after it); Tracks — video `V_MS/VFW/FOURCC` with a
   `BITMAPINFOHEADER` CodecPrivate (FourCC `ZMBV`), `DefaultDuration` the
   frame period, pixel and display size; audio `A_FLAC` with CodecPrivate
   `fLaC` plus the STREAMINFO block, sampling frequency, channels, bit depth
@@ -284,7 +285,8 @@ itself.
   keyframe, is a second or more after the cluster's start, or follows 1 MB
   of cluster, or would need a relative timestamp the block's 16 bits
   cannot hold. Each cluster that opens on a video keyframe gets a cue. The
-  file is flushed after every cluster, so a crash loses at most the last.
+  file is flushed after every cluster, so a crash or a reload of the page
+  loses at most the last, and the file has its length.
 - **The reader** walks front to back and needs neither SeekHead nor Cues;
   a cluster or other element that runs past the end of the file ends the
   walk, and the file counts as cut. It handles the writer's subset, plus
@@ -352,7 +354,8 @@ browser through WebCodecs, in a worker apart from the emulator
   negative first timestamp, and ends at the sound's own length, so picture
   and sound end together. Samples go to a scratch file in OPFS
   (`/opfs/upload/.scratch/…`) as they are encoded; at the end the final
-  file is written index first (`<name>.mp4` beside the recording), so it
+  file is written index first (`<name>.mp4` beside the recording, or
+  `<name> (2).mp4`, … when that exists: no export replaces another), so it
   streams, and the scratch file is removed.
 - **Segments.** A recording that spans several files exports each to its
   own `.mp4`, one after the other. Cancel closes the encoders and removes

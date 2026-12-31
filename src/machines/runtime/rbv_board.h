@@ -38,6 +38,7 @@ typedef struct rbv_board_spec {
     rbv_board_companion_t companion;
     uint8_t asc_version; // the sound block's version byte (0: the ASC's own)
     bool asc_fifo_only; // a sound block with no wavetable, always draining (the V8's)
+    bool asc_mono; // ... that plays channel A alone
 } rbv_board_spec_t;
 
 // The devices the boards share, built by the engine (machine_build.h), as

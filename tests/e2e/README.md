@@ -89,6 +89,7 @@ tests/e2e/
 │   ├── voodoo2-thread.spec.ts           # Voodoo2 raster on a second Web Worker; LFB/counter fences
 │   ├── voodoo2-webgpu-fallback.spec.ts  # voodoo2_webgpu without WebGPU falls back to the thread backend, and says so
 │   ├── voodoo2-webgpu.spec.ts           # Voodoo2 WebGPU takeover: engagement, exact coverage, fallback
+│   ├── storage-refused.spec.ts         # Browser storage refused to the emulator only: the app starts in memory and says so
 │   └── vrom-offer-ingest.spec.ts        # Mid-session vROM upload is offered to "(auto)"
 │
 ├── gallery/                         # UI gallery screenshots (playwright.gallery.config.ts)

@@ -161,7 +161,6 @@ static const glue_board_t maciifdhd_board = {
 #define GLUE_II_PROFILE_COMMON                                                                                         \
     .freq = 15667200, .address_bits = 32, .ram_default = GLUE_RAM_DEFAULT, .ram_max = GLUE_RAM_MAX,                    \
     .rom_size = 0x040000, /* 256 KB */                                                                                 \
-        .ram_options = iicx_iix_ram_options_kb, /* shared, 5120 included (iicx.c) */                                   \
         .storage = mac_storage_scsi_hd_bay, .default_storage = mac_default_storage_hd0_cd3, .appletalk = true,         \
     .cdrom_drive = &scsi_cd_drive_applecd_sc_plus, .pram = &pram_defaults_mac_ii,                                      \
     .family = &glue_family /* the GLUE family */
@@ -182,6 +181,7 @@ const hw_profile_t machine_iix = {
     .cpu_model = 68030,
     .mmu_kind = MMU_68030_PMMU,
     GLUE_II_PROFILE_COMMON,
+    .ram_options = iicx_iix_ram_options_kb,
 
     .floppy_slots = mac_floppy_slots_2int,
     // No built-in video, as on the IIcx: the screen is the NuBus card in
@@ -192,6 +192,11 @@ const hw_profile_t machine_iix = {
     .nubus_slots = iix_slots,
     .board = &iix_board,
 };
+
+// The Macintosh II's memory sizes: its two 800K ROMs stop in the memory test
+// with 16 MB or more (4 MB SIMMs in bank A), which only the universal ROM of
+// the FDHD upgrade starts with.
+static const uint32_t macii_ram_options_kb[] = {1024, 2048, 4096, 5120, 8192, 0};
 
 // Two internal 800K drives (the second optional), on the IWM.
 static const floppy_slot_t macii_floppy_slots[] = MAC_FLOPPY_PAIR(FLOPPY_800K, "Second internal floppy drive", true);
@@ -215,6 +220,7 @@ const hw_profile_t machine_macii = {
     .cpu_model = 68020,
     .mmu_kind = MMU_NONE, // the AMU is board logic (amu.h), not an MMU the CPU sees
     GLUE_II_PROFILE_COMMON,
+    .ram_options = macii_ram_options_kb,
 
     .floppy_slots = macii_floppy_slots,
     .nubus_slots = macii_slots,
@@ -241,6 +247,7 @@ const hw_profile_t machine_macii_pmmu = {
     .cpu_model = 68020,
     .mmu_kind = MMU_68851,
     GLUE_II_PROFILE_COMMON,
+    .ram_options = macii_ram_options_kb,
 
     .floppy_slots = macii_floppy_slots,
     .nubus_slots = macii_slots,
@@ -265,6 +272,7 @@ const hw_profile_t machine_maciifdhd = {
     .cpu_model = 68020,
     .mmu_kind = MMU_NONE, // the AMU (amu.h)
     GLUE_II_PROFILE_COMMON,
+    .ram_options = iicx_iix_ram_options_kb,
 
     .floppy_slots = mac_floppy_slots_2int,
     .nubus_slots = macii_slots,

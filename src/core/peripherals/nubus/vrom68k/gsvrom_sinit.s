@@ -5,12 +5,13 @@
 | SecondaryInit — family swap (declaration-rom.md sec. 9).  Runs under Slot
 | Manager v1+ with the Toolbox alive.  When 32-bit QuickDraw is present and
 | the boot runs the monitor's 24-bit sResource (spID | GS_SISTER24), swap
-| that for its f32BitMode sister, whose framebuffer is in super-slot space,
+| that for its f32BitMode sister, whose framebuffer has a 32-bit address,
 | and — if this card drives the boot screen — re-point the live GDevice
 | PixMap, the DCE dCtlDevBase, the driver's cached base, and ScrnBase.
 |
-| Only assembled for the personality whose framebuffer has a super-slot
-| address (the GC); split out of gsvrom_init.s so it builds as its own
+| Only assembled for the personalities with frames beyond the 1 MB of
+| standard slot space (the 24AC and the GC), whose SecBases macro gives the
+| new addresses; split out of gsvrom_init.s so it builds as its own
 | fragment (frag_<p>_sinit.bin) the declrom builder splices independently.
 
 	sExecBegin GSSInit,2
@@ -66,6 +67,7 @@ GSSecondaryInit:
 	| the alternate raster of a monitor that has one, disabled, for Monitors
 	moveq	#0,d4                   | spParamData: 0 = enabled
 	bsr	SIInsert
+	.if	GS_ALT_BIT
 	moveq	#3,d0
 	and.b	d3,d0
 	bne.s	SINoAlt
@@ -77,23 +79,11 @@ GSSecondaryInit:
 	move.w	(sp)+,d6
 	eor.b	#GS_ALT_BIT,d3
 SINoAlt:
+	.endif
 	adda.w	#spBlockSize+8,sp
 
-	| D7 = the new device base, the super-slot DRAM; D4 = the framebuffer in
-	| it: the encoders' page, or everyone else's
-	move.l	d5,d0
-	swap	d0
-	lsl.l	#8,d0                   | slot << 24
-	lsl.l	#4,d0                   | slot << 28
-	add.l	#GREG_DRAM,d0
-	move.l	d0,d7
-	add.l	#GREG_FB_ENCODER,d0
-	moveq	#3,d1
-	and.b	d3,d1
-	beq.s	SIPageOk
-	sub.l	#GREG_FB_ENCODER-GREG_FB_PAGE,d0
-SIPageOk:
-	move.l	d0,d4
+	SecBases                        | D7 = the new device base, D4 = the page
+	                                | in it, from D5 = slot and D3 = spID
 
 	| patch the DCE + the driver's cached base
 	tst.w	d6

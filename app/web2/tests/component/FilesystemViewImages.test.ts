@@ -39,6 +39,10 @@ import { setOpfsBackend } from '@/bus/opfs';
 import { MockOpfs } from '../helpers/mockOpfs';
 import type { OpfsEntry } from '@/bus/types';
 import { filesystem, setFsExpanded, clearFsSelection } from '@/state/filesystem.svelte';
+import { pathKey } from '@/lib/treePath';
+import { tick } from 'svelte';
+import { closeContextMenu } from '@/components/common/ContextMenu.svelte';
+import { images } from '@/state/images.svelte';
 import { makeDataTransfer, labels, rowFor } from '../helpers/fsTree';
 import { toasts, _resetForTests as resetToasts } from '@/state/toasts.svelte';
 
@@ -483,6 +487,22 @@ describe('FilesystemView — disk-image descent', () => {
   });
 });
 
+describe('FilesystemView — files added elsewhere', () => {
+  it('shows a file another writer put in an open folder', async () => {
+    let added = false;
+    const list = backend.list.bind(backend);
+    backend.list = async (dir) =>
+      added && dir === '/opfs/extracted'
+        ? [{ name: 'New.txt', path: '/opfs/extracted/New.txt', kind: 'file' }]
+        : list(dir);
+    filesystem.expanded = { '/opfs': true, [pathKey(['/opfs', '/opfs/extracted'])]: true };
+    const { container } = render(FilesystemView);
+    await waitFor(() => expect(labels(container)).toContain('extracted'));
+    added = true;
+    await waitFor(() => expect(labels(container)).toContain('New.txt'), { timeout: 5000 });
+  });
+});
+
 describe('FilesystemView — media inside an image or archive', () => {
   async function menuFor(name: string): Promise<string[]> {
     const { container } = render(FilesystemView);
@@ -492,6 +512,8 @@ describe('FilesystemView — media inside an image or archive', () => {
     await waitFor(() => expect(labels(container)).toContain('partition1'));
     await fireEvent.click(rowFor(container, 'partition1'));
     await waitFor(() => expect(labels(container)).toContain(name));
+    closeContextMenu(); // the last test's
+    await tick();
     await fireEvent.contextMenu(rowFor(container, name));
     await waitFor(() => expect(document.querySelector('.context-menu')).not.toBeNull());
     return Array.from(document.querySelectorAll('.context-menu .item')).map(
@@ -534,6 +556,17 @@ describe('FilesystemView — media inside an image or archive', () => {
     await waitFor(() =>
       expect(mediaMock.mountImage).toHaveBeenCalledWith('hd', '/opfs/disk.img/partition1/HD.img'),
     );
+  });
+
+  it('offers no second drive for a disk that is in one', async () => {
+    core.machineCreated = true;
+    const path = '/opfs/disk.img/partition1/HD.img';
+    images.mounted[path] = { kind: 'hd', bay: 'machine.scsi.bus.device[0]', drive: 0 };
+    try {
+      expect(await menuFor('HD.img')).toEqual(['Save to computer…', 'Save as MacBinary…']);
+    } finally {
+      delete images.mounted[path];
+    }
   });
 
   it('offers only the saves for a file that is no medium', async () => {

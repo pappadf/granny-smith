@@ -650,10 +650,16 @@ static value_t blank_disk(const char *label, const char *kind, uint64_t size, co
     return val_map_finish(m);
 }
 
+// The largest hard disk offered: what a six-byte READ(6)'s 21-bit block
+// address reaches.  Apple HD SC Setup verifies a disk with READ(6), and can't
+// initialise a larger one.
+#define BLANK_HD_MAX_BYTES ((uint64_t)(1u << 21) * 512u)
+
 // The blank hard disks the bus's drives take: the ProFile port's raw
-// 532-byte-block images (the 5 MB ProFile and the 10 MB Widget, their
-// capacities per the Lisa OS installer); every other bus a 512-byte-block
-// image of a catalogue drive (the largest of each label), stored as UDIF.
+// 532-byte-block images of the drives the port reports itself as (the 5 MB
+// and the 10 MB ProFile); every other bus a 512-byte-block image of a
+// catalogue drive (the largest of each label, no larger than
+// BLANK_HD_MAX_BYTES), stored as UDIF.
 static value_t blank_disks_value(const storage_bus_decl_t *b) {
     vlist_t l = {0};
     if (!(b->accepts & STORAGE_DEV_HD))
@@ -661,7 +667,7 @@ static value_t blank_disks_value(const storage_bus_decl_t *b) {
     if (b->kind == STORAGE_KIND_PROFILE) {
         vl_push(&l, blank_disk("5 MB ProFile (9728 blocks)", "profile", 9728u * 512u, "blank_profile_5MB", ".image"));
         vl_push(&l,
-                blank_disk("10 MB Widget (19448 blocks)", "profile", 19448u * 512u, "blank_profile_10MB", ".image"));
+                blank_disk("10 MB ProFile (19456 blocks)", "profile", 19456u * 512u, "blank_profile_10MB", ".image"));
         return vl_finish(&l);
     }
     int n = drive_catalog_count();
@@ -675,11 +681,12 @@ static value_t blank_disks_value(const storage_bus_decl_t *b) {
         }
         if (superseded)
             continue;
-        unsigned mb = (unsigned)((md->size + 512u * 1024u) / (1024u * 1024u));
+        uint64_t size = md->size < BLANK_HD_MAX_BYTES ? md->size : BLANK_HD_MAX_BYTES;
+        unsigned mb = (unsigned)((size + 512u * 1024u) / (1024u * 1024u));
         char label[64], name[32];
         snprintf(label, sizeof label, "%u MB (%s)", mb, md->label);
         snprintf(name, sizeof name, "blank_%uMB", mb);
-        vl_push(&l, blank_disk(label, "hd", md->size, name, ".dmg"));
+        vl_push(&l, blank_disk(label, "hd", size, name, ".dmg"));
     }
     return vl_finish(&l);
 }
@@ -742,6 +749,7 @@ static value_t storage_bus_value(const hw_profile_t *p, const storage_bus_decl_t
     val_map_put(m, "bays", vl_finish(&bays));
     val_map_put(m, "accepts", vl_finish(&accepts));
     val_map_put(m, "startup", val_bool(b->startup_ok));
+    val_map_put(m, "mac_os_x", val_bool(b->mac_os_x_ok));
     val_map_put(m, "blank_disks", blank_disks_value(b));
     return val_map_finish(m);
 }
@@ -882,7 +890,8 @@ static int table_monitors(const nubus_monitor_t *t, const char **out, int max) {
 // The video modes a NuBus card can be told to start up in, per monitor:
 // {monitor: [{id: "WxHxD", label}]}.  Only the NuBus display cards seed a
 // startup mode today (their slot PRAM record), so only they have modes.
-static value_t card_modes_value(const nubus_monitor_t *t) {
+// `max_depth`: the deepest the machine can start up in.
+static value_t card_modes_value(const nubus_monitor_t *t, int max_depth) {
     value_map_builder_t *b = val_map_new();
     const char *mons[MONITORS_MAX];
     int nm = table_monitors(t, mons, MONITORS_MAX);
@@ -893,6 +902,8 @@ static value_t card_modes_value(const nubus_monitor_t *t) {
             if (!m->monitor || strcmp(m->monitor, mons[i]) != 0)
                 continue;
             for (const int *d = m->depths; d && *d; d++) {
+                if (*d > max_depth)
+                    continue;
                 char id[32], label[64];
                 snprintf(id, sizeof id, "%ux%ux%d", m->width, m->height, *d);
                 monitor_mode_label(cat, m->width, m->height, *d, label, sizeof label);
@@ -984,11 +995,18 @@ static value_t monitor_ids_value(const char *const *ids, int n) {
     return vl_finish(&l);
 }
 
+// The deepest video mode the machine's ROM starts a card up in.  The ROMs that
+// are not 32-bit clean predate 32-Bit QuickDraw: told to start in a direct
+// depth, they come up in black and white.
+static int max_startup_depth(const hw_profile_t *p) {
+    return (p->pram && p->pram->addressing == PRAM_ADDRESSING_MODE32) ? 8 : 32;
+}
+
 // One NuBus card entry of the tree.  `variant_of` names the card a generic
 // variant runs (it needs no ROM file and drives the generated ROM's
 // monitors); NULL for the card itself.  Takes `fits`.
-static value_t nubus_card_entry(const nubus_card_kind_t *k, const char *id, const char *label, const char *variant_of,
-                                value_t fits) {
+static value_t nubus_card_entry(const hw_profile_t *p, const nubus_card_kind_t *k, const char *id, const char *label,
+                                const char *variant_of, value_t fits) {
     value_map_builder_t *b = val_map_new();
     val_map_put(b, "id", val_str(id));
     val_map_put(b, "label", val_str(label));
@@ -1009,7 +1027,7 @@ static value_t nubus_card_entry(const nubus_card_kind_t *k, const char *id, cons
     const char *mons[MONITORS_MAX];
     int nm = table_monitors(t, mons, MONITORS_MAX);
     val_map_put(b, "monitors", monitor_ids_value(mons, nm));
-    val_map_put(b, "modes", card_modes_value(t));
+    val_map_put(b, "modes", card_modes_value(t, max_startup_depth(p)));
     val_map_put(b, "options", val_list(NULL, 0));
     return val_map_finish(b);
 }
@@ -1034,7 +1052,7 @@ static value_t cards_value(const hw_profile_t *p, const socket_t *socks, int ns)
         }
         value_t fits_v = vl_finish(&fits);
         if (!nubus_has_generic(*k)) {
-            vl_push(&cards, nubus_card_entry(*k, (*k)->id, (*k)->display_name, NULL, fits_v));
+            vl_push(&cards, nubus_card_entry(p, *k, (*k)->id, (*k)->display_name, NULL, fits_v));
             continue;
         }
         // A card that runs either ROM is listed once per ROM: on its
@@ -1043,11 +1061,11 @@ static value_t cards_value(const hw_profile_t *p, const socket_t *socks, int ns)
         char id[64], label[128];
         if (nubus_status(*k) == CARD_OK) {
             snprintf(label, sizeof label, "%s" REAL_LABEL, (*k)->display_name);
-            vl_push(&cards, nubus_card_entry(*k, (*k)->id, label, NULL, value_dup(&fits_v)));
+            vl_push(&cards, nubus_card_entry(p, *k, (*k)->id, label, NULL, value_dup(&fits_v)));
         }
         snprintf(id, sizeof id, "%s" GENERIC_SUFFIX, (*k)->id);
         snprintf(label, sizeof label, "%s" GENERIC_LABEL, (*k)->display_name);
-        vl_push(&cards, nubus_card_entry(*k, id, label, (*k)->id, fits_v));
+        vl_push(&cards, nubus_card_entry(p, *k, id, label, (*k)->id, fits_v));
     }
     for (const pci_card_kind_t *const *k = pci_card_registry(); *k; k++) {
         if ((*k)->variant_of)

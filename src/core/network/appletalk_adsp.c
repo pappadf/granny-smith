@@ -327,7 +327,12 @@ static adsp_conn_t *adsp_find_conn(adsp_stack_t *s, const atalk_socket_addr_t *f
         adsp_conn_t *c = &s->conns[i];
         if (!c->in_use || c->state == ADSP_STATE_LISTENING)
             continue;
-        if (c->local_socket != dst_socket || !adsp_addr_eq(&c->remote, from))
+        // An end opened to network 0 ("this network") hears its peer from the
+        // network's real number on EtherTalk
+        atalk_socket_addr_t remote = c->remote;
+        if (remote.net == 0)
+            remote.net = from->net;
+        if (c->local_socket != dst_socket || !adsp_addr_eq(&remote, from))
             continue;
         if (c->remote_cid != 0 && c->remote_cid != src_cid)
             continue;

@@ -1,11 +1,12 @@
-import { render, waitFor, fireEvent } from '@testing-library/svelte';
+import { render, waitFor, fireEvent, cleanup } from '@testing-library/svelte';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 // The floppy section's context menu: with several drives, each one by
 // number, so a disk can go into drive 2 while drive 1 is empty.  The drive
 // helpers are mocked so the test sees which drive the insert asks for.
-const { mediaMock, drives } = vi.hoisted(() => ({
-  mediaMock: { insertFloppy: vi.fn() },
+const { mediaMock, drives, removed } = vi.hoisted(() => ({
+  mediaMock: { insertFloppy: vi.fn(), convertImage: vi.fn() },
+  removed: [] as string[],
   drives: { count: 2, present: [false, false] },
 }));
 
@@ -27,12 +28,20 @@ vi.mock('@/bus/emulator', () => ({
   getModule: () => null,
 }));
 
+vi.mock('@/bus/vfs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/bus/vfs')>()),
+  pathSize: async () => 500 * 1024 * 1024,
+  pathExists: async () => false,
+  rmPath: async (p: string) => removed.push(p),
+}));
+
 vi.mock('@/bus/media', async (importOriginal) => ({
   // The real thin wrappers (machineCreated, fdDrivePresent, ...) over the
   // mocked gsEval; the attach helpers mocked.
   ...(await importOriginal<typeof import('@/bus/media')>()),
   insertFloppy: (...a: unknown[]) => mediaMock.insertFloppy(...a),
   detectFdDriveCount: async () => drives.count,
+  convertImage: (...a: unknown[]) => mediaMock.convertImage(...a),
   ejectMedia: vi.fn(),
   mountImage: vi.fn(),
   machineDevices: async () => [],
@@ -53,6 +62,7 @@ import { closeContextMenu } from '@/components/common/ContextMenu.svelte';
 beforeEach(() => {
   setOpfsBackend(new MockOpfs());
   dialogs.current = null;
+  closeContextMenu();
   resetToasts();
   images.mounted = {};
   drives.count = 2;
@@ -64,9 +74,9 @@ beforeEach(() => {
   });
 });
 
-async function menuFor(name: string): Promise<HTMLElement[]> {
+async function menuFor(name: string, cat: 'fd' | 'hd' = 'fd'): Promise<HTMLElement[]> {
   const { container } = render(ImageCategorySection, {
-    cat: 'fd',
+    cat,
     open: true,
     onToggle: () => {},
   });
@@ -134,12 +144,30 @@ describe('ImageCategorySection — rename and delete', () => {
     try {
       const item = (await menuFor('Disk_Tools.dsk')).find((e) => e.textContent?.trim() === label)!;
       expect(item.getAttribute('aria-disabled')).toBe('true');
-      expect(item.getAttribute('title')).toMatch(/eject it first/);
+      expect(item.getAttribute('title')).toMatch(/Eject it first/);
       await fireEvent.click(item);
       expect(dialogs.current).toBeNull();
     } finally {
       closeContextMenu();
       delete images.mounted['/opfs/images/fd/Disk_Tools.dsk'];
+    }
+  });
+
+  // Another tab's machine holds the image's lock (lib/fileLocks).
+  it.each(['Rename', 'Delete'])('refuses %s of an image another tab uses', async (label) => {
+    const held = [{ name: 'gs-file:/opfs/images/fd/Disk_Tools.dsk' }];
+    Object.defineProperty(navigator, 'locks', {
+      value: { query: async () => ({ held }) },
+      configurable: true,
+    });
+    try {
+      const item = (await menuFor('Disk_Tools.dsk')).find((e) => e.textContent?.trim() === label)!;
+      expect(item.getAttribute('aria-disabled')).toBe('true');
+      expect(item.getAttribute('title')).toMatch(/another tab/);
+    } finally {
+      closeContextMenu();
+      // @ts-expect-error test cleanup of the stub
+      delete navigator.locks;
     }
   });
 
@@ -243,5 +271,44 @@ describe('ejectRefusalText', () => {
     expect(ejectRefusalText('machine.scsi.bus.device[3].eject: no medium present')).toBe(
       'no medium present',
     );
+  });
+});
+
+// A Compact runs on when the user looks at another tab, which takes this
+// view away.
+describe('ImageCategorySection — compacting', () => {
+  const raw = '/opfs/images/hd/hd1.img';
+  const mount = { kind: 'hd', bay: 'machine.scsi.bus.device[0]', drive: 0 } as const;
+
+  async function compact(during: () => void | Promise<void>): Promise<void> {
+    removed.length = 0;
+    let finished = false;
+    mediaMock.convertImage.mockImplementation(async () => {
+      await during();
+      finished = true;
+      return { bytes_in: 500, stored_bytes: 100 };
+    });
+    const items = await menuFor('hd1.img', 'hd');
+    await fireEvent.click(items.find((e) => e.textContent?.trim().startsWith('Compact'))!);
+    await waitFor(() => expect(dialogs.current?.kind).toBe('confirm'));
+    const q = dialogs.current as unknown as { resolve: (ok: boolean) => void };
+    dialogs.current = null;
+    q.resolve(true);
+    await waitFor(() => expect(finished && !images.busy[raw]).toBe(true));
+  }
+
+  it('keeps the disk locked in a view opened meanwhile, then removes the raw file', async () => {
+    await compact(async () => {
+      cleanup();
+      const items = await menuFor('hd1.img', 'hd');
+      expect(labelsOf(items)).toEqual(['Compacting…']);
+      closeContextMenu();
+    });
+    expect(removed).toEqual([raw]);
+  });
+
+  it('keeps the raw file when a machine took it meanwhile, and drops the copy', async () => {
+    await compact(() => void (images.mounted[raw] = mount));
+    expect(removed).toEqual(['/opfs/images/hd/hd1.dmg']);
   });
 });

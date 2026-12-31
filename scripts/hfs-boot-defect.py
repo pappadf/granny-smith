@@ -26,6 +26,7 @@ Usage: hfs-boot-defect.py [--layout keep|bare|toast] [--damage A,B,...] <in> <ou
   junk      an unknown 128-byte header is in front
   raw       every 2048-byte block is a raw 2352-byte Mode 1 sector
   tail      100 bytes are cut off the end
+  half      the second half is cut off
 
 Used by tests/integration/boot-defects."""
 
@@ -33,7 +34,7 @@ import argparse
 import struct
 
 BLK = 512
-DAMAGE = ("lk", "boot", "unbless", "mdbsig", "mdb", "driver", "ddm", "map", "junk", "raw", "tail")
+DAMAGE = ("lk", "boot", "unbless", "mdbsig", "mdb", "driver", "ddm", "map", "junk", "raw", "tail", "half")
 
 
 def partitions(d) -> list[tuple[int, int, bytes]]:
@@ -119,6 +120,8 @@ def main() -> None:
         d = bytearray(b"An unknown header".ljust(128, b"\x01")) + d
     if "raw" in wanted:
         d = raw_sectors(d)
+    if "half" in wanted:
+        d = d[: len(d) // 2 // BLK * BLK]
     if "tail" in wanted:
         d = d[:-100]
     with open(a.dst, "wb") as out:

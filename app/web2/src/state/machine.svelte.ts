@@ -198,6 +198,10 @@ export function setZoomFit(): void {
 // 200 % or 300 %, so that every Mac pixel is the same number of screen
 // pixels and a 1-bit dither stays sharp -- or 50 % when even 100 %
 // is too big (a screen still too big for the area at 50 % scrolls).
+// A screen that misses 100 % by little stays there and scrolls: at 50 % its
+// text could not be read.
+const FIT_OVERHANG = 1 / 8; // the part of either side that may be out of view
+
 export function fitZoomFor(
   width: number,
   height: number,
@@ -206,7 +210,8 @@ export function fitZoomFor(
   boxH: number,
 ): number {
   const fits = Math.min(boxW / width, boxH / (height * aspect));
-  return fits >= 1 ? Math.min(ZOOM_MAX, Math.floor(fits) * 100) : ZOOM_MIN;
+  if (fits >= 1) return Math.min(ZOOM_MAX, Math.floor(fits) * 100);
+  return fits >= 1 - FIT_OVERHANG ? 100 : ZOOM_MIN;
 }
 
 // Fits the zoom to the display area (fitZoomFor), while the user has not

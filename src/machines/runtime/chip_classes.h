@@ -74,7 +74,6 @@ extern const struct object_build_ops machine_asc_build_ops;
 typedef struct machine_companion_params {
     bool cuda; // a Cuda, else an Egret (the Quadra 900's Caboose is an Egret)
     bool adb; // it services the ADB (the Caboose does not)
-    bool mode3_clock; // the Cuda's Mode3Clock tick
     bool fw240; // the Cuda is the 341S0060 with firmware 2.40 (cuda_set_firmware_240)
 } machine_companion_params_t;
 extern const struct object_build_ops machine_cuda_build_ops;

@@ -269,8 +269,7 @@ static const uint8_t *iwm_read_index(iwm_t *iwm, floppy_drive_t *drive, image_t 
 // stores that (an LSTRB rising edge also runs floppy_disk_control).  A peek
 // leaves iwm_lines exactly as it is: it reports the register the access would
 // select, from the lines it would leave, but runs no drive command, advances
-// no read position, clears no SWIM echo latch and encodes no GCR track (see
-// iwm_track_data_peek).
+// no read position and encodes no GCR track (see iwm_track_data_peek).
 static uint8_t iwm_mode_read(iwm_t *iwm, uint32_t offset, bool peek) {
     GS_ASSERT(offset < 16);
     uint8_t lines;
@@ -320,16 +319,10 @@ static uint8_t iwm_mode_read(iwm_t *iwm, uint32_t offset, bool peek) {
         }
 
         if (!enable) {
-            // The SWIM echoes the last byte the CPU put on the data bus; the
-            // plain IWM floats high.  One of the three real differences
-            // between the two register files.
-            if (iwm->swim) {
-                uint8_t val = iwm->iwm_latch_valid ? iwm->iwm_write_latch : 0xFF;
-                if (!peek)
-                    iwm->iwm_latch_valid = false;
-                LOG_OBJ(iwm->fd->object, 6, "Drive %d: Reading data (disabled) echo = 0x%02X", drv, val);
-                return val;
-            }
+            // Reads all ones on both chips (Apple, SWIM Chip User's Reference,
+            // rev. 1.5, "IWM Register Summary").  Apple's driver writes three values to
+            // the ISM's phase register and reads them back here: only if they
+            // come back is the chip in ISM mode already.
             LOG_OBJ(iwm->fd->object, 6, "Drive %d: Reading data (disabled) = 0xFF", drv);
             return 0xFF;
         }
@@ -409,12 +402,6 @@ static uint8_t iwm_mode_read(iwm_t *iwm, uint32_t offset, bool peek) {
 // Writes a byte to the IWM register at the specified offset
 static void iwm_mode_write(iwm_t *iwm, uint32_t offset, uint8_t byte) {
     floppy_update_iwm_lines(iwm, offset);
-
-    // The SWIM latches every data-bus byte for the echo above.
-    if (iwm->swim) {
-        iwm->iwm_write_latch = byte;
-        iwm->iwm_latch_valid = true;
-    }
 
     if (!IWM_Q6(iwm) || !IWM_Q7(iwm))
         return;
@@ -951,7 +938,7 @@ static void ism_write_capture_flush(iwm_t *iwm) {
 }
 
 // ============================================================================
-// SWIM IWM-Mode Read/Write (with mode-switch detection and echo behavior)
+// SWIM IWM-Mode Read/Write (with mode-switch detection)
 // ============================================================================
 
 // The SWIM's mode-register write hook (floppy_internal.h).  Watches bit 6 of
@@ -1005,8 +992,6 @@ static void swim_bus_reset(iwm_t *iwm) {
     swim_ism_reset(iwm);
     iwm->in_ism_mode = false; // a reset leaves the chip in IWM mode
     iwm->mode_switch_count = 0;
-    iwm->iwm_write_latch = 0;
-    iwm->iwm_latch_valid = false;
 }
 
 static void swim_ism_reset(iwm_t *iwm) {

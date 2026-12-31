@@ -758,6 +758,17 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
     }
     uint32_t block_size = STORAGE_BLOCK_SIZE + t;
     uint32_t file_block = units_in_file ? block_size : STORAGE_BLOCK_SIZE;
+    // As it is, a file that ends inside a sector still converts: to whole
+    // sectors, the rest of the last one zeros.
+    if (geom.as_is && raw % file_block) {
+        uint64_t whole = (raw / file_block + 1) * file_block;
+        source_t *filled = source_pad(u.data, whole, 0, NULL, 0);
+        if (filled) {
+            source_release(u.data);
+            u.data = filled;
+            raw = whole;
+        }
+    }
     if (raw == 0 || (raw % file_block) != 0) {
         format_unwrapped_free(&u);
         errno = EINVAL;
@@ -1174,8 +1185,8 @@ static size_t storage_write_range(image_t *disk, uint64_t offset, uint8_t *buf, 
     size_t transferred = 0;
     while (transferred < backed) {
         status_t rc = storage_write_block(disk->storage, disk->wrap_base + offset + transferred, buf + transferred);
-        // A refused write (the drive is being exported) or a host failure
-        // (the delta cannot grow) is the guest's write error to see -- a
+        // A host failure (the delta cannot grow) is the guest's write error
+        // to see -- a
         // short count -- never a halt; only this function's own arithmetic
         // can produce the other two.
         GS_ASSERTF(rc != STATUS_E_INVAL && rc != STATUS_E_RANGE, "storage_write_block failed (%d)", rc);
@@ -1549,6 +1560,44 @@ static bool export_prepare_dc42(image_export_t *e, const image_t *image, char *e
     return true;
 }
 
+// Whether `name` ends in one of `exts` (NULL-terminated).
+static bool name_has_ext(const char *name, const char *const *exts) {
+    for (; *exts; exts++)
+        if (path_has_ext(name, *exts))
+            return true;
+    return false;
+}
+
+void image_export_name(const image_t *image, char *out, size_t cap) {
+    static const char *const flat[] = {".img", ".dsk", ".hda", ".hfv", ".iso", ".toast", ".cdr", ".raw", ".dmg", NULL};
+    static const char *const diskcopy[] = {".dc42", ".diskcopy", ".image", NULL};
+    static const char *const wrappers[] = {".gz",  ".bin",   ".hqx",  ".sit",      ".sea",  ".zip",
+                                           ".smi", ".qcow2", ".dc42", ".diskcopy", ".moof", NULL};
+    out[0] = '\0';
+    if (!image)
+        return;
+    const char *path = image->filename ? image->filename : "";
+    const char *slash = strrchr(path, '/');
+    snprintf(out, cap, "%s", slash ? slash + 1 : path);
+    if (!*out)
+        snprintf(out, cap, "disk");
+    image_layout_t layout = image->units_in_file ? IMAGE_LAYOUT_NONE : image_layout_of_size(image->raw_size);
+    bool gcr = layout == IMAGE_LAYOUT_GCR400 || layout == IMAGE_LAYOUT_GCR800;
+    if (layout != IMAGE_LAYOUT_NONE && (name_has_ext(out, diskcopy) || (gcr && path_has_ext(out, ".moof"))))
+        return;
+    bool tagged = layout != IMAGE_LAYOUT_NONE && image->file_tag_bytes;
+    while (name_has_ext(out, wrappers) && strrchr(out, '.') != out)
+        *strrchr(out, '.') = '\0';
+    bool named = name_has_ext(out, flat) || path_has_ext(out, ".image");
+    if (named && !tagged && !(image->units_in_file && path_has_ext(out, ".dmg")))
+        return;
+    if (named && strrchr(out, '.') != out)
+        *strrchr(out, '.') = '\0';
+    const char *ext = tagged ? ".dc42" : layout != IMAGE_LAYOUT_NONE || image->units_in_file ? ".img" : ".dmg";
+    size_t len = strlen(out);
+    snprintf(out + len, cap - len, "%s", ext);
+}
+
 image_export_t *image_export_begin(image_t *image, const char *dest_path, char *err, size_t err_cap) {
     if (err && err_cap)
         err[0] = '\0';
@@ -1613,7 +1662,6 @@ image_export_t *image_export_begin(image_t *image, const char *dest_path, char *
                 image_export_end(e);
                 return NULL;
             }
-            // The export view write-locks the storage, so the bitmap holds still.
             for (uint64_t b = 0; b < sectors; b++)
                 if (storage_block_in_delta(image->storage, b))
                     e->in_delta[b >> 3] |= (uint8_t)(1u << (b & 7));

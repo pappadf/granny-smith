@@ -60,6 +60,16 @@ describe('DebugToolbar', () => {
     }
   });
 
+  it('a machine that switched itself off offers only Stop and Restart', () => {
+    machine.poweredOff = true;
+    const { container } = render(DebugToolbar);
+    const off = (label: string) =>
+      (container.querySelector(`button[title="${label}"]`) as HTMLButtonElement).disabled;
+    expect(['Continue', 'Step Into', 'Step Over'].map(off)).toEqual([true, true, true]);
+    expect(['Stop', 'Restart'].map(off)).toEqual([false, false]);
+    machine.poweredOff = false;
+  });
+
   it('Step Into is disabled while running', () => {
     machine.status = 'running';
     const { container } = render(DebugToolbar);

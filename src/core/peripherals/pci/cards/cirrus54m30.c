@@ -144,6 +144,22 @@ static const pci_config_decl_t c54m30_decl = {
 // $A0 is the CL-GD5430 (the GD5430/5440-family die this card carries, and
 // the value that agrees with its $00A0 PCI device ID), revision 0.
 #define C54M30_CR27_ID 0xA0u
+
+// The hardware cursor (TRM 9.7-9.10, Appendix D3).  A write to SR10 (X) or
+// SR11 (Y) takes the position's low three bits from bits 7:5 of the index it
+// is made through, and its high eight from the data.
+#define C54M30_SR_CURSOR_X     0x10u
+#define C54M30_SR_CURSOR_Y     0x11u
+#define C54M30_SR_CURSOR_ATTR  0x12u
+#define C54M30_SR_CURSOR_SEL   0x13u
+#define C54M30_CURSOR_ENABLE   0x01u // SR12[0]
+#define C54M30_CURSOR_DAC      0x02u // SR12[1]: the palette ports reach the extra DAC entries
+#define C54M30_CURSOR_64       0x04u // SR12[2]: 64 x 64, else 32 x 32
+#define C54M30_CURSOR_PATTERNS (C54M30_VRAM - 0x4000u) // the top 16 KB of display memory
+// The extra entries, by the low four index bits: cursor colours 0 and 1.
+#define C54M30_XDAC_ENTRIES 16u
+#define C54M30_XDAC_COLOUR0 0x0u
+#define C54M30_XDAC_COLOUR1 0xFu
 // SR14/SR15, "Scratch Pad 2, 3" (TRM §9.11): plain read/write, reset 0,
 // reserved for the Cirrus video BIOS.  A PC's BIOS records the display
 // memory in SR15 bits 3:0 (2 = 1 MB), and NT's cirrus.sys sizes its mode
@@ -183,6 +199,8 @@ typedef struct c54m30 {
     pci_device_t *dev;
     config_t *cfg;
     uint8_t *vram; // C54M30_VRAM bytes of fitted display memory
+    uint8_t *compose; // the frame with the hardware cursor over it, as many bytes
+    bool compose_stale; // `compose` is behind VRAM and the cursor registers
     uint8_t reg[C54M30_REGS]; // the raw I/O-space port shadow
     uint8_t seq[C54M30_SEQ_REGS]; // sequencer   ($3C4 index / $3C5 data)
     uint8_t crtc[C54M30_CRTC_REGS]; // CRTC        ($3D4 index / $3D5 data)
@@ -200,6 +218,8 @@ typedef struct c54m30 {
     uint8_t pelmask_reads; // consecutive $3C6 reads so far; any other access resets it
     uint8_t hidden_dac;
     bool dac_8bit; // palette data is 8-bit RGB (hidden DAC bit 1, or seen from the values)
+    uint16_t cursor_x, cursor_y; // the hardware cursor's top left pixel, 11 bits each
+    uint8_t xdac[C54M30_XDAC_ENTRIES][3]; // the DAC's extra entries, as written
     uint8_t bpp_reported; // the last unpresentable depth logged (c54m30_update), 0 = none
     uint32_t scan_start; // byte offset the scanout starts at (after the fall-back)
     display_t display;
@@ -946,20 +966,23 @@ static uint32_t c54m30_port(uint32_t port) {
     return port;
 }
 
-// One palette entry, from the DAC's stored value to the renderer's: six-bit values are
-// expanded by replicating the top two bits (so $3F is $FF exactly), eight-bit ones are as is.
+// One DAC entry as the renderer takes it: six-bit values are expanded by
+// replicating the top two bits (so $3F is $FF exactly), eight-bit ones are as is.
+static rgba8_t c54m30_dac_colour(const c54m30_t *c, const uint8_t v[3]) {
+    if (c->dac_8bit)
+        return (rgba8_t){v[0], v[1], v[2], 0xFFu};
+    return (rgba8_t){display_expand6(v[0] & 0x3Fu), display_expand6(v[1] & 0x3Fu), display_expand6(v[2] & 0x3Fu),
+                     0xFFu};
+}
+
 static void c54m30_materialise(c54m30_t *c, unsigned i) {
-    for (int ch = 0; ch < 3; ch++) {
-        uint8_t v = c->dac[i][ch];
-        uint8_t v8 = c->dac_8bit ? v : (uint8_t)(((v & 0x3Fu) << 2) | ((v & 0x3Fu) >> 4));
-        if (ch == 0)
-            c->clut[i].r = v8;
-        else if (ch == 1)
-            c->clut[i].g = v8;
-        else
-            c->clut[i].b = v8;
-    }
-    c->clut[i].a = 0xFFu;
+    c->clut[i] = c54m30_dac_colour(c, c->dac[i]);
+}
+
+// The entry the palette ports reach at index `idx`: SR12[1] swaps the extra
+// entries in.
+static uint8_t *c54m30_dac_entry(c54m30_t *c, uint8_t idx) {
+    return c->seq[C54M30_SR_CURSOR_ATTR] & C54M30_CURSOR_DAC ? c->xdac[idx & (C54M30_XDAC_ENTRIES - 1u)] : c->dac[idx];
 }
 
 #define C54M30_DAC_MASK 0xC6u // $3C6: pel mask, and the door to the hidden DAC register
@@ -990,6 +1013,15 @@ static uint8_t io_rd8(c54m30_t *c, uint32_t offset, bool peek, uint8_t *pelmask_
         if (!peek)
             c->attr_data = false;
         return status1_value(c);
+    case C54M30_SEQ_INDEX: {
+        // A cursor position's index reads back with the low bits last written
+        uint8_t i = c->seq_index & (C54M30_SEQ_REGS - 1u);
+        if (i == C54M30_SR_CURSOR_X)
+            return (uint8_t)(i | (c->cursor_x & 7u) << 5);
+        if (i == C54M30_SR_CURSOR_Y)
+            return (uint8_t)(i | (c->cursor_y & 7u) << 5);
+        return c->seq_index;
+    }
     case C54M30_SEQ_DATA:
         return c->seq[c->seq_index & (C54M30_SEQ_REGS - 1u)];
     case C54M30_CRTC_DATA:
@@ -1005,7 +1037,7 @@ static uint8_t io_rd8(c54m30_t *c, uint32_t offset, bool peek, uint8_t *pelmask_
         // six bits unless the hidden DAC register has put the palette in 8-bit mode.
         uint8_t comp;
         uint8_t idx = ramdac_seq_read(&c->dac_seq, peek, &comp);
-        uint8_t v = c->dac[idx][comp];
+        uint8_t v = c54m30_dac_entry(c, idx)[comp];
         if (!c->dac_8bit)
             v &= 0x3Fu;
         return v;
@@ -1073,6 +1105,10 @@ static void io_write8(void *ctx, uint32_t offset, uint8_t value) {
         if ((c->seq_index & (C54M30_SEQ_REGS - 1u)) == 0x07u)
             LOG(2, "SR07 = $%02X: %s, linear addressing %s", value, (value & 0x01u) ? "packed pixel" : "VGA planar",
                 (value & 0xF0u) ? "on" : "off");
+        if ((c->seq_index & (C54M30_SEQ_REGS - 1u)) == C54M30_SR_CURSOR_X)
+            c->cursor_x = (uint16_t)(value << 3 | c->seq_index >> 5);
+        if ((c->seq_index & (C54M30_SEQ_REGS - 1u)) == C54M30_SR_CURSOR_Y)
+            c->cursor_y = (uint16_t)(value << 3 | c->seq_index >> 5);
         c->seq[c->seq_index & (C54M30_SEQ_REGS - 1u)] = value;
         c54m30_update(c);
         return;
@@ -1119,7 +1155,7 @@ static void io_write8(void *ctx, uint32_t offset, uint8_t value) {
         // one stray $FF darkened a driver's whole 6-bit palette.)
         uint8_t idx;
         if (ramdac_seq_write(&c->dac_seq, value, &idx)) {
-            memcpy(c->dac[idx], c->dac_seq.pending, 3);
+            memcpy(c54m30_dac_entry(c, idx), c->dac_seq.pending, 3);
             c54m30_materialise(c, idx);
             c->display.clut_dirty = true;
         }
@@ -1173,6 +1209,75 @@ static uint32_t c54m30_bpp(const c54m30_t *c) {
     default:
         return 0;
     }
+}
+
+// What the cursor row decoder reads.
+typedef struct {
+    const uint8_t *pattern; // the selected pattern, plane 0 first
+    uint32_t size; // 32 or 64 pixels a side
+} c54m30_cursor_t;
+
+// One row of the cursor: two one-bit planes, the leftmost pixel in the top
+// bit.  A 32 x 32 pattern holds plane 0 whole, then plane 1; a 64 x 64 one
+// alternates them row by row (Appendix D3, sections 3 and 4).
+static void c54m30_cursor_row(const void *ctx, uint32_t row, uint8_t *codes) {
+    // Plane 1 clear: transparent, inverted.  Set: colour 0, colour 1.
+    static const uint8_t code[4] = {DISPLAY_CURSOR_TRANSPARENT, DISPLAY_CURSOR_INVERT, DISPLAY_CURSOR_CLR0,
+                                    DISPLAY_CURSOR_CLR1};
+    const c54m30_cursor_t *cur = (const c54m30_cursor_t *)ctx;
+    bool large = cur->size == 64u;
+    const uint8_t *plane0 = cur->pattern + row * (large ? 16u : 4u);
+    const uint8_t *plane1 = plane0 + (large ? 8u : 128u);
+    for (uint32_t x = 0; x < cur->size; x++) {
+        unsigned bit = 7u - (x & 7u);
+        codes[x] = code[((plane1[x >> 3] >> bit) & 1u) << 1 | ((plane0[x >> 3] >> bit) & 1u)];
+    }
+}
+
+// Build the frame with the cursor over it.  The DAC's cursor colours are true
+// colour; the 8 bpp composite takes their nearest palette entries.
+static void c54m30_compose(c54m30_t *c) {
+    c->compose_stale = false;
+    display_t *d = &c->display;
+    memcpy(c->compose, c->vram + c->scan_start, (size_t)d->stride * d->height);
+    bool large = (c->seq[C54M30_SR_CURSOR_ATTR] & C54M30_CURSOR_64) != 0;
+    uint32_t sel = c->seq[C54M30_SR_CURSOR_SEL] & (large ? 0x3Cu : 0x3Fu);
+    c54m30_cursor_t cur = {.pattern = c->vram + C54M30_CURSOR_PATTERNS + sel * 256u, .size = large ? 64u : 32u};
+    uint32_t clr[2];
+    for (int k = 0; k < 2; k++) {
+        rgba8_t rgb = c54m30_dac_colour(c, c->xdac[k ? C54M30_XDAC_COLOUR1 : C54M30_XDAC_COLOUR0]);
+        clr[k] = display_nearest_index(c->clut, (uint32_t)rgb.r << 16 | (uint32_t)rgb.g << 8 | rgb.b);
+    }
+    display_cursor_overlay(c->compose, d->stride, d->width, d->height, 1, c->cursor_x, c->cursor_y, 0, 0, cur.size,
+                           c54m30_cursor_row, &cur, clr);
+}
+
+static void c54m30_sync_pixels(void *ctx) {
+    c54m30_t *c = (c54m30_t *)ctx;
+    if (c->compose_stale && c->display.bits == c->compose)
+        c54m30_compose(c);
+}
+
+// Point the scanout at what the part puts out: display memory as it is, or,
+// with the cursor on, a copy with the cursor over it, built when somebody
+// reads it (display_sync_pixels).
+static void c54m30_present(c54m30_t *c) {
+    if (!c->display.bits)
+        return; // no raster to put a cursor on
+    if (c->seq[C54M30_SR_CURSOR_ATTR] & C54M30_CURSOR_ENABLE) {
+        c->display.bits = c->compose;
+        c->compose_stale = true;
+        display_mark_dirty(&c->display);
+    } else {
+        c->display.bits = c->vram + c->scan_start;
+    }
+}
+
+static void c54m30_on_vbl(pci_device_t *dev, config_t *cfg) {
+    (void)cfg;
+    c54m30_t *c = (c54m30_t *)dev->priv;
+    if (c && c->display.bits == c->compose)
+        c54m30_present(c); // the frame under the cursor, or the cursor, may have changed
 }
 
 static void c54m30_update(c54m30_t *c) {
@@ -1229,6 +1334,7 @@ static void c54m30_update(c54m30_t *c) {
     // The card has no blank buffer, so a raster its 1 MB cannot back scans
     // nothing rather than showing some other part of VRAM as a picture.
     display_set_scanout(&c->display, c->vram, C54M30_VRAM, start, stride, width, height, NULL, 0);
+    c54m30_present(c);
 
     if (c->display.width != prev_w || c->display.height != prev_h || c->display.stride != prev_stride ||
         c->display.bits != prev_bits) {
@@ -1369,6 +1475,8 @@ static void c54m30_reset(pci_device_t *dev, config_t *cfg) {
     c->hidden_dac = 0;
     c->dac_8bit = false;
     c->pelmask_reads = 0;
+    c->cursor_x = c->cursor_y = 0;
+    memset(c->xdac, 0, sizeof(c->xdac));
     // The palette powers up all-zero — i.e. black — which is what a
     // monitor shows before the video circuitry drives it.
     memset(c->dac, 0, sizeof(c->dac));
@@ -1394,6 +1502,7 @@ static void c54m30_teardown(pci_device_t *dev, config_t *cfg) {
     c54m30_t *c = (c54m30_t *)dev->priv;
     if (!c)
         return;
+    free(c->compose);
     free(c->vram); // `c` itself is the bus's (priv_size)
 }
 
@@ -1417,6 +1526,9 @@ static void c54m30_checkpoint_save(pci_device_t *dev, checkpoint_t *cp) {
     system_write_checkpoint_data(cp, latches, sizeof(latches));
     // ...and the components of a palette entry written partway
     system_write_checkpoint_data(cp, c->dac_seq.pending, sizeof(c->dac_seq.pending));
+    system_write_checkpoint_data(cp, &c->cursor_x, sizeof(c->cursor_x));
+    system_write_checkpoint_data(cp, &c->cursor_y, sizeof(c->cursor_y));
+    system_write_checkpoint_data(cp, c->xdac, sizeof(c->xdac));
     system_write_checkpoint_data(cp, c->vram, C54M30_VRAM);
     // A system-to-screen BLT half-fed by the CPU is the only engine state not already in the
     // register shadows; without it a restore would leave the guest polling a status bit that
@@ -1451,6 +1563,9 @@ static void c54m30_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
     c->hidden_dac = latches[9];
     c->dac_8bit = latches[10] != 0; // before c54m30_materialise reads it
     system_read_checkpoint_data(cp, c->dac_seq.pending, sizeof(c->dac_seq.pending));
+    system_read_checkpoint_data(cp, &c->cursor_x, sizeof(c->cursor_x));
+    system_read_checkpoint_data(cp, &c->cursor_y, sizeof(c->cursor_y));
+    system_read_checkpoint_data(cp, c->xdac, sizeof(c->xdac));
     system_read_checkpoint_data(cp, c->vram, C54M30_VRAM);
     system_read_checkpoint_data(cp, &c->blt, sizeof(c->blt));
     // The palette view and the scanout descriptor are DERIVED: rebuild them
@@ -1468,6 +1583,7 @@ static void c54m30_checkpoint_restore(pci_device_t *dev, checkpoint_t *cp) {
 static const pci_device_ops_t c54m30_ops = {
     .display = c54m30_display,
     .fb_base = c54m30_fb_base,
+    .on_vbl = c54m30_on_vbl,
     .vram = c54m30_vram,
     .reset = c54m30_reset,
     .teardown = c54m30_teardown,
@@ -1488,11 +1604,18 @@ static int c54m30_init(pci_device_t *dev, config_t *cfg, const rom_image_t *rom,
     (void)opts;
     c54m30_t *c = (c54m30_t *)dev->priv;
     uint8_t *vram = (uint8_t *)calloc(1, C54M30_VRAM);
-    if (!vram)
+    uint8_t *compose = (uint8_t *)calloc(1, C54M30_VRAM);
+    if (!vram || !compose) {
+        free(vram);
+        free(compose);
         return -ENOMEM;
+    }
     c->dev = dev;
     c->cfg = cfg;
     c->vram = vram;
+    c->compose = compose;
+    c->display.sync_pixels = c54m30_sync_pixels;
+    c->display.sync_ctx = c;
     c->display.cpu_mem = vram; // CPU stores into it are tracked (display.h)
     c->display.cpu_mem_size = C54M30_VRAM;
     display_set_monitor(&c->display, "vga"); // the one monitor its port takes

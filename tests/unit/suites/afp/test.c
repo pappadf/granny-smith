@@ -648,6 +648,33 @@ TEST(set_parms_rejects_read_only_bits) {
     fixture_down();
 }
 
+// The System 7 Finder creates a folder and at once writes the group and access
+// rights it reads back (FPSetDirParms, bitmap 0x1800).  A file's bits 10-12
+// are other parameters, none of them settable.
+TEST(set_dir_parms_accepts_owner_group_and_rights) {
+    fixture_up("setdirrights");
+    req_reset();
+    put8(0);
+    put16(g_vol_id);
+    put32(CNID_ROOT);
+    put_path("Folder");
+    ASSERT_EQ_INT((int)ERR_OK, (int)call(OP_CREATE_DIR));
+    ASSERT_EQ_INT((int)ERR_OK, (int)create_file("Doc"));
+    for (int dir = 0; dir < 2; dir++) {
+        req_reset();
+        put8(0);
+        put16(g_vol_id);
+        put32(CNID_ROOT);
+        put16(0x1C00);
+        put_path(dir ? "Folder" : "Doc");
+        put32(0); // owner
+        put32(0); // group
+        put32(0x07070707); // access rights
+        ASSERT_EQ_INT(dir ? (int)ERR_OK : (int)ERR_BITMAP, (int)call(OP_SET_FD_PARMS));
+    }
+    fixture_down();
+}
+
 // ============================================================================
 // WP-3 — persistent CNID catalog
 // ============================================================================
@@ -2621,6 +2648,27 @@ TEST(get_srvr_info_is_not_a_command) {
     fixture_down();
 }
 
+// The service status block carries a volume icon and mask, whole, at the
+// offset it names: System 7.0.1's client corrupts its heap without one.
+TEST(the_status_block_has_a_volume_icon) {
+    uint8_t *block = NULL;
+    size_t len = 0;
+    ASSERT_EQ_INT(0, atalk_build_status_block("Shared Folders", "Macintosh", &block, &len));
+    size_t icon = (size_t)(block[6] << 8 | block[7]);
+    ASSERT_TRUE(icon > 10 && icon + 256 == len);
+    // It ends the block, after the user authentication methods
+    size_t uams = (size_t)(block[4] << 8 | block[5]);
+    ASSERT_EQ_INT((int)icon, (int)(uams + 2 + block[uams + 1]));
+    // Nothing is drawn outside the mask
+    bool drawn = false;
+    for (size_t i = 0; i < 128; i++) {
+        ASSERT_EQ_INT(0, block[icon + i] & ~block[icon + 128 + i]);
+        drawn |= block[icon + i] != 0;
+    }
+    ASSERT_TRUE(drawn);
+    free(block);
+}
+
 // A disabled server takes no new sessions (ASP answers ServerBusy).
 TEST(a_disabled_server_takes_no_sessions) {
     char err[192];
@@ -4495,6 +4543,38 @@ TEST(a_second_server_keeps_its_own_volumes) {
     fixture_down();
 }
 
+// A zip that is unpacked whole shows the archives it collects as the folders a
+// larger one's listing makes of them; any other archive keeps the ones in it.
+TEST(a_zips_archives_are_opened_with_it) {
+    fixture_up("zip");
+    remote_up("zip", NULL);
+    char path[600];
+    snprintf(path, sizeof path, "%s/games.zip", g_src);
+    put_host_file(path, "PK\003\004"
+                        "Alpha.sit|15|TOY!Game|4|playBeta.sit|6|brokenRead Me|2|hi"
+                        "Delta.sit|29|TOY!Delta.image|10|TOY!d1|1|1");
+    snprintf(path, sizeof path, "%s/other.sit", g_src);
+    put_host_file(path, "TOY!Alpha.sit|15|TOY!Game|4|playRead Me|2|hi");
+    uint16_t n = 0;
+    ASSERT_EQ_INT((int)ERR_OK, (int)renumerate("", &n));
+    ASSERT_EQ_INT((int)ERR_OK, (int)renumerate("games", &n));
+    ASSERT_EQ_INT(4, (int)n);
+    snprintf(path, sizeof path, "%s/games/Alpha/Game", g_cache);
+    ASSERT_EQ_INT(4, (int)host_size(path));
+    snprintf(path, sizeof path, "%s/games/Alpha.sit", g_cache);
+    ASSERT_EQ_INT(-1, (int)host_size(path));
+    snprintf(path, sizeof path, "%s/games/Beta.sit", g_cache); // does not open
+    ASSERT_EQ_INT(6, (int)host_size(path));
+    snprintf(path, sizeof path, "%s/games/Delta/d1", g_cache); // a disk in an archive
+    ASSERT_EQ_INT(1, (int)host_size(path));
+    ASSERT_EQ_INT((int)ERR_OK, (int)renumerate("other", &n));
+    ASSERT_EQ_INT(2, (int)n);
+    snprintf(path, sizeof path, "%s/other/Alpha.sit", g_cache);
+    ASSERT_EQ_INT(15, (int)host_size(path));
+    remote_down();
+    fixture_down();
+}
+
 TEST(a_remote_volume_is_listed_and_fetched_on_demand_and_refuses_changes) {
     fixture_up("remote");
     remote_up("remote", NULL);
@@ -4703,6 +4783,7 @@ int main(void) {
     RUN(locked_attribute_blocks_delete_and_rename);
     RUN(write_inhibit_blocks_opening_a_fork_for_writing);
     RUN(set_parms_rejects_read_only_bits);
+    RUN(set_dir_parms_accepts_owner_group_and_rights);
 
     RUN(cnid_survives_rename_move_and_is_never_reused);
     RUN(folder_renames_where_directories_cannot_be_renamed);
@@ -4742,6 +4823,7 @@ int main(void) {
     RUN(fork_refnums_are_never_reused_while_held);
     RUN(commands_need_an_open_logged_in_session);
     RUN(get_srvr_info_is_not_a_command);
+    RUN(the_status_block_has_a_volume_icon);
     RUN(a_disabled_server_takes_no_sessions);
     RUN(new_names_cannot_leave_the_share);
     RUN(pathnames_separate_elements_with_nuls);
@@ -4804,6 +4886,7 @@ int main(void) {
     RUN(desktop_store_reopens_and_prunes);
 
     RUN(a_second_server_keeps_its_own_volumes);
+    RUN(a_zips_archives_are_opened_with_it);
     RUN(a_remote_volume_is_listed_and_fetched_on_demand_and_refuses_changes);
     RUN(a_command_waits_for_the_page_and_runs_again);
     RUN(a_listing_takes_entries_of_its_own_scheme_only);

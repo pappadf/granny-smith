@@ -57,9 +57,11 @@ void rbv_board_children(struct object_emit *e, const rbv_board_spec_t *spec, rbv
     object_emit_with(e, "scsi", &scsi_class, &machine_scsi_build_ops, sizeof(machine_scsi_params_t),
                      &(machine_scsi_params_t){.ncr5380 = true});
     // The internal speaker takes the left channel
-    object_emit_with(
-        e, "sound", sound_class_named("asc"), &machine_asc_build_ops, sizeof(asc_params_t),
-        &(asc_params_t){.mix = ASC_MIX_CH_A, .version = spec->asc_version, .fifo_only = spec->asc_fifo_only});
+    object_emit_with(e, "sound", sound_class_named("asc"), &machine_asc_build_ops, sizeof(asc_params_t),
+                     &(asc_params_t){.mix = ASC_MIX_CH_A,
+                                     .version = spec->asc_version,
+                                     .fifo_only = spec->asc_fifo_only,
+                                     .mono = spec->asc_mono});
     object_emit_child(e, "floppy", floppy_class_for(FLOPPY_TYPE_SWIM),
                       &(floppy_params_t){.type = FLOPPY_TYPE_SWIM, .n_drives = n_drives});
     // A board chip: machine.board.rbv

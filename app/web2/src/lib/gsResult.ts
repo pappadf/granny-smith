@@ -44,32 +44,43 @@ export function gsErrorText(res: unknown): string {
 
 // The reason a leaf printed for a failure ("Error: the checkpoint's image
 // x.img is gone" -> "the checkpoint's image x.img is gone"): its last
-// "Error:" line, or null when it printed none.
+// "Error:" line, or null when it printed none.  A log line's own head
+// ("[checkpoint] 0 Error: ...") is not part of it.
 export function printedError(output: string): string | null {
   const lines = output
     .split('\n')
-    .map((l) => l.trim())
+    .map((l) => l.trim().replace(/^\[\w+\] \d+ /, ''))
     .filter((l) => /^Error:/i.test(l));
   const last = lines[lines.length - 1];
   return last ? last.replace(/^Error:\s*/i, '') : null;
 }
 
+// A prefix the core puts first: a subsystem's word, or a method's path under
+// one of the object tree's roots.  Any other dotted name is the user's own (an
+// Open Firmware variable a link sets) and says what was refused.
+const CORE_PREFIX =
+  /^(?:[a-z_][\w[\]]*|(?:machine|files|checkpoint|catalog|recorder|appletalk|log|shell)(?:\.[\w[\]]+)+): /;
+
 // A core error in the UI's words: the method and subsystem names the core
 // puts first ("machine.boot: nvram: ...") are dropped, and a model the
 // core names by id ("model 'iici'") is named as the UI does ("the
-// Macintosh IIci", from `names`).  The core's own text belongs in the
-// Terminal.
+// Macintosh IIci", from `names`), as is a card ("card 'mdc_8_24'").  A file
+// in the browser's storage is named without its directory, and an Open
+// Firmware variable ("nvram.boot-args: ...") keeps its name: a link sets it
+// by that.  The core's own text belongs in the Terminal.
 export function plainCoreError(text: string, names: Record<string, string> = {}): string {
   let out = text.trim();
   // Leading "<identifier>[.<identifier>...]: " prefixes, one or several.
   for (;;) {
-    const m = /^[a-z_][\w[\]]*(?:\.[\w[\]]+)*: /.exec(out);
+    const m = CORE_PREFIX.exec(out);
     if (!m) break;
     out = out.slice(m[0].length);
   }
-  return out.replace(/\bmodel '([\w-]+)'/g, (whole, id: string) =>
-    names[id] ? `the ${names[id]}` : whole,
-  );
+  return out
+    .replace(/\/opfs\/(?:[^/'"]+\/)*(?=[^/'"\s])/g, '')
+    .replace(/\b(?:model|card) '([\w-]+)'/g, (whole, id: string) =>
+      names[id] ? `the ${names[id]}` : whole,
+    );
 }
 
 // A failed gsEval result's reason in the UI's words (gsErrorText through

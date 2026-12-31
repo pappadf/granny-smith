@@ -52,6 +52,25 @@ files.path_exists("../../data/systems/System_6_0_5.dsk/partition1/System Folder/
 files.cp("../../data/systems/System_6_0_5.dsk/partition1/System Folder/Finder/rsrc/", F"${vars.WORK_DIR}/rsrc-dump/", {recursive = true})
 files.ls(F"${vars.WORK_DIR}/rsrc-dump")
 
+-- A host file with a resource fork (its "._" companion, which the copy
+-- writes) lists the fork's size and serves the same tree.
+do
+    local out = F"${vars.WORK_DIR}/copied"
+    files.mkdir(out)
+    files.cp("../../data/systems/System_6_0_5.dsk/partition1/System Folder/Finder", out .. "/Finder")
+    local fork, raw
+    for _, e in ipairs(files.list(out)) do
+        if e.name == "Finder" then fork = e.rsrc_size end
+    end
+    for _, e in ipairs(files.list(out .. "/Finder/rsrc")) do
+        if e.name == "_raw" then raw = e.size end
+    end
+    assert(fork and fork > 0, "the copied Finder lists no resource fork")
+    assert(raw == fork, F"the copy's _raw is ${raw} bytes, its fork ${fork}")
+    assert(#files.list(out .. "/Finder/rsrc/vers") > 0, "the copy's vers resources are not listed")
+    assert(not pcall(files.list, out .. "/Finder/nothing"), "a file was listed as a directory")
+end
+
 -- Drop the mount on the way out so the next test starts from a clean slate.
 local n = files.mounts.find("../../data/systems/System_6_0_5.dsk")
 files.mounts[n].unmount()

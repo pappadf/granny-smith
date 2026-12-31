@@ -43,6 +43,8 @@
 #include <string.h>
 
 #include "platform.h"
+#include "scheduler.h"
+#include "system.h"
 
 #include <stdatomic.h>
 #include <stddef.h>
@@ -335,11 +337,22 @@ void platform_audio_open(uint32_t src_rate_hz, int channels) {
     audio_open_on_main((int)src_rate_hz, channels);
 }
 
+// The machine's clock, sound included, outruns real time by more than this
+// many times (turbo): the ring laps itself and only fragments could be heard.
+#define SILENT_ABOVE_SPEED 4
+
+// (emulator thread) Whether the machine runs too fast for its sound to be heard.
+static bool too_fast_to_hear(void) {
+    scheduler_t *sched = system_scheduler();
+    return sched &&
+           scheduler_effective_speed_x256(sched) > (uint64_t)SILENT_ABOVE_SPEED * scheduler_cpu_speed_x256(sched);
+}
+
 // Push interleaved int16 frames to the stream: a local copy into the shared
 // ring plus atomic index updates.  No main-thread round trip — this
 // runs entirely on the emulation thread.
 void platform_audio_push(const int16_t *frames, int nframes) {
-    if (!frames || nframes <= 0)
+    if (!frames || nframes <= 0 || too_fast_to_hear())
         return;
     audio_ring_t *ring = &s_aring;
     int ch = s_aring_channels;

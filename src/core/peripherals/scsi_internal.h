@@ -116,6 +116,7 @@
 #define CMD_MODE_SENSE_10    0x5A
 
 // Sony vendor commands (CDU-8002 proprietary)
+#define CMD_SONY_EJECT           0xC0
 #define CMD_SONY_READ_TOC        0xC1
 #define CMD_SONY_PLAYBACK_STATUS 0xC4
 #define CMD_SONY_PAUSE           0xC5
@@ -602,6 +603,7 @@ void scsi_cdrom_read_header(scsi_t *scsi);
 
 // Handle START/STOP UNIT command
 void scsi_cdrom_start_stop_unit(scsi_t *scsi);
+void scsi_cdrom_eject_sony(scsi_t *scsi);
 
 // Handle PREVENT/ALLOW MEDIUM REMOVAL command
 void scsi_cdrom_prevent_allow(scsi_t *scsi);

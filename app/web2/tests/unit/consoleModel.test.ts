@@ -4,6 +4,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
   ConsoleModel,
+  chunkEntries,
   commandsText,
   jobOutputText,
   normalisePaste,
@@ -325,5 +326,57 @@ describe('copy and paste helpers', () => {
     expect(normalisePaste('› echo a  \r\n> echo b\r\n\r\n')).toBe('echo a\necho b');
     expect(normalisePaste('echo "x"\n')).toBe('echo "x"');
     expect(normalisePaste('a > b')).toBe('a > b');
+  });
+});
+
+describe('ConsoleModel under a flood of log lines', () => {
+  const log = (m: ConsoleModel, n: number, text = 'l') => {
+    for (let i = 0; i < n; i++) m.push({ kind: 'print', line: `${text}${i}`, log: true });
+  };
+
+  it('keeps the newest lines, says how many it left out, and other output whole', () => {
+    let now = 0;
+    const m = new ConsoleModel({
+      cap: 10_000,
+      now: () => now,
+      schedule: (fn) => frames.push(fn),
+      onFlush: (e) => (shown = e),
+    });
+    m.push({ kind: 'print', line: 'mine' });
+    m.push({
+      kind: 'print',
+      line: '[50 log lines dropped: more output than the Terminal could take]',
+      log: true,
+    });
+    log(m, 1100);
+    frame();
+    expect(shown[0].text).toBe('mine');
+    // 101 left out, one of them standing for 50, and the count's own line
+    expect(shown[1].text).toMatch(/^\[150 log lines dropped: /);
+    expect(shown[2].text).toBe('l100');
+    expect(shown).toHaveLength(1002);
+
+    // 10 ms later there is room for 40 more
+    now = 10;
+    log(m, 60, 'm');
+    frame();
+    expect(shown.slice(1002).map((e) => e.text)).toEqual([
+      expect.stringMatching(/^\[20 log lines dropped: /),
+      ...Array.from({ length: 40 }, (_, i) => `m${i + 20}`),
+    ]);
+  });
+});
+
+describe('chunkEntries', () => {
+  it('hands on the chunks a flush did not change', () => {
+    const at = (from: number, to: number): ConsoleEntry[] =>
+      Array.from({ length: to - from }, (_, i) => all[from + i]);
+    const all = Array.from({ length: 400 }, (_, i): ConsoleEntry => {
+      return { id: i, kind: 'text', text: `l${i}`, job: null };
+    });
+    const before = chunkEntries(at(0, 310));
+    const after = chunkEntries(at(20, 330), before);
+    expect(after.flatMap((c) => c.entries)).toEqual(at(20, 330));
+    expect(after.map((c, i) => c === before[i])).toEqual([false, true, true, false]);
   });
 });

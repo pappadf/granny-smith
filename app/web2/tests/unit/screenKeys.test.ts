@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { machine } from '@/state/machine.svelte';
 import { startScreenKeyGuard, screenHasKeyboard } from '@/lib/screenKeys';
 
@@ -73,6 +73,29 @@ describe('screen key guard', () => {
     locked = document.body;
     expect(screenHasKeyboard()).toBe(false);
     expect(press('keydown', 'F5', 'F5').prevented).toBe(false);
+  });
+
+  // Chrome on Linux sends no keyup for a dead key.
+  it('lets go of a dead key that never comes up, once', () => {
+    vi.useFakeTimers();
+    const ups: string[] = [];
+    const watch = (e: KeyboardEvent) => ups.push(e.code);
+    document.addEventListener('keyup', watch, true);
+    try {
+      locked = screen;
+      press('keydown', 'Dead', 'Equal');
+      press('keydown', 'a', 'KeyA');
+      vi.runAllTimers();
+      expect(ups).toEqual(['Equal']);
+      // One that does come up is left to its own keyup.
+      press('keydown', 'Dead', 'Backquote');
+      press('keyup', 'Dead', 'Backquote');
+      vi.runAllTimers();
+      expect(ups).toEqual(['Equal', 'Backquote']);
+    } finally {
+      document.removeEventListener('keyup', watch, true);
+      vi.useRealTimers();
+    }
   });
 
   it('removes its listeners when stopped', () => {

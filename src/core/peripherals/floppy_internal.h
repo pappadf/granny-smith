@@ -307,8 +307,6 @@ struct iwm {
     // SWIM mode tracking
     bool in_ism_mode; // true = ISM mode active
     uint8_t mode_switch_count; // 0-4: position in IWM->ISM 4-write sequence
-    uint8_t iwm_write_latch; // SWIM echoes last data bus byte on read
-    bool iwm_latch_valid; // true after write, cleared after read
 
     // ISM registers
     uint8_t ism_mode; // mode/status register

@@ -82,7 +82,10 @@ backspace overprinting and "print, CR, print again" behave as on the printer.
 `tof` is top of form; `page_top` the top edge of the sheet being printed.
 Power-on puts the print line `tof_offset` (default 80/144 in) below the
 sheet's top edge — where both the Lisa and the Macintosh drivers expect it —
-and a sheet is the form length long. A sheet is finished lazily, when a line
+and a sheet is the form length long; a form length set while the sheet is
+blank (`ESC H`) is that sheet's. Setting `paper` puts new paper in: the print
+line is at its top of form again, and the form length is the paper's
+(`iw_interp_new_paper`). A sheet is finished lazily, when a line
 is committed below it or the job ends, so reverse feeds within a sheet work;
 the paper cannot roll back above the sheet being printed. Blank sheets are
 never emitted. Perforation skip and cut-sheet mode follow imagewriter.md §5.2.
@@ -215,7 +218,9 @@ polls the status through a print, `imagewriter-names` feeds a query).
 The byte stream carries no title. On a Macintosh the machine glue gives the
 printer a title source (`iw_printer_set_title_source`) that reads the
 foreground application's name from the low-memory global `CurApName` as the
-job begins (the Finder for Print Directory); on the Lisa, or when the global
+job begins and with each piece of it until its first sheet is done (the Finder
+for Print Directory). The name found most often is the title: under System 7
+another application may have the processor as the first byte arrives. On the Lisa, or when the global
 holds no name (the boot prompt), the title is `Print`. It names the PDF's
 document title and its file.
 

@@ -237,6 +237,7 @@ interrupt line rides the card's block (`card_slot_save_irq`).
 | `tests/integration/iicx-824gc-millions` | the card's pictures equal QuickDraw's (`force_decline`) at 32, 16 and 8 bpp |
 | `tests/integration/iicx-824gc-monitors` | every monitor configuration on the genuine and the substitute ROM: sense, geometry, declared depths, the Finder; another monitor at the next boot; a system without 32-bit QuickDraw; the IIci's direct startup depths |
 | `tests/integration/iicx-824gc-restart` | the picture after a checkpoint load, Special > Restart, and a boot that falls back to 1 bpp |
+| `tests/integration/iicx-824gc-32bit` | text, icons and window controls the accelerator draws with 32-bit addressing and RAM above 16 MB |
 | `tests/unit/suites/gc824_vidcomm` | VidComm geometry that does not fit the DRAM; the RAMDAC's depth register; the CRTC's choice of raster; the monochrome palette; the source transfer modes at each depth |
 
 ## 7. Known debts

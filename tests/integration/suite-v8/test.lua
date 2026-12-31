@@ -91,22 +91,32 @@ end)
 -- the block asserts while a FIFO holds fewer than 512 bytes.  With an
 -- interrupt that only fired on a downward crossing every SysBeep was silent.
 -- Cmd-F opens the Finder's modal Find dialog; a click outside it beeps.
-mac.row("lcii-71-sysbeep", function()
-    mac.boot_finder(fill{label = "lcii-71-sysbeep", model = "lcii", hd = hd_71, w = 640, h = 480})
-    machine.input.keyboard.down(0x37)
-    machine.scheduler.run(2000000)
-    machine.input.keyboard.press(0x03)
-    machine.scheduler.run(2000000)
-    machine.input.keyboard.up(0x37)
-    machine.scheduler.run(60000000)
-    machine.sound.capture.start()
-    mac.click(40, 440)
-    machine.scheduler.run(60000000)
-    machine.sound.capture.stop()
-    local peak = machine.sound.capture.peak
-    echo(F"lcii-71-sysbeep: ${machine.sound.capture.frames} frames, peak ${peak}")
-    assert(peak > 0, "lcii-71-sysbeep: the beep is silent")
-end)
+-- Sound Manager 3 (7.5 and later) fills only FIFO A of the monaural block and
+-- answers only its bit: an interrupt that waited for FIFO B too would hold the
+-- Mac in its handler for good, so the ticks must run on after the beep.
+local function sysbeep_row(label, hd)
+    mac.row(label, function()
+        mac.boot_finder(fill{label = label, model = "lcii", hd = hd, w = 640, h = 480})
+        machine.input.keyboard.down(0x37)
+        machine.scheduler.run(2000000)
+        machine.input.keyboard.press(0x03)
+        machine.scheduler.run(2000000)
+        machine.input.keyboard.up(0x37)
+        machine.scheduler.run(60000000)
+        machine.sound.capture.start()
+        mac.click(40, 440)
+        machine.scheduler.run(60000000)
+        machine.sound.capture.stop()
+        local peak = machine.sound.capture.peak
+        echo(F"${label}: ${machine.sound.capture.frames} frames, peak ${peak}")
+        assert(peak > 0, F"${label}: the beep is silent")
+        local ticks = machine.debug.mac.globals.read("Ticks")
+        machine.scheduler.run(20000000)
+        assert(machine.debug.mac.globals.read("Ticks") > ticks, F"${label}: the Mac froze after the beep")
+    end)
+end
+sysbeep_row("lcii-71-sysbeep", hd_71)
+sysbeep_row("lcii-753-sysbeep", hd_753)
 
 mac.suite_done()
 quit()

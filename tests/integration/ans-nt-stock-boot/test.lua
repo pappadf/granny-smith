@@ -27,8 +27,9 @@
 --   B4  the logon screen
 --   B5  Ctrl+Alt+Del, Return: Administrator is on the desktop
 --
--- BUDGET.  6.9 G instructions to the desktop on 6 November 2026, against
--- 8.3 G on the 2.26NT ROM: this ROM's POST is the shorter.
+-- BUDGET.  4.6 G instructions to the desktop, against 6.0 G on the 2.26NT
+-- ROM: this ROM's POST is the shorter.  The desktop golden holds the taskbar
+-- clock at 9:00, which turns to 9:01 some 2.4 G after the desktop is complete.
 
 local mac = dofile("../lib/mac.lua")
 dofile("../lib/ans.lua")

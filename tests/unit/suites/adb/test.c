@@ -716,6 +716,26 @@ TEST(test_a_flush_keeps_the_last_queued_level) {
     teardown(adb);
 }
 
+// A button held through a bus reset or a Flush is reported again: how a ROM
+// learns at startup that it is down.
+TEST(test_a_held_button_is_reported_after_a_reset) {
+    adb_t *adb = setup();
+    uint8_t r0[8];
+    uint8_t out[8];
+    int n = 0;
+    adb_mouse_event(adb, true, 0, 0);
+    ASSERT_TRUE(talk_r0(adb, 3, r0));
+    static const uint8_t cmds[] = {0x00, (3 << 4) | 0x01}; // SendReset; Flush, mouse
+    for (int i = 0; i < 2; i++) {
+        adb_transact(adb, cmds[i], NULL, 0, out, &n);
+        ASSERT_TRUE(talk_r0(adb, 3, r0));
+        ASSERT_EQ_INT(0x00, r0[0]);
+        ASSERT_EQ_INT(0x80, r0[1]);
+        ASSERT_TRUE(!talk_r0(adb, 3, r0));
+    }
+    teardown(adb);
+}
+
 // Run one Talk on the VIA shift-register path and abort it the way the ROM's
 // SRQ scan does: CMD, then straight back to IDLE without fetching a byte.
 static void aborted_via_talk(adb_t *adb, uint8_t cmd) {
@@ -774,11 +794,9 @@ TEST(test_an_aborted_mouse_talk_re_presents_its_report) {
 
 // === Extended mouse (handler $04) ==========================================
 //
-// The Cursor Device Manager asks for handler $04, reads Register 1, and then
-// decodes 4-byte reports with 13-bit deltas, so one report carries a frame's
-// motion.  MkLinux DR3 also asks for $04 but never reads Register 1 and
-// takes only bits 6-0 of each delta: until Register 1 is read, deltas stay
-// within the classic +-63.
+// The Cursor Device Manager and Linux both ask for handler $04 and read
+// Register 1, but Linux takes only bits 6-0 of each delta: a report stays
+// within +-63 for either.
 
 static void select_extended(adb_t *adb) {
     uint8_t data[2] = {0x63, 0x04};
@@ -825,46 +843,35 @@ TEST(test_the_extended_mouse_sends_four_bytes) {
     teardown(adb);
 }
 
-TEST(test_wide_deltas_wait_for_register_one) {
+TEST(test_long_motion_takes_several_extended_reports) {
     adb_t *adb = setup();
     uint8_t out[8];
     int n = 0, dx, dy;
 
-    select_extended(adb);
-
-    // Not identified yet: a +-63 report, the rest kept for the next poll.
-    adb_mouse_move(adb, 300, -200);
-    ASSERT_EQ_INT(4, talk_mouse(adb, out));
-    decode_extended(out, &dx, &dy);
-    ASSERT_EQ_INT(63, dx);
-    ASSERT_EQ_INT(-64, dy);
-    int pdx, pdy;
-    adb_mouse_pending(adb, &pdx, &pdy);
-    ASSERT_EQ_INT(300 - 63, pdx);
-    ASSERT_EQ_INT(-200 + 64, pdy);
-
     // Register 1: the 8-byte device record, class mouse, one button.
+    select_extended(adb);
     ASSERT_TRUE(adb_transact(adb, (uint8_t)((3 << 4) | 0x0D), NULL, 0, out, &n));
     ASSERT_EQ_INT(8, n);
     ASSERT_EQ_INT(72, (out[4] << 8) | out[5]); // counts per inch
     ASSERT_EQ_INT(1, out[6]); // classMouse
     ASSERT_EQ_INT(1, out[7]); // buttons
 
-    // Identified: everything left goes in one report.
-    ASSERT_EQ_INT(4, talk_mouse(adb, out));
-    decode_extended(out, &dx, &dy);
-    ASSERT_EQ_INT(300 - 63, dx);
-    ASSERT_EQ_INT(-200 + 64, dy);
-    adb_mouse_pending(adb, &pdx, &pdy);
-    ASSERT_EQ_INT(0, pdx);
-    ASSERT_EQ_INT(0, pdy);
-
-    // A new handler is a new driver: identified again by Register 1.
-    select_extended(adb);
-    adb_mouse_move(adb, 100, 0);
-    talk_mouse(adb, out);
-    decode_extended(out, &dx, &dy);
-    ASSERT_EQ_INT(63, dx);
+    // The low 7 bits alone and all 13 give the same delta, and none is lost.
+    adb_mouse_move(adb, 300, -200);
+    int x = 0, y = 0, reports = 0;
+    while (talk_mouse(adb, out) == 4 && reports < 10) {
+        decode_extended(out, &dx, &dy);
+        ASSERT_EQ_INT(dx, (int8_t)(uint8_t)(out[1] << 1) / 2);
+        ASSERT_EQ_INT(dy, (int8_t)(uint8_t)(out[0] << 1) / 2);
+        x += dx;
+        y += dy;
+        reports++;
+        if (x == 300 && y == -200)
+            break;
+    }
+    ASSERT_EQ_INT(300, x);
+    ASSERT_EQ_INT(-200, y);
+    ASSERT_EQ_INT(5, reports);
 
     teardown(adb);
 }
@@ -922,11 +929,12 @@ int main(void) {
     RUN(test_a_click_lands_where_the_pointer_went);
     RUN(test_keys_and_clicks_keep_the_users_order);
     RUN(test_a_flush_keeps_the_last_queued_level);
+    RUN(test_a_held_button_is_reported_after_a_reset);
     RUN(test_an_aborted_register_talk_does_not_make_the_mouse_answer);
     RUN(test_an_aborted_mouse_talk_re_presents_its_report);
     RUN(test_an_aborted_talk_keeps_a_queued_click_in_order);
     RUN(test_the_extended_mouse_sends_four_bytes);
-    RUN(test_wide_deltas_wait_for_register_one);
+    RUN(test_long_motion_takes_several_extended_reports);
     RUN(test_register_one_needs_the_extended_handler);
     RUN(test_new_mouse_data_calls_the_data_hook);
     printf("[PASS] All ADB tests passed\n");

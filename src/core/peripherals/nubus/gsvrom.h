@@ -34,11 +34,11 @@ typedef enum gsvrom_personality {
 typedef enum gsvrom_frag_kind {
     GSVROM_FRAG_INIT = 0, // PrimaryInit sExecBlock
     GSVROM_FRAG_DRVR, // the DRVR sBlock
-    GSVROM_FRAG_SINIT, // SecondaryInit sExecBlock (GC only)
+    GSVROM_FRAG_SINIT, // SecondaryInit sExecBlock (24AC and GC)
 } gsvrom_frag_kind_t;
 
 // Returns the personality's assembled code fragment and its size, or
-// NULL when the personality has no such block (e.g. SINIT off the GC).
+// NULL when the personality has no such block (e.g. SINIT on the 8*24).
 // The pointer is static storage — never freed.
 const uint8_t *gsvrom_frag(gsvrom_personality_t p, gsvrom_frag_kind_t k, size_t *out_size);
 

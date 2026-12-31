@@ -245,9 +245,13 @@ const RAW_DOWNLOAD_IN_MEMORY_MAX = 512 * 1024 * 1024;
 // System Access save picker), so neither OPFS nor memory ever holds the raw
 // image; a browser without the picker gets an in-memory Blob up to
 // RAW_DOWNLOAD_IN_MEMORY_MAX.  `onProgress` hears bytes written of the total.
+// `source`: makes the .dmg to read in place of the one at `path` (the disk as
+// a machine has it now), once the user has picked a file: the picker opens
+// only for a click just made.
 export async function downloadRawImage(
   path: string,
   onProgress?: (done: number, total: number) => void,
+  source: () => Promise<string> = async () => path,
 ): Promise<{ ok: boolean; error?: string }> {
   const info = (await gsEval('files.udif_info', [path])) as { bytes?: number } | null;
   const total =
@@ -274,10 +278,11 @@ export async function downloadRawImage(
       } catch {
         return { ok: false, error: 'cancelled' };
       }
+      const from = await source();
       const out = await handle.createWritable();
       try {
         for (let at = 0; at < total;) {
-          const part = await xferReadDisk(path, at, window);
+          const part = await xferReadDisk(from, at, window);
           if (!part.length) break;
           await out.write(part);
           at += part.length;
@@ -295,9 +300,10 @@ export async function downloadRawImage(
         ok: false,
         error: `this browser cannot save a ${formatSize(total)} raw image (no save picker); save the .dmg instead`,
       };
+    const from = await source();
     const parts: Uint8Array[] = [];
     for (let at = 0; at < total;) {
-      const part = await xferReadDisk(path, at, window);
+      const part = await xferReadDisk(from, at, window);
       if (!part.length) break;
       parts.push(part);
       at += part.length;

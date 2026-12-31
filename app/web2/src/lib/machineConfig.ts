@@ -34,6 +34,28 @@ export function defaultDocument(profile: MachineProfile): ConfigDocument {
   return cloneDocument(profile.defaults);
 }
 
+// The model's defaults for an unedited document `doc` whose profile has
+// changed under it (a card ROM was stored or deleted).  A card on Apple's ROM
+// and the same card on the generic one are two cards, and so are the values
+// of an option: what `doc` shows stays chosen while it is still offered, and
+// only the user changes it.
+export function refreshedDefaults(profile: MachineProfile, doc: ConfigDocument): ConfigDocument {
+  const next = defaultDocument(profile);
+  const base = (id: string) => card(profile, id)?.variant_of ?? id;
+  for (const c of next.cards) {
+    const shown = doc.cards.find((x) => x.slot === c.slot);
+    if (!shown || shown.card === c.card) continue;
+    if (!card(profile, shown.card) || base(shown.card) !== base(c.card)) continue;
+    c.card = shown.card;
+    if (doc.displays[c.slot]) next.displays[c.slot] = { ...doc.displays[c.slot] };
+  }
+  for (const o of profile.options) {
+    const shown = doc.options[o.id];
+    if (shown !== undefined && o.values.some((v) => v.id === shown)) next.options[o.id] = shown;
+  }
+  return next;
+}
+
 // --- Options --------------------------------------------------------------
 
 // The options worth a row: those with a choice to make.
@@ -283,6 +305,23 @@ export function startupKey(s: StartupDevice): string {
 // PowerPC boot code (Mac OS X on a G3), else the first.
 export function defaultStartupPartition(parts: DiskPartition[]): number | undefined {
   return (parts.find((p) => p.powerpc_booter) ?? parts[0])?.partition;
+}
+
+// What keeps the chosen startup volume from starting, or null: a volume with
+// PowerPC boot code (Mac OS X) on a bus Mac OS X doesn't start from, in a
+// model that has a bus it does start from.
+export function startupWarning(
+  profile: MachineProfile,
+  doc: ConfigDocument,
+  partitions: Record<string, DiskPartition[]>,
+): string | null {
+  const s = doc.startup;
+  const bus = s && locateBay(profile, s.bay)?.bus;
+  if (!s?.partition || !bus || bus.mac_os_x) return null;
+  if (!profile.storage.some((b) => b.mac_os_x)) return null;
+  const volume = partitions[positionKey(s)]?.find((p) => p.partition === s.partition);
+  if (!volume?.powerpc_booter) return null;
+  return 'Mac OS X starts from an ATA disk only. Add a hard disk on an ATA bus and choose this image there.';
 }
 
 // Keep the startup device's partition one its disk has: with the disk's
@@ -575,9 +614,19 @@ export function bootDocument(
   return { doc: next, empty: dropped };
 }
 
-// Warnings the dialog shows; none of them blocks Start.
-export function configWarnings(profile: MachineProfile, doc: ConfigDocument): string[] {
+// Revisions 1 and 2 of the Macintosh Plus ROM.  They give up on a SCSI disk
+// that answers its first command after power-on with "unit attention", as the
+// emulated disks do; revision 3 asks again.
+const NO_SCSI_START_ROMS = new Set(['4d1eeee1', '4d1eeae1']);
+
+// Warnings the dialog shows for `doc` as Start will boot it, with ROM
+// `romId`; none of them blocks Start.
+export function configWarnings(profile: MachineProfile, doc: ConfigDocument, romId = ''): string[] {
   const out: string[] = [];
+  if (NO_SCSI_START_ROMS.has(romId.toLowerCase()) && doc.storage.some((d) => d.type === 'hd'))
+    out.push(
+      "This revision of the Plus ROM can't start from a hard disk. Start from a floppy; the hard disk then appears on the desktop.",
+    );
   if (displayDevices(profile, doc).length === 0 && profile.slots.length > 0)
     out.push('This machine has no built-in video. It will start with no screen.');
   return out;

@@ -5,7 +5,7 @@ beforeEach(() => setZoomFit());
 
 // Until the user picks a zoom, the screen is fitted to the display area at
 // the largest whole-number zoom, 100 %, 200 % or 300 %, or 50 % when even
-// 100 % does not fit: a fractional zoom turns a 1-bit dither into moiré.
+// 100 % does not nearly fit: a fractional zoom turns a 1-bit dither into moiré.
 describe('fitZoom', () => {
   it('fits a 640x480 screen into a 1380x560 area at 100 %, not 110 %', () => {
     fitZoom(640, 480, 1, 1380, 560);
@@ -27,10 +27,16 @@ describe('fitZoom', () => {
   it('takes 50 % when even 100 % does not fit (a 21-inch 1152x870)', () => {
     fitZoom(1152, 870, 1, 1360, 504);
     expect(machine.zoom).toBe(50);
-    fitZoom(1152, 870, 1, 1360, 796);
+    fitZoom(1152, 870, 1, 1000, 870);
     expect(machine.zoom).toBe(50);
     fitZoom(1152, 870, 1, 1360, 870);
     expect(machine.zoom).toBe(100);
+  });
+
+  it('stays at 100 % and scrolls when up to an eighth is missing', () => {
+    expect(fitZoomFor(720, 364, 1.5, 1300, 485)).toBe(100);
+    expect(fitZoomFor(720, 364, 1.5, 1300, 470)).toBe(50);
+    expect(fitZoomFor(640, 480, 1, 1380, 440)).toBe(100);
   });
 
   it('never goes below 50 % (a larger screen scrolls)', () => {

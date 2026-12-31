@@ -287,15 +287,35 @@ static void on_select(void *ctx, bool selected) {
     iw_printer_update_status(p);
 }
 
+// Whose job it is, asked again as more of it arrives: another application may
+// have the processor for the moment the first byte takes, so the title is the
+// name most of the asking finds (a majority vote, `title_votes` ahead).  It
+// is settled once the document that carries it is started.
+static void job_retitle(iw_printer_t *p) {
+    iw_job_state_t *j = &p->job;
+    char now[sizeof(j->title)];
+    if (p->pdf || !p->title_fn || !p->title_fn(now, sizeof(now)) || !now[0])
+        return;
+    if (strcmp(now, j->title) == 0)
+        j->title_votes++;
+    else if (j->title_votes > 0)
+        j->title_votes--;
+    else {
+        snprintf(j->title, sizeof(j->title), "%s", now);
+        j->title_votes = 1;
+    }
+}
+
 // Start a job: the first byte after idle.
 static void job_begin(iw_printer_t *p) {
     iw_job_state_t *j = &p->job;
     j->job_active = true;
     j->job_id++;
     j->buffer_peak = (uint32_t)byteq_len(&p->input);
-    // The application printing is the one in front as the job begins
-    if (!p->title_fn || !p->title_fn(j->title, sizeof(j->title)) || !j->title[0])
-        snprintf(j->title, sizeof(j->title), "%s", "Print");
+    // The application printing is the one in front (job_retitle)
+    snprintf(j->title, sizeof(j->title), "%s", "Print");
+    j->title_votes = 0;
+    job_retitle(p);
     byteq_clear(&p->capture);
     iw_interp_begin_job(&p->interp);
     LOG_OBJ(p->object, 2, "job %u started ('%s')", (unsigned)j->job_id, j->title);
@@ -436,6 +456,8 @@ static void interpret_bytes(iw_printer_t *p, const uint8_t *data, size_t len) {
 
 // interpret_bytes, then the status line.
 static void interpret(iw_printer_t *p, const uint8_t *data, size_t len) {
+    if (p->job.job_active)
+        job_retitle(p);
     interpret_bytes(p, data, len);
     iw_printer_update_status(p);
 }
