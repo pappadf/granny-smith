@@ -47,7 +47,7 @@ import {
 import { loadCheckpoint } from './checkpoint';
 import { routePrintLine } from './logSink';
 import { modelName } from './profile';
-import { xferChunkBytes, xferReadAll, xferWrite } from './xfer';
+import { xferChunkBytes, xferRead, xferReadAll, xferWrite } from './xfer';
 import { reconcileUiWithMachine, prepareFreshMachine, recordRecentBoot } from './boot';
 import { showNotification } from '@/state/toasts.svelte';
 import { machine } from '@/state/machine.svelte';
@@ -534,6 +534,7 @@ export async function acceptFilesAsCategory(
       if (!stored.ok && isArchive) {
         const inner = await probeArchive(staging, false, [category], true);
         if (inner?.stored) stored = { ok: true, path: inner.path };
+        else if (inner === DAMAGED) stored = { ok: false, reason: DAMAGED.reason };
         if (inner) tellArchive(file.name, inner);
       }
     } finally {
@@ -874,7 +875,7 @@ async function probeStaged(
 // that only might be a disk by its size (looksLikeDisk) is taken when nothing
 // else in the archive is a medium: the first such.  Dot files (AppleDouble
 // "._" sidecars, which some zips carry) are never media.  Null when no member
-// is a medium.
+// is a medium; an archive that cannot be read is refused as damaged.
 async function probeArchive(
   stagingPath: string,
   quiet: boolean,
@@ -887,9 +888,12 @@ async function probeArchive(
     members = await walkFiles(stagingPath);
   } catch (e) {
     // An unreadable or oversized listing is said, not taken for an empty one.
-    const msg = e instanceof Error ? e.message : String(e);
-    showNotification(msg.charAt(0).toUpperCase() + msg.slice(1), 'error');
-    return null;
+    const msg = errorText(e);
+    // The archive itself, recognised by its head, does not open.
+    if (/not a directory/i.test(msg)) return DAMAGED;
+    console.error('upload: archive listing failed', e);
+    const why = msg.split(': ').pop() ?? msg;
+    return { stored: false, reason: `could not be read (${why})`, severity: 'error' };
   }
   const parts: ArchivePart[] = [];
   for (const evident of [true, false]) {
@@ -912,8 +916,18 @@ async function probeArchive(
     }
     if (parts.length) break;
   }
+  // Nothing found: because a member cannot be read, in a damaged archive?
+  if (!parts.length)
+    for (const inner of members)
+      if (!(await xferRead(inner, 0, 1).catch(() => null))) return DAMAGED;
   return joinParts(parts);
 }
+
+const DAMAGED: FileOutcome = {
+  stored: false,
+  reason: 'is incomplete or damaged: download or copy it again',
+  severity: 'error',
+};
 
 // The archive format of the file at `path` ("zip", "sit", "cpt", "hqx",
 // "bin", "gz"), or '' when it is none -- decided by the core from the file's
@@ -1105,9 +1119,15 @@ export async function persistAs(
 ): Promise<PersistOutcome> {
   const descriptor = MEDIA_TYPES[category];
   const result = await descriptor.validate(sourcePath, gsEval);
-  // A refusal says why; anything else is simply not this kind of file.
-  if (!result.valid)
-    return { ok: false, reason: result.reject ?? `is not a valid ${descriptor.label}` };
+  // A refusal says why; anything else is simply not this kind of file, or one
+  // nothing here reads (a 7-Zip archive).
+  if (!result.valid) {
+    const refusal =
+      result.reject ?? (await identifyFile(gsEval, sourcePath).catch(() => null))?.refusal;
+    const reason =
+      result.reject ?? (refusal ? `is ${refusal}` : `is not a valid ${descriptor.label}`);
+    return { ok: false, reason };
+  }
   return persist(sourcePath, originalName, descriptor, result.info, opts);
 }
 

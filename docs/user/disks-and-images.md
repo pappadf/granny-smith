@@ -24,8 +24,9 @@ several, all are stored, and the message lists them, with the reason for
 any that was not. A disk image that is only wrapped
 (a MacBinary or BinHex Disk Copy 6 image, such as `name.img.bin`) is
 the disk itself: it is stored and used as a hard disk as it is, wrapper
-and all. (7-Zip archives are not supported: extract them on your
-computer first.)
+and all. (7-Zip and RAR archives are not supported: extract them on your
+computer first.) An archive or `.dmg` whose download was cut off is refused
+as incomplete or damaged: download it again.
 
 ### 1.1 How a file is recognised
 

@@ -573,6 +573,47 @@ describe('a dropped disk image in a MacBinary wrapper', () => {
   });
 });
 
+// Files nothing here can open say what they are, whichever way they come in.
+describe('an archive that cannot be opened', () => {
+  const file = (name: string) => new File([new Uint8Array(3000).fill(0x37)], name);
+  const identify = (over: Record<string, unknown>) =>
+    bridge.reply('files.identify', (a: unknown) => ({
+      ...fakeIdentify((a as [string])[0]),
+      opens: false,
+      ...over,
+    }));
+
+  it('of an unsupported format is named, with what to do', async () => {
+    identify({ refusal: 'a 7-Zip archive: extract it first' });
+    await acceptFiles([file('Disk.7z')]);
+    await acceptFilesIntoCategory([file('Disk.7z')], 'hd');
+    await acceptFilesIntoCategory([file('Disk.7z')], 'rom');
+    expect(toastText().every((m) => m === "'Disk.7z' is a 7-Zip archive: extract it first")).toBe(
+      true,
+    );
+    expect(toastText().length).toBeGreaterThan(0);
+    expect(scratchLeft()).toEqual([]);
+  });
+
+  it('is said to be damaged when it does not list, without its scratch path', async () => {
+    identify({ archive: 'sit' });
+    bridge.reply('files.list', (a: unknown) => ({
+      error: `files.list: cannot open directory '${(a as [string])[0]}': Not a directory`,
+    }));
+    await acceptFiles([file('Game.sit')]);
+    await acceptFilesIntoCategory([file('Game.sit')], 'fd');
+    const damaged = "'Game.sit' is incomplete or damaged: download or copy it again";
+    expect(new Set(toastText())).toEqual(new Set([damaged]));
+  });
+
+  it('is said to be damaged when its one file cannot be read', async () => {
+    identify({ archive: 'hqx' });
+    bridge.reply('files.list', [{ name: 'Game.sit', kind: 'file', size: 2000 }]);
+    await acceptFiles([file('Game.hqx')]);
+    expect(toastText()).toEqual(["'Game.hqx' is incomplete or damaged: download or copy it again"]);
+  });
+});
+
 // The same disk loaded again, under another name or from
 // another place, is the copy stored already -- nothing new is stored, and the
 // user is told so.

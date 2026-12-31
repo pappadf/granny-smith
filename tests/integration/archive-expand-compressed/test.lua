@@ -34,5 +34,13 @@ assert(#files.list(F"${w}/mactest.sit.hqx/MacTest Disk.image/partition1") > 0, "
 assert(expandable(F"${w}/big.zip", "Big.dsk") == "unknown", "a 65 MB compressed member was probed")
 assert(files.expandable(F"${w}/big.zip/Big.dsk") == false, "a 65 MB compressed member was decoded to probe it")
 assert(#files.list(F"${w}/big.zip/Big.dsk/partition1") > 0, "the large member does not list when asked")
+
+-- A file nothing here opens says what it is: a cut-off zip or .dmg, an
+-- archive format with no reader.
+for name, what in pairs{["cut.zip"] = "damaged zip", ["cut.dmg"] = "damaged disk image", ["Disk.7z"] = "7%-Zip"} do
+    local id = files.identify(F"${w}/${name}")
+    assert(not id.opens and id.archive == "", F"${name} opens")
+    assert(id.refusal:find(what), F"${name} is refused as '${id.refusal}'")
+end
 echo("archive-expand-compressed-ok")
 quit()

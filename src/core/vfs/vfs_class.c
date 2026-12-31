@@ -762,6 +762,29 @@ static const rom_info_t *identify_rom(image_t *img, uint64_t size) {
     return row;
 }
 
+// What the file at `path` is when it is one nothing here reads, as a
+// `refusal` ("a 7-Zip archive, ..."), or NULL: an archive format with no
+// reader, or a zip whose end, where its directory is, is missing.
+// `arch` is the archive it was recognised as, or NULL.
+static const char *identify_unreadable(const char *path, const char *arch) {
+    if (arch)
+        return NULL;
+    int err = 0;
+    source_t *s = source_open_path(path, GS_FORK_DATA, &err);
+    uint8_t head[6] = {0};
+    int64_t n = s ? source_read(s, 0, head, sizeof head) : 0;
+    source_release(s);
+    if (n != (int64_t)sizeof head)
+        return NULL;
+    if (memcmp(head, "7z\xBC\xAF\x27\x1C", 6) == 0)
+        return "a 7-Zip archive, which Granny Smith cannot open: extract it on your computer first";
+    if (memcmp(head, "Rar!\x1A\x07", 6) == 0)
+        return "a RAR archive, which Granny Smith cannot open: extract it on your computer first";
+    if (memcmp(head, "PK\x03\x04", 4) == 0)
+        return "an incomplete or damaged zip archive: download or copy it again";
+    return NULL;
+}
+
 // `files.identify(path)` -- what a file is, as one map: whether the image
 // layer opens it (and why not), the archive it is, its wrapper layers, its
 // size and tags, the floppy layout its size implies, its partition map and
@@ -773,16 +796,22 @@ static DEF_METHOD(files_method_identify) {
     value_map_builder_t *b = val_map_new();
     const char *arch = archive_identify_file(path);
     uint64_t file_size = identify_file_size(path);
-    image_t *img = image_open_readonly(path);
+    // Not opened as raw sectors when it is a known kind of something else.
+    const char *unreadable = identify_unreadable(path, arch);
+    image_t *img = unreadable ? NULL : image_open_readonly(path);
     char error[256];
-    snprintf(error, sizeof error, "%s", img ? "" : image_open_error());
+    snprintf(error, sizeof error, "%s", unreadable ? unreadable : img ? "" : image_open_error());
     // A raw ProFile file of 532-byte blocks need not be a whole number of
     // 512-byte sectors: open it as one.
     bool profile_open = false;
-    if (!img && file_size && file_size % (512 + 20) == 0) {
+    if (!img && !unreadable && file_size && file_size % (512 + 20) == 0) {
         img = image_open_kind(path, &(image_open_opts_t){.kind = IMAGE_KIND_PROFILE}, NULL, 0);
         profile_open = img != NULL;
     }
+    // A UDIF is known by the trailer at its end, which a cut-off one lacks.
+    const char *dot = strrchr(path, '.');
+    if (!img && !arch && !error[0] && file_size && dot && strcasecmp(dot, ".dmg") == 0)
+        snprintf(error, sizeof error, "an incomplete or damaged disk image: download or copy it again");
     image_facts_t f = {.opens = img && !profile_open};
     val_map_put(b, "opens", val_bool(img != NULL));
     val_map_put(b, "refusal", val_str(img ? "" : error)); // not "error": a map with one is a failure (result contract)
