@@ -12,13 +12,16 @@
   const LEGACY_URL = 'https://pappadf.github.io/gs-pages/';
 
   let open = $state(false);
+  // Continue was clicked on this page (all that is known where localStorage
+  // is blocked).
+  let dismissed = false;
 
   $effect(() => {
     // A page opened to boot a machine from its URL asks nothing: the
     // notice waits for a visit to the start screen (after a Shut down, or a
     // boot that failed), not the next load.
     const live = machine.status === 'running' || machine.status === 'paused';
-    if (urlBoot.requested && (urlBoot.showProgress || live)) return;
+    if (dismissed || (urlBoot.requested && (urlBoot.showProgress || live))) return;
     try {
       if (localStorage.getItem(DISMISS_KEY) !== '1') open = true;
     } catch {
@@ -27,6 +30,7 @@
   });
 
   function onContinue() {
+    dismissed = true;
     try {
       localStorage.setItem(DISMISS_KEY, '1');
     } catch {
