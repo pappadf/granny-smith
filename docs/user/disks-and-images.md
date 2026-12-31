@@ -161,7 +161,7 @@ Right-click an image:
 | **Save with the Mac's changes…** | Download a disk that is in a drive as the Mac has it now, with everything it wrote to it (an installed System, say), as one new image. Another machine can start from it. Shut the Mac down inside itself first (Special › Shut Down) for a clean disk. |
 | **Export as raw image…** | Download a `.dmg` as a plain, uncompressed image. |
 | **Compact (store as .dmg)** | Convert a large raw hard-disk or CD image to compact storage and remove the raw file. Saved machines that use the raw file will no longer find it. |
-| **Rename** | Rename the stored file. Not while it is inserted or mounted (the item is greyed): eject or unmount it first. |
+| **Rename** | Rename the stored file. Not while it is inserted or mounted (the item is greyed): eject a floppy or CD first; for a hard disk, shut the machine down. |
 | **Delete** | Remove it (asks first). Not while it is inserted or mounted. Not the ROM of the running machine either (greyed, as is **Rename**): its saved state needs the file to resume. Shut the machine down first. Both are greyed too while a machine in another tab of the browser uses the file. |
 
 ## 5. The Filesystem panel
@@ -223,7 +223,8 @@ What you can do:
   is in its hidden `._` companion.
 - A disk image, inside an image or archive or anywhere in the browser's
   storage, can be put straight into the machine: **Insert into floppy
-  drive**, **Attach as hard disk**, **Insert into CD-ROM drive**.
+  drive**, **Attach as hard disk**, **Insert into CD-ROM drive** (not one
+  that is in a drive already).
 - A partitioned disk shows only its partitions with a file system the
   emulator reads (`partitionN`, numbered as in the disk's partition map):
   drivers, free space and partitions of other systems (A/UX swap, Linux)

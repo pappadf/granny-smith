@@ -357,6 +357,14 @@ export async function usedByOtherTab(paths: string[]): Promise<string | null> {
 export const OTHER_TAB_REFUSAL =
   'The machine in another tab of this browser is using it: shut it down there, or close that tab, first';
 
+// What the user must do before a file this tab's machine uses at `path` can be
+// changed: a floppy or a disc can be ejected, a hard disk stays in until the
+// machine is shut down.
+export function releaseAdvice(path: string): string {
+  const kind = images.mounted[path]?.kind;
+  return kind === 'fd' || kind === 'cd' ? 'Eject it first' : 'Shut the machine down first';
+}
+
 // Tell the other tabs which images and ROMs this tab's machine uses (none
 // when `live` is false).  A later call supersedes one still asking the core.
 let claimGen = 0;

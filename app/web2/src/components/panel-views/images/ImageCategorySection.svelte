@@ -15,6 +15,7 @@
     imageInUseUnder,
     usedByOtherTab,
     OTHER_TAB_REFUSAL,
+    releaseAdvice,
     romInUseUnder,
     HD_UNMOUNT_REFUSAL,
     ROM_IN_USE_REFUSAL,
@@ -263,7 +264,7 @@
         : mounted
           ? {
               disabled: true,
-              title: `In use by the machine: ${isRemovable ? 'eject' : 'unmount'} it first`,
+              title: `In use by the machine. ${releaseAdvice(entry.path)}`,
             }
           : {};
     items.push({ label: 'Rename', action: () => doRename(entry), ...romPin });
@@ -427,7 +428,7 @@
     }
     if (!(await imageInUseUnder([entry.path]))) return false;
     showNotification(
-      `Can't ${what} '${entry.name}' while the machine is using it. ${isRemovable ? 'Eject' : 'Unmount'} it first.`,
+      `Can't ${what} '${entry.name}' while the machine is using it. ${releaseAdvice(entry.path)}.`,
       'warning',
     );
     return true;

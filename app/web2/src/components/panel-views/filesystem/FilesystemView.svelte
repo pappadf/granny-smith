@@ -26,6 +26,7 @@
     imageInUseUnder,
     usedByOtherTab,
     OTHER_TAB_REFUSAL,
+    releaseAdvice,
     romInUseUnder,
     ROM_IN_USE_REFUSAL,
     pathsInUse,
@@ -132,7 +133,7 @@
     const used = await imageInUseUnder(paths);
     if (used) {
       showNotification(
-        `Can't ${verb} '${used.split('/').pop()}' while the machine is using it. Eject it first.`,
+        `Can't ${verb} '${used.split('/').pop()}' while the machine is using it. ${releaseAdvice(used)}.`,
         'warning',
       );
       return true;
@@ -657,6 +658,8 @@
   // the core accepts.
   async function mediaItems(target: string): Promise<ContextMenuItem[]> {
     if (busyUnder([target]) || !(await machineCreated())) return [];
+    // In a drive already: a second drive would write the same disk twice over
+    if ((await pathsInUse()).has(target)) return [];
     const density = await identifyFloppy(target);
     const valid = (id: 'hd' | 'cdrom') => validateMedium(id, target);
     const items: ContextMenuItem[] = [];
@@ -714,12 +717,12 @@
     if (!result.ok) {
       // The core's reason does not reach here; the usual one is an image the
       // machine has attached writable, which it will not read under it.
-      const used = [...(await pathsInUse())].some(
+      const used = [...(await pathsInUse())].find(
         (u) => target === u || target.startsWith(`${u}/`),
       );
       showNotification(
         used
-          ? `Couldn't unpack '${name}': the running machine is using it. Eject or unmount it first.`
+          ? `Couldn't unpack '${name}': the running machine is using it. ${releaseAdvice(used)}.`
           : `Failed to unpack '${name}'`,
         'error',
       );

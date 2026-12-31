@@ -158,7 +158,7 @@ describe('ImageCategorySection — rename and delete', () => {
     try {
       const item = (await menuFor('Disk_Tools.dsk')).find((e) => e.textContent?.trim() === label)!;
       expect(item.getAttribute('aria-disabled')).toBe('true');
-      expect(item.getAttribute('title')).toMatch(/eject it first/);
+      expect(item.getAttribute('title')).toMatch(/Eject it first/);
       await fireEvent.click(item);
       expect(dialogs.current).toBeNull();
     } finally {
