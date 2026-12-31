@@ -248,7 +248,7 @@ Combinations the project tests regularly. Others may well work too.
 | Quadra 840AV / 660AV | System 7.1 with its enabler, 7.6 (840AV) |
 | Power Mac 6100 / 7100 / 8100 | System 7.5 – 7.6, Mac OS 8.1 – 9.0.4; MkLinux DR3 |
 | Power Mac 7200 | System 7.5.3, 7.6, Mac OS 8.1 |
-| Power Mac 7500 / 8500 / 9500 | System 7.6, Mac OS 8.1; MkLinux DR3 (7500) |
+| Power Mac 7500 / 8500 / 9500 | System 7.5.3 (7500), 7.6, Mac OS 8.1; MkLinux DR3 (7500) |
 | Power Mac 7300 / 7600 / 8600 / 9600 | Mac OS 8.1 (1997 ROMs); System 7.6 (7600 with the 1995 ROM) |
 | Workgroup Server 9150 | System 7.5.3, 7.6 |
 | Power Mac G3 | Mac OS 9.2.1 (install from CD and boot); Mac OS X 10.0.3 (from ATA) |
@@ -258,8 +258,8 @@ Combinations the project tests regularly. Others may well work too.
 
 Notes:
 
-- A PCI Power Mac (7500/8500/9500) refuses a System 7.5 startup disk; use
-  7.6 or later. The 7200 starts System 7.5.2 or later (7.5.3 is tested).
+- The first PCI Power Macs (7200/7500/8500/9500) refuse a System 7.5 startup
+  disk; they need 7.5.2 or later (7.5.3 is tried on the 7200 and the 7500).
 - With the 1997 ROMs (`960E4BE9`, `960FC647`) the 7300/7600/8600/9600 also
   refuse System 7.6; use Mac OS 8 or later (7.6.1 is not tested). The
   Workgroup Server 9150 refuses System 7.5; use 7.5.3 or later.
