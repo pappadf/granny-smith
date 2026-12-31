@@ -481,7 +481,7 @@ void system_replace_failed(void) {
     system_forget_machine();
     recorder_machine_gone();
     LOG(0, "No machine: the replacement could not be built");
-    event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_shut_down\"}");
+    event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_shut_down\",\"failed\":true}");
 }
 
 // Announce a built machine: the running machine was built in place

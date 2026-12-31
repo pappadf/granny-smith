@@ -408,6 +408,38 @@ describe('one post-boot reconciliation, every path', () => {
     expect(logViews.loaded).toBeNull();
   });
 
+  it('machine.shutdown typed in the Terminal leaves the page as Shut down does', async () => {
+    se30();
+    await initEmulator(BOOT);
+    machine.status = 'running';
+    bridge.reset();
+    bridge.reply('machine.created', false);
+    bridge.reply('checkpoint.clear', true);
+    dispatchCoreEvent(EVT_STATE, '{"event":"machine_shut_down"}');
+    await vi.waitFor(() => expect(machine.status).toBe('no-machine'));
+    expect(machine.model).toBeNull();
+    expect(bridge.paths()).toContain('checkpoint.clear');
+  });
+
+  it('a replacement that could not be built keeps the autosave', async () => {
+    machine.status = 'running';
+    bridge.reset();
+    bridge.reply('machine.created', false);
+    dispatchCoreEvent(EVT_STATE, '{"event":"machine_shut_down","failed":true}');
+    await vi.waitFor(() => expect(machine.status).toBe('no-machine'));
+    expect(bridge.paths()).not.toContain('checkpoint.clear');
+  });
+
+  it('a machine started right after a shut down stays', async () => {
+    machine.status = 'running';
+    bridge.reset();
+    bridge.reply('machine.created', true);
+    dispatchCoreEvent(EVT_STATE, '{"event":"machine_shut_down"}');
+    await vi.waitFor(() => expect(bridge.paths()).toContain('log.levels'));
+    expect(machine.status).toBe('running');
+    expect(bridge.paths()).not.toContain('checkpoint.clear');
+  });
+
   it('a refused shut down changes nothing and says why', async () => {
     se30();
     await initEmulator(BOOT);

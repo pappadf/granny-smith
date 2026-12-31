@@ -320,7 +320,8 @@ export async function prepareFreshMachine(): Promise<void> {
 // the Shut down dialog says so (state/powerConfirm.ts).  The
 // page then shows no machine, as at its first load.
 export async function shutdownEmulator(): Promise<void> {
-  const res = await gsEval('machine.shutdown');
+  pageShutsDown = true;
+  const res = await gsEval('machine.shutdown').finally(() => (pageShutsDown = false));
   if (res !== true) {
     showNotification(`Could not shut down: ${gsReason(res)}`, 'error');
     return;
@@ -350,6 +351,20 @@ export async function resetLogging(): Promise<void> {
   await refreshLogSettings();
 }
 
+// shutdownEmulator is at work: it forgets the machine itself, and says so.
+let pageShutsDown = false;
+
+// A machine that went without the page asking: machine.shutdown typed in the
+// Terminal does what the toolbar's Shut down does, its autosave discarded
+// too; a replacement that could not be built (`failed`) keeps the autosave,
+// the only copy left of the machine it replaced.  A machine started since
+// (the next line of a script) has its own events, and keeps its autosave.
+async function machineGone(failed: boolean): Promise<void> {
+  if ((await gsEval('machine.created')) === true) return;
+  if (!failed) await gsEval('checkpoint.clear');
+  await forgetMachine();
+}
+
 // Every way a machine goes (the toolbar's Shut down, machine.shutdown typed
 // in the Terminal or a script, a replacement that could not be built) ends
 // in the core's machine_shut_down event: the logging is reset there, once.
@@ -357,7 +372,9 @@ export async function resetLogging(): Promise<void> {
 // nothing is watched.)
 try {
   onCoreEvent((ev) => {
-    if (ev.kind === 'state' && ev.event === 'machine_shut_down') void resetLogging();
+    if (ev.kind !== 'state' || ev.event !== 'machine_shut_down') return;
+    void resetLogging();
+    if (!pageShutsDown) void machineGone(ev.data.failed === true);
   });
 } catch {
   // no core events to watch
