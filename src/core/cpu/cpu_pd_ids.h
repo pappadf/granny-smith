@@ -165,7 +165,27 @@ enum {
     X(MOVEM_W_R_DEC, 1, FAULT) X(MOVEM_W_R_IND, 1, FAULT) X(MOVEM_W_R_D16, 1, FAULT) X(MOVEM_W_INC_R, 1, FAULT) X(MOVEM_W_IND_R, 1, FAULT) X(MOVEM_W_D16_R, 1, FAULT) \
     X(MOVEM_L_R_DEC, 1, FAULT) X(MOVEM_L_R_IND, 1, FAULT) X(MOVEM_L_R_D16, 1, FAULT) X(MOVEM_L_INC_R, 1, FAULT) X(MOVEM_L_IND_R, 1, FAULT) X(MOVEM_L_D16_R, 1, FAULT) \
     /* Scc Dn (condition in b), A-line trap, TRAP #n */ \
-    X(SCC_D, 1, NONE) X(ATRAP, 1, FAULT) X(TRAP, 1, FAULT)
+    X(SCC_D, 1, NONE) X(ATRAP, 1, FAULT) X(TRAP, 1, FAULT) \
+    /* a flag setter fused with the in-page BNE (slot 2k) or BEQ (2k + 1) behind it; stamped by decode, never classified */ \
+    X(FUSED_CMP_B_EA_DN, PD_S7P_SLOTS, NONE) X(FUSED_CMP_W_EA_DN, PD_S7P_SLOTS, NONE) X(FUSED_CMP_L_EA_DN, PD_S7P_SLOTS, NONE) \
+    X(FUSED_CMPA_W, PD_S7P_SLOTS, NONE) X(FUSED_CMPA_L, PD_S7P_SLOTS, NONE) \
+    X(FUSED_TST_B, PD_S7P_SLOTS, NONE) X(FUSED_TST_W, PD_S7P_SLOTS, NONE) X(FUSED_TST_L, PD_S7P_SLOTS, NONE) \
+    X(FUSED_AND_W_EA_DN, PD_S7P_SLOTS, NONE) X(FUSED_AND_L_EA_DN, PD_S7P_SLOTS, NONE) \
+    X(FUSED_MOVE_B_D, PD_S7P_SLOTS, NONE) X(FUSED_MOVE_W_D, PD_S7P_SLOTS, NONE) X(FUSED_MOVE_L_D, PD_S7P_SLOTS, NONE) \
+    X(FUSED_CMPI_B, PD_D6P_SLOTS, NONE) X(FUSED_CMPI_W, PD_D6P_SLOTS, NONE) X(FUSED_CMPI_L, PD_D6P_SLOTS, NONE) \
+    X(FUSED_SUBQ_W, PD_D6P_SLOTS, NONE) X(FUSED_SUBQ_L, PD_D6P_SLOTS, NONE) X(FUSED_ADDQ_W, PD_D6P_SLOTS, NONE)
+
+// The setters that fuse, by operand layout: Y(family, bits, body).  These are
+// the ones Mac software puts in front of BEQ/BNE often enough to pay for
+// their handlers; PDF_FUSED_<family> has the slots of PDF_<family>.
+#define PD_FUSED_S7P(Y) \
+    Y(CMP_B_EA_DN, 8, PD_B_CMP_EA_DN) Y(CMP_W_EA_DN, 16, PD_B_CMP_EA_DN) Y(CMP_L_EA_DN, 32, PD_B_CMP_EA_DN) \
+    Y(CMPA_W, 16, PD_B_CMPA) Y(CMPA_L, 32, PD_B_CMPA) \
+    Y(TST_B, 8, PD_B_TST) Y(TST_W, 16, PD_B_TST) Y(TST_L, 32, PD_B_TST) \
+    Y(AND_W_EA_DN, 16, PD_B_AND_EA_DN) Y(AND_L_EA_DN, 32, PD_B_AND_EA_DN)
+#define PD_FUSED_MOVE(Y) Y(MOVE_B_D, 8) Y(MOVE_W_D, 16) Y(MOVE_L_D, 32)
+#define PD_FUSED_IMM(Y) Y(CMPI_B, 8, PD_B_CMPI) Y(CMPI_W, 16, PD_B_CMPI) Y(CMPI_L, 32, PD_B_CMPI)
+#define PD_FUSED_Q(Y) Y(SUBQ_W, 16, PD_B_SUBQ) Y(SUBQ_L, 32, PD_B_SUBQ) Y(ADDQ_W, 16, PD_B_ADDQ)
 // clang-format on
 
 // The id enum: PDF_<family> is the family's first id; PDF_<family>_END its last.
@@ -203,6 +223,13 @@ enum {
     PD_P_MEMDEF = 1 << 4, // the twin touches memory: E2 only (slow-path guard)
 };
 extern uint8_t g_cpu_pd_prop[];
+
+// Fusion maps: a setter's full-flags id to its fused BNE id (0: does not
+// fuse), and a fused id back to its setter's.  The fused families come last.
+extern uint16_t g_cpu_pd_fused[];
+extern uint16_t g_cpu_pd_unfused[];
+#define PD_FUSED_FIRST    PDF_FUSED_CMP_B_EA_DN
+#define PD_ID_UNFUSED(id) ((id) >= PD_FUSED_FIRST ? g_cpu_pd_unfused[(id) - PD_FUSED_FIRST] : (id))
 
 // Build g_cpu_pd_prop from the family list (idempotent; cpu_init calls it).
 void cpu_pd_prop_init(void);

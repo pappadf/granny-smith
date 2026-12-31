@@ -428,6 +428,11 @@ TEST(test_page_end) {
     ASSERT_TRUE(blk != NULL);
     ASSERT_EQ_INT(PD_PAGE_END, blk->e[PD_ENTRIES_68K].id);
     ASSERT_TRUE(block_of(2) != NULL);
+    // On the 68000 that instruction takes the generic tier, which latches the
+    // instruction register: the next page's fetch may fault, and the frame
+    // then holds this opcode.
+    if (CPU->cpu_model == CPU_MODEL_68000)
+        ASSERT_EQ_INT(PD_CROSS, blk->e[PD_ENTRIES_68K - 1].id);
     predecode_set_enabled(false);
 }
 
@@ -557,6 +562,121 @@ TEST(test_probe_state) {
     predecode_set_enabled(false);
 }
 
+// A flag setter and the BEQ/BNE behind it fuse into one handler (elision
+// levels 1 and 2).  Every fusing family, both branch senses and sizes, with
+// the condition true and false, leaves the switch core's state at every
+// sprint length; the branch stays its own entry, for a jump straight to it.
+TEST(test_fused_branch) {
+    static const struct {
+        int n; // words
+        uint16_t w[4];
+        uint16_t id; // the fused family's first id
+        uint16_t last;
+    } setters[] = {
+#define F(fam) PDF_FUSED_##fam, PDF_FUSED_##fam##_END
+        {1, {0xB001},                 F(CMP_B_EA_DN)}, // CMP.B D1,D0
+        {1, {0xB050},                 F(CMP_W_EA_DN)}, // CMP.W (A0),D0
+        {1, {0xB098},                 F(CMP_L_EA_DN)}, // CMP.L (A0)+,D0
+        {1, {0xB0C0},                 F(CMPA_W)     }, // CMPA.W D0,A0
+        {1, {0xB1C1},                 F(CMPA_L)     }, // CMPA.L D1,A0
+        {1, {0x4A20},                 F(TST_B)      }, // TST.B -(A0)
+        {2, {0x4A68, 0x0002},         F(TST_W)      }, // TST.W 2(A0)
+        {3, {0x4AB9, 0x0000, 0x2000}, F(TST_L)      }, // TST.L $2000.L
+        {2, {0xC07C, 0x0001},         F(AND_W_EA_DN)}, // AND.W #1,D0
+        {1, {0xC081},                 F(AND_L_EA_DN)}, // AND.L D1,D0
+        {1, {0x1410},                 F(MOVE_B_D)   }, // MOVE.B (A0),D2
+        {2, {0x3428, 0x0002},         F(MOVE_W_D)   }, // MOVE.W 2(A0),D2
+        {1, {0x2400},                 F(MOVE_L_D)   }, // MOVE.L D0,D2
+        {2, {0x0C00, 0x0001},         F(CMPI_B)     }, // CMPI.B #1,D0
+        {2, {0x0C50, 0x0001},         F(CMPI_W)     }, // CMPI.W #1,(A0)
+        {3, {0x0C90, 0x0000, 0x0001}, F(CMPI_L)     }, // CMPI.L #1,(A0)
+        {1, {0x5350},                 F(SUBQ_W)     }, // SUBQ.W #1,(A0)
+        {1, {0x5380},                 F(SUBQ_L)     }, // SUBQ.L #1,D0
+        {1, {0x5240},                 F(ADDQ_W)     }, // ADDQ.W #1,D0
+#undef F
+    };
+    static const uint32_t data[] = {0, 1, 0x00010001, 0xFFFFFFFFu, 0x00000100};
+    for (size_t si = 0; si < sizeof(setters) / sizeof(setters[0]); si++) {
+        for (int form = 0; form < 4; form++) { // BNE.B, BEQ.B, BNE.W, BEQ.W
+            uint32_t bcc = 0x1100u + 2u * (uint32_t)setters[si].n;
+            for (int i = 0; i < setters[si].n; i++)
+                emit(0x1100u + 2u * (uint32_t)i, 1, setters[si].w[i]);
+            uint32_t after = bcc + (form < 2 ? 2 : 4);
+            if (form < 2)
+                emit(bcc, 1, form ? 0x6704 : 0x6604);
+            else
+                emit(bcc, 2, form == 3 ? 0x6700 : 0x6600, 0x0006);
+            emit(after, 4, 0x5283, 0x60FE, 0x5484, 0x60FE); // ADDQ.L #1,D3; BRA self; ADDQ.L #2,D4; BRA self
+            for (size_t di = 0; di < sizeof(data) / sizeof(data[0]); di++) {
+                for (uint32_t n = 1; n <= 6; n++) {
+                    uint8_t ref[CPU_POD_SIZE], ref_ram[16], got[16];
+                    for (int level = -1; level <= 2; level++) { // -1: the switch core
+                        predecode_set_elide(level < 0 ? 0 : level);
+                        predecode_set_enabled(level >= 0);
+                        predecode_reset();
+                        for (uint32_t a = 0x1FF8; a < 0x2008; a += 4)
+                            memory_write_uint32(a, data[di]);
+                        reset_cpu(0x1100);
+                        cpu_set_dn(CPU, 0, data[di]);
+                        cpu_set_dn(CPU, 1, 1);
+                        cpu_set_an(CPU, 0, 0x2000);
+                        run(n, 1000);
+                        memory_debug_read_block(0x1FF8, got, sizeof(got));
+                        if (level < 0) {
+                            memcpy(ref, CPU, CPU_POD_SIZE);
+                            memcpy(ref_ram, got, sizeof(got));
+                            continue;
+                        }
+                        ASSERT_TRUE(memcmp(ref, CPU, CPU_POD_SIZE) == 0);
+                        ASSERT_TRUE(memcmp(ref_ram, got, sizeof(got)) == 0);
+                        uint16_t id = block_of(1)->e[0x80].id;
+                        bool fused = id >= setters[si].id && id <= setters[si].last;
+                        ASSERT_EQ_INT(level > 0, fused);
+                        if (fused)
+                            ASSERT_EQ_INT(form & 1, (id - setters[si].id) & 1);
+                    }
+                }
+            }
+        }
+    }
+    predecode_set_elide(0);
+    predecode_set_enabled(false);
+}
+
+// A fused pair follows its branch: a store into the branch splits or
+// re-senses the pair, and a debugger site on the branch keeps it separate.
+TEST(test_fused_branch_changes) {
+    predecode_set_elide(2);
+    predecode_set_enabled(true);
+    predecode_reset();
+    emit(0x1200, 4, 0x4A80, 0x6702, 0x7001, 0x60FE); // TST.L D0; BEQ.S +2; MOVEQ #1,D0; BRA.S self
+    reset_cpu(0x1200);
+    run(10, 10);
+    ASSERT_EQ_INT(0, (int)cpu_get_dn(CPU, 0)); // taken
+    pd_block_t *blk = block_of(1);
+    ASSERT_EQ_INT(PDF_FUSED_TST_L + 1, blk->e[0x100].id);
+    emit(0x1202, 1, 0x6602); // BNE.S
+    ASSERT_EQ_INT(PD_UNDECODED, blk->e[0x100].id);
+    reset_cpu(0x1200);
+    run(10, 10);
+    ASSERT_EQ_INT(1, (int)cpu_get_dn(CPU, 0)); // not taken
+    ASSERT_EQ_INT(PDF_FUSED_TST_L, blk->e[0x100].id);
+    emit(0x1202, 1, 0x4E71); // NOP
+    reset_cpu(0x1200);
+    run(10, 10);
+    ASSERT_EQ_INT(PDF_TST_L, blk->e[0x100].id);
+
+    emit(0x1202, 1, 0x6702); // BEQ.S again, with a site on it
+    sites_arm(0x1202, 0);
+    reset_cpu(0x1200);
+    probed_sprint(10);
+    sites_disarm();
+    ASSERT_EQ_INT(1, (int)s_nprobes);
+    ASSERT_EQ_INT(0x1202, (int)s_probes[0].pc);
+    predecode_set_elide(0);
+    predecode_set_enabled(false);
+}
+
 // A stop is before the instruction, gives the rest of the sprint back, and
 // the next sprint runs the instruction without another probe.
 TEST(test_probe_stop_and_resume) {
@@ -680,6 +800,8 @@ int main(void) {
     RUN(test_page_end);
     RUN(test_generation_reset);
     RUN(test_probe_state);
+    RUN(test_fused_branch);
+    RUN(test_fused_branch_changes);
     RUN(test_probe_stop_and_resume);
     RUN(test_probe_self_modifying);
     RUN(test_probe_site_added);
