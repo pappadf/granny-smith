@@ -268,6 +268,15 @@
     return diskChoices(bus).filter((n) => !taken.has(n));
   }
 
+  // The model to preselect, `oldest` being the first in the menu: the one its
+  // ROM lists first, which is also what a drop of that ROM starts.  The oldest
+  // on the 7500/8500/9500 ROM is the 9500, which has no built-in video.
+  function preselect(oldest: string | undefined): string {
+    if (!oldest) return '';
+    const roms = allRoms.filter((r) => r.compatible.includes(oldest));
+    return roms.some((r) => r.compatible[0] === oldest) ? oldest : roms[0].compatible[0];
+  }
+
   async function refreshOpfs() {
     scanning = true;
     try {
@@ -303,7 +312,7 @@
       // Both at once, so a model is never listed before its name is known.
       allRoms = identified;
       profiles = next;
-      if (!modelId || !ids.includes(modelId)) modelId = ids[0] ?? '';
+      if (!modelId || !ids.includes(modelId)) modelId = preselect(ids[0]);
 
       const fd = mediaOptions(fds);
       const hd = mediaOptions(hds);

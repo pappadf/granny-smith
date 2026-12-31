@@ -21,7 +21,8 @@ and so on. [Supported machines](machines.md) lists what each model offers.
    ("No ROMs in storage"), go **Back** and use **Load ROM...** first, or
    drop a ROM file on the dialog: it is stored and selected here (its model,
    or the one chosen when the ROM starts it too), and nothing starts until
-   you click **Start**.
+   you click **Start**. With the Power Macintosh 7500/8500/9500 ROM the
+   form opens on the 7500, which has built-in video.
 2. **Memory** — the RAM installed. The default is a typical configuration
    for the model.
 3. **AppleTalk** — **Active** (default) connects the Mac to Granny Smith's

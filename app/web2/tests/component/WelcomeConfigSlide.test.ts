@@ -146,6 +146,18 @@ const button = (c: HTMLElement, text: string) =>
 const sectionTitles = (c: HTMLElement) =>
   Array.from(c.querySelectorAll('.config-section')).map((n) => n.textContent?.trim());
 
+describe('the preselected model', () => {
+  it('is the one the ROM lists first, not the oldest: the 7500, not the 9500', async () => {
+    fake.other = ['pm7500', 'pm9500'];
+    fake.families = [{ label: 'Power Macintosh (PCI)', models: ['pm9500', 'pm7500', 'plus'] }];
+    const { container } = render(WelcomeConfigSlide);
+    await waitFor(() => {
+      if (!$(container, '#cfg-opt-memory')) throw new Error('document not loaded');
+    });
+    expect($(container, '#cfg-model')!.value).toBe('pm7500');
+  });
+});
+
 describe('WelcomeConfigSlide: the tree, rendered', () => {
   it('names each model as the core does', async () => {
     const c = await open('iici');
