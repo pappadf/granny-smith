@@ -476,7 +476,10 @@ used when the OPEN creates the printer and ignored after, so the prelude
 runs once per printer, not per job. The prelude
 defines the `statusdict` timeouts, the Level 1 page-size procedures, and
 the userdict page-type names a LaserWriter provides; it is written from the
-published language reference, not from any driver. It originally lived in
+published language reference, not from any driver.  It also makes
+`languagelevel` 2: the interpreter says 3 but refuses `ImageType` 3 and 4
+with a rangecheck, and LaserWriter 8.7 (Mac OS 9) sends its icons as masked
+images to a Level 3 printer. It originally lived in
 gs-test-data; it now lives in the repository as the emulator's own asset.
 
 ## 4. Object-model / shell surface

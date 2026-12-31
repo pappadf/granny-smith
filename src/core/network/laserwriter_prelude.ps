@@ -35,6 +35,10 @@ end
 /a4small { a4 } bind def
 /11x17 { << /PageSize [792 1224] >> setpagedevice } bind def
 /tabloid { 11x17 } bind def
+% A Level 2 printer.  The interpreter reports Level 3 but refuses the Level 3
+% masked images (ImageType 3 and 4), which LaserWriter 8 sends for icons to a
+% printer that says it has them; to a Level 2 one it sends them the older way.
+/languagelevel 2 def
 % The 13 resident faces, registered so the driver's font-list query
 % reports them (findfont resolves a face but does not register it).  With
 % them the driver substitutes the printer's outline faces instead of
