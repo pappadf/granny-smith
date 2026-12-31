@@ -15,17 +15,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Macintosh II and LC:** II (optionally with the 68851 PMMU, on a new 68020 core), II FDHD, LC, LC II, LC III, LC III+, LC 475, LC 520, LC 550 and LC 575.
   - **Centris and Quadra:** Centris 610 and 650, Quadra 605, 610, 650 and 800.
   - **Power Macintosh:** 7200, 7300, 7600, 8600 and 9600, and the Workgroup Server 9150/80 and 9150/120.
-- **More operating systems** — Rhapsody DR2 and OS/2 Warp PowerPC Edition on the 8500, Mac OS 8.6 and 9 on the 7500, Debian Linux on the IIci and Quadra 950, A/UX 1.1 (IIx) and 2.0.1 (IIci), and MacWorks XL 3.0 on the Lisa.
+- **More operating systems verified** — Rhapsody DR2 and OS/2 Warp PowerPC Edition on the 8500, Mac OS 8.6 and 9 on the 7500, Debian Linux on the IIci and Quadra 950, and A/UX 1.1 (IIx) and 2.0.1 (IIci).
 - **ATI Rage 128 GL** — a PCI card with 2D and 3D acceleration, on the browser's GPU where WebGPU is available; runs Quake III Arena on the G3.
 - **Apple QuickDraw 3D Accelerator Card** — the 1995 PCI card, driven by Apple's own driver and RAVE plug-in.
-- **More cards** — the Macintosh II Video Card (NuBus); the Cirrus 54M30 VGA and Symbios 53C825A SCSI cards in any PCI slot. The Display Card 8•24 GC supports every monitor of Apple's ROM, on the generic ROM too.
+- **More cards** — the Macintosh II Video Card (NuBus); the Cirrus 54M30 VGA and Symbios 53C825A SCSI chips of the Network Server as cards for any PCI slot. The Display Card 8•24 GC supports every monitor of Apple's ROM, on the generic ROM too.
 - **Screen recording** — the toolbar's **Record** button (or `recorder.start`, or `--record=PATH` headless) records screen and sound losslessly to `.mkv`, at the original's speed; **Export MP4** converts a recording in the browser.
 - **Internet Archive file server** — four read-only volumes of Macintosh software from archive.org in the Chooser, fetched as they are opened, with archives and disk images shown as folders.
 - **EtherTalk on the Quadra 840AV and 660AV** — the built-in Ethernet reaches the AppleShare server.
 - **Lua 5.4 is the script language** of the Terminal, headless scripts and breakpoint conditions.
-- **Structured logging** — a new Logs panel with table, timeline, sequence and pivot views, typed events for SCSI, AppleTalk, exceptions, input and video, and export for other tools.
+- **Structured logging** — the Logs panel rebuilt with table, timeline, sequence and pivot views, typed events for SCSI, AppleTalk, exceptions, input and video, and export for other tools.
 - **Disk images** — Applesauce MOOF floppies; bzip2, LZFSE and LZMA `.dmg` (xz writing on request).
-- Period-correct Apple CD-ROM drives per model; an ImageWriter II on every AppleTalk network.
+- Period-correct Apple CD-ROM drives per model.
 
 ### Changed
 - **Checkpoints and saved states from earlier versions cannot be loaded** — start the machine again from its disks. Stored ROMs and images are kept.
@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Performance** — a faster 68K core, and floating point in the PowerPC JIT; compressed images decode up to 4× faster, and large file copies in the browser take a fraction of the time. Breakpoints and logpoints no longer slow the machine down.
 - **Each monitor has its own colour response**, the same on every Mac and card; on many Macs the 16" and 21" now show bluish grays until "Page-White Gamma" is chosen, as Apple's software sets them up.
 - New Machine groups models by family, lists a card once per video ROM (real or generic), and opens on the 7500 for the ROM it shares with the 8500 and 9500.
+- The AppleTalk ImageWriter II is always in the Chooser, beside a serial ImageWriter, instead of one or the other.
 - Loading a checkpoint over a running Mac asks first; **Save to computer…** on a disk in use includes what the Mac wrote to it.
 
 ### Fixed
@@ -43,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Damaged disk images start, or say why they cannot** — missing boot blocks, drivers or partition maps are repaired in memory; the image file is never changed.
 - **Two tabs** no longer crash on Resume, delete each other's autosave, or change images the other is using.
 - **Restart** works on the Plus and with Mac OS on the G3; the Lisa Office System installer's **Start Up** restarts the Lisa.
+- **MacWorks XL 3.0 starts from a ProFile hard disk too** — it stopped with error 23; starting from floppies already worked.
 - **Display cards** — the 24AC and 8•24 GC with 32-bit addressing, at Thousands and Millions, and after a restart; the 12" and 16" monitors on the Quadra 700, 900 and 950; Thousands on the PCI Power Macs' built-in video.
 - **Power Macintosh** — sound on the G3, serial ports under Mac OS 8.1, Mac OS 9 from an ATA disk on the G3, and mouse movement during file copies on the 6100, 7100 and 8100.
 - **AV Quadras** — the date, the whole boot chime, and speech recognition's loudness; a notice when the camera or microphone goes away.
