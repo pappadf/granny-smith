@@ -1560,6 +1560,10 @@ bool scheduler_stop_owned(struct scheduler *restrict s, uint32_t owner) {
     return true;
 }
 
+bool scheduler_stopped_by_request(const struct scheduler *s) {
+    return s && !s->running && s->stop_reason == SCHED_STOP_REQUEST;
+}
+
 uint32_t scheduler_run_owner(struct scheduler *restrict s) {
     return s ? s->run_owner : 0;
 }

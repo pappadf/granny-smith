@@ -8,8 +8,9 @@ automatically, and you can also save a machine to a file.
 
 While a machine runs, the emulator saves its complete state in the
 background about every 15 seconds of real time — however fast or slow the
-machine runs — and again when you switch to another browser tab. Nothing is
-saved while the machine is paused. The **CP** light in the status bar
+machine runs — and again when you pause it, when the Mac switches itself
+off (Special › Shut Down), and when you switch to another browser tab. A
+paused machine comes back paused, and one that is off comes back off. The **CP** light in the status bar
 flashes each time; hover over it to see when the last one was taken.
 
 **Machines with more than 128 MB of memory** start with automatic

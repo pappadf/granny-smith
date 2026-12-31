@@ -442,6 +442,10 @@ void scheduler_stop_reason(struct scheduler *restrict s, sched_stop_reason_t rea
 // stopped anything -- a client's stop must not end another's run.
 bool scheduler_stop_owned(struct scheduler *restrict s, uint32_t owner);
 
+// Whether the last run ended because it was asked to (a pause, the machine
+// switching itself off), not at a budget, a breakpoint or an assert.
+bool scheduler_stopped_by_request(const struct scheduler *s);
+
 // The client that started the current (or last) mode, 0 for none.
 uint32_t scheduler_run_owner(struct scheduler *restrict s);
 
@@ -456,7 +460,8 @@ bool scheduler_mode_bounded(struct scheduler *restrict s);
 // Start running with a stop scheduled after `instructions` more instructions
 // (0 = until stopped).  scheduler_run_frame does the executing: the
 // platform's loop for scheduler.run N, a loop inside the call for debug.step N.
-// Returns false if the count overflows.
+// Returns false if the count overflows.  On a machine that switched itself
+// off it starts nothing, says so, and returns true: the run ends at once.
 bool scheduler_run_with_budget(struct scheduler *s, uint64_t instructions);
 
 // Check if the scheduler is currently running

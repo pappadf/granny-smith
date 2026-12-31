@@ -571,7 +571,7 @@ Each machine owns a directory under `/opfs/checkpoints/`:
   image attached from a volatile path (`/tmp/...`) keeps its delta in the
   image layer's scratch root and does not survive a reload.
 
-**Quick save** (`system_quick_checkpoint`): the autosave every 15 s
+**Quick save** (`system_quick_checkpoint`): the autosave when the machine stops by request (a pause, its own power-off) and every 15 s
 of host (wall-clock) time while running, whatever speed the guest runs at,
 counted from when a machine attaches, and when the tab is hidden
 (`em_main.c`, rate-limited to one per

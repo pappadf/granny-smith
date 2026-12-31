@@ -306,6 +306,9 @@ static void checkpoint_auto_announce(bool attached) {
                 CHECKPOINT_LARGE_RAM_BYTES / (1024u * 1024u), attached ? "true" : "false");
 }
 static double last_time = 0;
+// The machine was stopped by request (Pause, or it switched itself off) and
+// the autosave that keeps what it did last is still to be taken.
+static bool stop_save_due = false;
 // The page's pacing (the toolbar, ?speed=, scheduler.mode / speed /
 // max_speed): host state, so it outlives every machine, is never in a
 // checkpoint, and reaches the machine only as the run loop's argument.
@@ -490,6 +493,21 @@ static int mailbox_idle_wait(void) {
     return served;
 }
 
+// A machine that stopped by request in this tick is saved once: a pause, or
+// its own power-off, is where the user leaves it, and the periodic autosave
+// only runs with the machine.  A save still being written comes first; the
+// next tick tries again.
+static void save_when_stopped(scheduler_t *sched, bool was_running) {
+    if (was_running && scheduler_stopped_by_request(sched))
+        stop_save_due = checkpoint_auto_on();
+    if (!sched || !stop_save_due || checkpoint_quick_in_flight())
+        return;
+    stop_save_due = false;
+    crumb_enter(CRUMB_CHECKPOINT);
+    if (system_quick_checkpoint("stopped", false, false) != STATUS_OK)
+        printf("[checkpoint] the save of the stopped machine failed\n");
+}
+
 // Main tick function called by the Emscripten main loop
 static void em_main_tick(void) {
     tick_counter++;
@@ -561,7 +579,8 @@ static void em_main_tick(void) {
 
     // Execute based on emulation state
     scheduler_t *sched = system_scheduler();
-    if (sched && scheduler_is_running(sched)) {
+    bool was_running = sched && scheduler_is_running(sched);
+    if (was_running) {
         double now = emscripten_get_now(); // milliseconds
 
         // A background checkpoint every CHECKPOINT_INTERVAL_MS of host time
@@ -620,6 +639,7 @@ static void em_main_tick(void) {
     // swapped the machine, so ask for the scheduler again.
     sched = system_scheduler();
     if (!(sched && scheduler_is_running(sched))) {
+        save_when_stopped(sched, was_running);
         crumb_enter(CRUMB_IDLE);
         served += mailbox_idle_wait();
         crumb_enter(CRUMB_REQUESTS);
