@@ -288,6 +288,9 @@ Notes:
   converted QCOW2 image) needs nothing typed at the Open Firmware prompt.
   Mac OS X does not start from a SCSI disk yet: Open Firmware's SCSI
   driver cannot read one in the emulator.
+- AIX on the Network Server takes its time to start: after "bootapple: boot
+  device is …" the screen stands still for some ten minutes in **Faster**
+  before the login prompt comes. It has not stopped.
 - AIX on the Network Server shows a date in 1956. The emulator starts
   every machine's clock at your local time counted the Mac way (seconds
   since 1904), which is what Mac OS and the Windows NT HAL read; AIX reads

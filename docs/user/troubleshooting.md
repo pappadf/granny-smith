@@ -30,6 +30,7 @@ problem.
 | A Power Mac 7500/8500/9500 will not start from a System 7.5 disk | These models need System 7.5.2 or later; a plain 7.5 is too old. |
 | A sad Mac, an empty system-error box, or "This startup disk will not work on this Macintosh model" | The system on the disk doesn't fit the model: too old for it, too new for it, or without the System Enabler the model needs. Use one that [Supported machines](machines.md) §7 lists for the model. |
 | The Network Server Diagnostic Utility reports **Memory installed = 0 Mbytes** and **Power-On Self Test = 00000000** | Normal on a new machine's first start, as on a real server whose battery was just replaced: the self-test records the memory it finds in NVRAM, which Open Firmware clears on its first start. **Restart** (debug toolbar, or `machine.restart`) once and start the utility again. |
+| AIX on a Network Server stops at "bootapple: boot device is …" | It is still starting: the login prompt comes after some ten minutes in **Faster**. |
 | "Image saved but not inserted" when loading a disk | The image is stored; insert it from the Images panel or choose it in the dialog's drive menu. |
 | A large link takes minutes before anything happens | The files are downloaded whole before the machine starts; the progress view shows how far it is. A 2 GB disk takes several minutes. |
 
