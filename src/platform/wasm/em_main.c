@@ -1166,6 +1166,26 @@ static void install_background_checkpoint_handlers(void) {
 // to fall back to memory).
 static bool s_storage_persistent = true;
 
+// Whether the browser refused the OPFS backend its storage (opfs_root.js, on
+// the backend's thread; the backend itself has no way to say so).
+static _Atomic bool s_opfs_refused;
+
+EMSCRIPTEN_KEEPALIVE void gs_opfs_root_refused(void) {
+    s_opfs_refused = true;
+}
+
+// Mounts the browser's storage at /opfs; false, with nothing mounted, when it
+// can't be opened.  Creating the directory is what opens it.
+static bool mount_opfs(void) {
+    s_opfs_refused = false;
+    backend_t opfs = wasmfs_create_opfs_backend();
+    if (!opfs || wasmfs_create_directory("/opfs", 0777, opfs) != 0)
+        return false;
+    if (s_opfs_refused)
+        wasmfs_unmount("/opfs");
+    return !s_opfs_refused;
+}
+
 // ============================================================================
 // Exported Runtime Query Functions (for tests and diagnostics)
 // ============================================================================
@@ -1187,11 +1207,10 @@ int main(void) {
     // Tried twice: a transient refusal (suspected after a reload while the
     // origin's previous page still hung) should not cost the session its
     // storage.
-    backend_t opfs = wasmfs_create_opfs_backend();
-    if (!opfs || wasmfs_create_directory("/opfs", 0777, opfs) != 0) {
+    s_storage_persistent = mount_opfs();
+    if (!s_storage_persistent) {
         fprintf(stderr, "OPFS backend not available, trying once more\n");
-        opfs = wasmfs_create_opfs_backend();
-        s_storage_persistent = opfs && wasmfs_create_directory("/opfs", 0777, opfs) == 0;
+        s_storage_persistent = mount_opfs();
     }
     if (!s_storage_persistent) {
         // No OPFS (a private window, storage blocked): /opfs on memory, so
