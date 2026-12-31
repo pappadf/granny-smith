@@ -480,7 +480,12 @@ the userdict page-type names a LaserWriter provides; it is written from the
 published language reference, not from any driver.  It also makes
 `languagelevel` 2: the interpreter says 3 but refuses `ImageType` 3 and 4
 with a rangecheck, and LaserWriter 8.7 (Mac OS 9) sends its icons as masked
-images to a Level 3 printer. It originally lived in
+images to a Level 3 printer.  For the oldest drivers (LaserWriter 3.1, System 3.2) it
+redefines two operators. `flush` leaves a mark in the output, at which the
+PAP layer (`pap_try_deliver_pending_reply`) ends the message: such a driver
+reads its font list one message per name, and a list sent in one piece left it
+waiting for the rest. `file` answers `(%stdin)` with the job's own stream,
+from which that driver's bitmaps are read. It originally lived in
 gs-test-data; it now lives in the repository as the emulator's own asset.
 
 ## 4. Object-model / shell surface

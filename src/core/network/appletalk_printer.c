@@ -425,26 +425,50 @@ static void pap_job_pull_output(pap_link_t *pap) {
     }
 }
 
+// What the prelude's flush writes to the output (laserwriter_prelude.ps)
+static const uint8_t PAP_FLUSH_MARK[] = {0, 'F', 'L', 'U', 'S', 'H', 0};
+
+// The bytes of `q` up to its first flush mark, and whether there is one.
+static size_t pap_reply_message(const byteq_t *q, bool *marked) {
+    const uint8_t *data = byteq_data(q);
+    size_t len = byteq_len(q);
+    *marked = true;
+    for (size_t i = 0; i + sizeof(PAP_FLUSH_MARK) <= len; i++)
+        if (memcmp(data + i, PAP_FLUSH_MARK, sizeof(PAP_FLUSH_MARK)) == 0)
+            return i;
+    *marked = false;
+    return len;
+}
+
 // Sends the job's queued output on the pending SendData credits, at most
-// one PAP data unit per credit, with EOF on the unit that ends a finished
-// job's output (an empty one when nothing is left to say).
+// one PAP data unit per credit and one flushed message per unit, as the
+// printer sends its buffer when the program flushes, with EOF on the unit that
+// ends a finished job's output (an empty one when nothing is left to say).
 static bool pap_try_deliver_pending_reply(pap_link_t *pap) {
     bool sent = false;
     while (byteq_len(&pap->session.reply) > 0 || pap->session.reply_eof_pending) {
         pap_held_read_t *credit = pap_status_queue_head(pap);
         if (!credit)
             break;
-        size_t n = byteq_len(&pap->session.reply);
-        if (n > PAP_MAX_DATA_SIZE)
+        bool marked;
+        size_t n = pap_reply_message(&pap->session.reply, &marked);
+        if (n == 0 && marked) { // nothing written since the flush before
+            byteq_consume(&pap->session.reply, sizeof(PAP_FLUSH_MARK));
+            continue;
+        }
+        if (n > PAP_MAX_DATA_SIZE) {
             n = PAP_MAX_DATA_SIZE;
-        bool last = n == byteq_len(&pap->session.reply);
+            marked = false;
+        }
+        size_t used = n + (marked ? sizeof(PAP_FLUSH_MARK) : 0);
+        bool last = used == byteq_len(&pap->session.reply);
         bool eof = last && pap->session.reply_eof_pending;
         LOG(2, "PAP -> Mac StatusData conn=%u bytes=%zu eof=%d source=interpreter", (unsigned)credit->atp.user[0], n,
             eof ? 1 : 0);
         pap_send_data_response(&credit->ddp, &credit->atp, credit->atp.user[0], byteq_data(&pap->session.reply), (int)n,
                                eof);
         pap_status_queue_pop(pap);
-        byteq_consume(&pap->session.reply, n);
+        byteq_consume(&pap->session.reply, used);
         if (eof)
             pap->session.reply_eof_pending = false;
         sent = true;

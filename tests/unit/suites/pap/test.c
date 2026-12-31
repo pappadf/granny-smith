@@ -433,6 +433,24 @@ TEST(a_senddata_past_the_flow_quantum_is_left_for_its_retry) {
     ASSERT_EQ_INT(2, g_xo_forgets);
 }
 
+// An old driver's read is at-least-once: it repeats the request, same
+// transaction, until it is answered.  That is one read, with one answer.
+TEST(a_repeated_senddata_is_one_credit) {
+    setup();
+    open_conn(12);
+    g_replies = 0; // the OpenReply
+    for (int i = 0; i < PAP_MAX_FLOW_QUANTUM + 2; i++)
+        request_tid(10, 12, PAP_FUNC_SENDDATA, NULL, 0, 1);
+    ASSERT_EQ_INT(0, g_xo_forgets);
+    const char *parts[] = {"%%?BeginProcSetQuery: md\n(0) = flush\n%%?EndProcSetQuery: 0\n"};
+    answer(parts, 1, false);
+    ASSERT_EQ_INT(1, g_replies);
+    answer(parts, 1, false);
+    ASSERT_EQ_INT(1, g_replies); // the second answer waits for the next read
+    request_tid(10, 12, PAP_FUNC_SENDDATA, NULL, 0, 2);
+    ASSERT_EQ_INT(2, g_replies);
+}
+
 // Without the interpreter there is no printer to power-cycle: restart says
 // so, and a session in progress is left alone.
 TEST(restart_without_an_interpreter_is_refused) {
@@ -504,6 +522,7 @@ int main(void) {
     RUN(a_printer_rename_that_cannot_be_published_changes_nothing);
     RUN(a_query_split_across_fragments_is_answered);
     RUN(a_senddata_past_the_flow_quantum_is_left_for_its_retry);
+    RUN(a_repeated_senddata_is_one_credit);
     RUN(restart_without_an_interpreter_is_refused);
     RUN(a_query_job_ends_with_eof_on_the_read);
     RUN(a_close_right_after_the_last_write_still_finishes_the_job);
