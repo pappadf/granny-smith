@@ -25,11 +25,13 @@ From left to right:
 
 ![Shut down asks first](images/shutdown-dialog.png)
 
-The speed and zoom controls are active only while a machine is running.
+The speed and zoom controls are active while there is a machine, running or
+paused; a change made while it is paused applies when it runs on.
 
 When the toolbar is too narrow for all of them (a phone, or a display
 squeezed by the panel), the controls that do not fit move, from the right,
-into the **More** (**…**) menu at its end; Run and Shut down always stay.
+into the **More** (**…**) menu at its end, with the recording options and
+the choice of microphone; Run and Shut down always stay.
 
 ## 2. Speed modes
 

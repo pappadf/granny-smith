@@ -241,8 +241,13 @@
     }
 
     await refreshAudioInputs();
-    const items: ContextMenuItem[] = [
-      { label: 'Disconnect microphone', action: () => void setMicrophoneEnabled(false) },
+    openContextMenu(micItems(), r.left, r.bottom, { anchor: btn });
+  }
+
+  // The connected microphone's menu: disconnect it, or choose the input.
+  function micItems(): ContextMenuItem[] {
+    return [
+      { label: 'Disconnect Microphone', action: () => void setMicrophoneEnabled(false) },
       { sep: true },
       {
         label: 'System default',
@@ -257,7 +262,6 @@
           action: () => void setMicrophoneDevice(d.id),
         })),
     ];
-    openContextMenu(items, r.left, r.bottom, { anchor: btn });
   }
 
   // The record button: while recording, a red stop button; otherwise its
@@ -290,11 +294,16 @@
   function recordItems(): ContextMenuItem[] {
     return [
       recorder.active
-        ? { label: 'Stop Recording', icon: 'stop', action: () => void runRecorder(stopRecording) }
+        ? {
+            label: 'Stop Recording',
+            icon: 'stop',
+            disabled: recBusy,
+            action: () => void runRecorder(stopRecording),
+          }
         : {
             label: 'Start Recording',
             icon: 'circle-filled',
-            disabled: !isLive,
+            disabled: !isLive || recBusy,
             action: () => void runRecorder(startRecording),
           },
       { sep: true },
@@ -423,19 +432,6 @@
           disabled: !isLive || saving,
           action: () => void onSave(),
         },
-        recorder.active
-          ? {
-              label: 'Stop Recording',
-              icon: 'stop',
-              disabled: recBusy,
-              action: () => void runRecorder(stopRecording),
-            }
-          : {
-              label: 'Start Recording',
-              icon: 'circle-filled',
-              disabled: !isLive || recBusy,
-              action: () => void runRecorder(startRecording),
-            },
       ];
       if (machine.videoIn)
         g.push({
@@ -444,14 +440,16 @@
           disabled: !isLive,
           action: onCameraClick,
         });
-      if (machine.audioIn)
+      if (machine.audioIn && !microphone.enabled)
         g.push({
-          label: microphone.enabled ? 'Disconnect Microphone' : 'Connect Microphone',
+          label: 'Connect Microphone',
           icon: micIcon,
           disabled: !isLive,
-          action: () => void setMicrophoneEnabled(!microphone.enabled),
+          action: () => void setMicrophoneEnabled(true),
         });
-      groups.push(g);
+      // The buttons' own menus, whole.
+      groups.push(g, recordItems());
+      if (machine.audioIn && microphone.enabled) groups.push(micItems());
     }
     if (off('layout')) {
       const current = screenMode();
@@ -491,9 +489,11 @@
     return groups.flatMap((g, i) => (i ? [{ sep: true } as const, ...g] : g));
   }
 
-  function onOverflowMenu(ev: MouseEvent) {
-    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    openContextMenu(overflowItems(), r.left, r.bottom, { anchor: ev.currentTarget as HTMLElement });
+  async function onOverflowMenu(ev: MouseEvent) {
+    const btn = ev.currentTarget as HTMLElement;
+    const r = btn.getBoundingClientRect();
+    if (microphone.enabled) await refreshAudioInputs();
+    openContextMenu(overflowItems(), r.left, r.bottom, { anchor: btn });
   }
 </script>
 

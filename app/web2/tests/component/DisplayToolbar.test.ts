@@ -189,6 +189,10 @@ describe('DisplayToolbar', () => {
       expect(labels).toEqual(
         expect.arrayContaining(['Zoom Out', 'Zoom In', 'Save State', 'Platinum', 'Panel Right']),
       );
+      // The record button's own menu comes along whole.
+      expect(labels).toEqual(
+        expect.arrayContaining(['Start Recording', 'Half Rate (30 fps)', 'Record Sound']),
+      );
       expect(labels).not.toContain('Max');
       await fireEvent.click(items[labels.indexOf('Panel Right')] as HTMLElement);
       expect(layout.panelPos).toBe('right');
