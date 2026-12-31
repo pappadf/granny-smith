@@ -32,8 +32,8 @@ export function tapPrintLines(fn: (line: string) => void): void {
 }
 
 // Module.print: a stdout line outside any job.
-export function routePrintLine(line: string): void {
-  routeConsole({ kind: 'print', line });
+export function routePrintLine(line: string, log?: true): void {
+  routeConsole({ kind: 'print', line, log });
   for (const tap of printTaps) tap(line);
 }
 
@@ -46,5 +46,5 @@ export function routeErrorLine(line: string): void {
 // had, one console line per text line.
 export function routeLogPrint(line: string): void {
   const text = line.endsWith('\n') ? line.slice(0, -1) : line;
-  for (const l of text.split('\n')) routePrintLine(l);
+  for (const l of text.split('\n')) routePrintLine(l, true);
 }

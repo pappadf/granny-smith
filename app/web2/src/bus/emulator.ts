@@ -265,7 +265,7 @@ async function bootstrapModule(canvas: HTMLCanvasElement): Promise<void> {
     mainScriptUrlOrBlob: url,
     locateFile: (p: string) =>
       p.endsWith('.wasm') ? new URL(`main.wasm?v=${bust}`, document.baseURI).href : p,
-    print: routePrintLine,
+    print: (line: string) => routePrintLine(line),
     printErr: routeErrLine,
     onAbort: (what: unknown) => markBridgeDead(`Aborted(${String(what ?? '')})`),
     onVideoInReady,

@@ -49,7 +49,8 @@ export interface ConsoleEntry {
 }
 
 export type ConsoleRecord =
-  | { kind: 'print'; line: string }
+  // `log`: the Terminal copy of a log record, which a flood may drop
+  | { kind: 'print'; line: string; log?: boolean }
   | { kind: 'stderr'; line: string }
   | { kind: 'output'; text: string; job: number | null }
   | { kind: 'value_begin'; job: number }
@@ -64,11 +65,24 @@ export interface ConsoleModelOptions {
   // returns a handle for `cancel`.
   schedule: (fn: () => void) => number;
   cancel?: (handle: number) => void;
+  // The clock, in ms (performance.now()).
+  now?: () => number;
   // Receives the entries to show after each frame's batch.
   onFlush: (entries: readonly ConsoleEntry[]) => void;
 }
 
 export const CONSOLE_CAP = 5000;
+
+// Log lines drawn: a burst of so many at once, and so many a second after
+// that.  Drawing more keeps the page from answering, and nobody can read it.
+const LOG_BURST = 1000;
+const LOG_PER_SECOND = 4000;
+
+// The line that stands for log lines not shown: the core's own, for those
+// its event ring had no room for (mailbox.c), and the model's
+const LOG_DROPPED = /^\[(\d+) log lines? dropped: /;
+const logDropped = (n: number): string =>
+  `[${n} log line${n === 1 ? '' : 's'} dropped: more output than the Terminal could take; the Logs panel still has the records]`;
 
 interface JobState {
   tail: string; // a partial line not yet ended
@@ -79,6 +93,12 @@ interface JobState {
 export class ConsoleModel {
   private entries: ConsoleEntry[] = [];
   private pending: ConsoleEntry[] = [];
+  // The pending entries that are log lines, by id, and how many more may be
+  // drawn as of `creditAt`
+  private logIds = new Set<number>();
+  private logCredit = LOG_BURST;
+  private creditAt = 0;
+  private readonly now: () => number;
   // The scheduled frame's handle, while one is pending.
   private frame: number | null = null;
   private disposed = false;
@@ -93,6 +113,7 @@ export class ConsoleModel {
 
   constructor(private readonly opts: ConsoleModelOptions) {
     this.cap = opts.cap ?? CONSOLE_CAP;
+    this.now = opts.now ?? (() => performance.now());
   }
 
   // What is committed (the view's list).
@@ -127,6 +148,7 @@ export class ConsoleModel {
     if (this.disposed) return;
     this.entries = [];
     this.pending = [];
+    this.logIds.clear();
     this.trimmed = 0;
     this.opts.onFlush(this.entries);
   }
@@ -143,6 +165,7 @@ export class ConsoleModel {
   push(r: ConsoleRecord): void {
     switch (r.kind) {
       case 'print':
+        if (r.log) this.logIds.add(this.nextId);
         this.add('text', r.line, null);
         return;
       case 'stderr':
@@ -249,6 +272,32 @@ export class ConsoleModel {
     this.frame ??= this.opts.schedule(() => this.flush());
   }
 
+  // Leaves out the oldest pending log lines past the credit, one line
+  // saying how many in their place.
+  private dropLogFlood(): void {
+    const at = this.now();
+    const earned = ((at - this.creditAt) / 1000) * LOG_PER_SECOND;
+    this.logCredit = Math.min(LOG_BURST, this.logCredit + Math.floor(earned));
+    this.creditAt = at;
+    const over = this.logIds.size - this.logCredit;
+    this.logCredit = Math.max(0, -over);
+    if (over > 0) {
+      const drop = new Set([...this.logIds].slice(0, over));
+      let n = 0;
+      let last = -1;
+      this.pending.forEach((e, i) => {
+        if (!drop.has(e.id)) return;
+        // The core's own such line counts for the lines it stands for
+        n += Number(LOG_DROPPED.exec(e.text)?.[1] ?? 1);
+        last = i;
+      });
+      this.pending[last] = { ...this.pending[last], text: logDropped(n) };
+      drop.delete(this.pending[last].id);
+      this.pending = this.pending.filter((e) => !drop.has(e.id));
+    }
+    this.logIds.clear();
+  }
+
   // Once per frame: append the batch, drop the oldest beyond the cap.  The
   // count of what was dropped takes the place of the oldest entry kept, so
   // the list stays `cap` long and in id order.
@@ -262,6 +311,7 @@ export class ConsoleModel {
     this.endLine(this.loose, null);
     this.frame = null;
     if (!this.pending.length) return;
+    this.dropLogFlood();
     let next = this.entries.concat(this.pending);
     this.pending = [];
     if (next.length > this.cap) {
@@ -283,6 +333,40 @@ export class ConsoleModel {
 }
 
 // --- Lookup and copy helpers --------------------------------------------------
+
+// Entries in runs of up to CHUNK, by id: what the view draws as one block.
+export interface ConsoleChunk {
+  readonly key: number;
+  readonly entries: readonly ConsoleEntry[];
+}
+
+const CHUNK = 100;
+
+// `entries` as chunks.  A chunk of `prev` whose entries are the same is
+// handed on itself, so a flush redraws only the first (trimmed) and the last
+// (growing) ones, not all 5 000 entries.
+export function chunkEntries(
+  entries: readonly ConsoleEntry[],
+  prev: readonly ConsoleChunk[] = [],
+): ConsoleChunk[] {
+  const old = new Map(prev.map((c) => [c.key, c]));
+  const out: ConsoleChunk[] = [];
+  for (let i = 0; i < entries.length;) {
+    const key = Math.floor(entries[i].id / CHUNK);
+    let n = 1;
+    while (i + n < entries.length && Math.floor(entries[i + n].id / CHUNK) === key) n++;
+    const was = old.get(key);
+    // Entries never change and only leave at the front or join at the back:
+    // the same ends mean the same run.
+    const same =
+      was?.entries.length === n &&
+      was.entries[0] === entries[i] &&
+      was.entries[n - 1] === entries[i + n - 1];
+    out.push(same ? was : { key, entries: entries.slice(i, i + n) });
+    i += n;
+  }
+  return out;
+}
 
 // The entry with `id` (entries are in id order: binary search).
 export function entryById(entries: readonly ConsoleEntry[], id: number): ConsoleEntry | undefined {
