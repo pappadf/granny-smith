@@ -50,6 +50,7 @@ import { modelName } from './profile';
 import { xferChunkBytes, xferRead, xferReadAll, xferWrite } from './xfer';
 import { reconcileUiWithMachine, prepareFreshMachine, recordRecentBoot } from './boot';
 import { showNotification } from '@/state/toasts.svelte';
+import { confirmLoadCheckpoint } from '@/state/powerConfirm';
 import { machine } from '@/state/machine.svelte';
 import { layout, requestConfigRom } from '@/state/layout.svelte';
 import { setMounted, clearMounts, bumpImagesRevision } from '@/state/images.svelte';
@@ -1347,6 +1348,7 @@ export function carriedRomText(rom: string | null): string {
 }
 
 async function loadCheckpointFile(file: File): Promise<void> {
+  if (!(await confirmLoadCheckpoint(file.name))) return;
   // Staged like any upload, a chunk at a time, in the scratch area, and
   // deleted once loaded, not read whole into memory and left in the
   // memory-backed /tmp.

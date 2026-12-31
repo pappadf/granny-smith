@@ -24,6 +24,7 @@
   import { getProfile } from '@/bus/profile';
   import { checkpointFile, type CheckpointEntry } from '@/bus/types';
   import { saveBlob } from '@/bus/download';
+  import { confirmLoadCheckpoint } from '@/state/powerConfirm';
   import { saveCheckpoint, loadCheckpointFile, debugPointCounts } from '@/bus/checkpoint';
   import { storeCarriedRom, carriedRomText } from '@/bus/upload';
   import { getOrCreateMachine, heldByAnotherTab } from '@/lib/machineId';
@@ -125,6 +126,7 @@
 
   async function loadCheckpoint(row: CheckpointEntry) {
     if (await inUseElsewhere(row, 'use it')) return;
+    if (!(await confirmLoadCheckpoint(row.label))) return;
     // The debug points belong to the machine a load replaces, so they go
     // with it: count them first, to say so afterwards.
     const dropped = await debugPointCounts();

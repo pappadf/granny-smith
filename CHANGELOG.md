@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - New Machine: a display card on the generic video ROM and the same card on Apple's are two cards. Loading Apple's ROM lists the second one and no longer changes the card that is already chosen, nor the SE/30's **Video ROM** option.
 - **New Machine** opens on the Power Macintosh 7500 for the ROM it shares with the 8500 and 9500, instead of the 9500, which has no built-in video. A ROM of several models now always preselects the one that dropping it on the page starts.
+- Loading a checkpoint while a Mac is on, from the Checkpoints tab or by dropping a saved state on the display, asks first, as Shut down does.
+- The question after a reload says that **Start fresh** deletes what the Mac wrote to its disks.
 - New Machine no longer offers Thousands and Millions of colors as the video mode to start in on a Macintosh II, IIx and IIcx, which can't start in them.
 - Fit keeps a screen at 100 % when it misses that by an eighth or less, as the Lisa's often does, and lets it scroll, instead of going to 50 %.
 - **New Machine** says so when the chosen Mac OS X volume is on a SCSI disk, which it can't start from.

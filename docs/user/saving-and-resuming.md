@@ -113,7 +113,10 @@ kinds:
 What you can do with them:
 
 - **Double-click** an entry, or right-click → **Load**, to restore it.
-  The machine it replaces goes, and with it any breakpoints, watchpoints
+  With a machine on, running or paused, the page asks first: that machine
+  is discarded, with its automatic checkpoint and what it wrote to its
+  disks. Use **Create Checkpoint** or **Save State** before if you want to
+  keep it. It takes with it any breakpoints, watchpoints
   and logpoints you had set: the message that confirms the load says how
   many were removed.
 - Right-click → **Rename** to give it a meaningful name, or **Delete** to

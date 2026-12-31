@@ -19,7 +19,9 @@ vi.mock('@/bus/boot', () => ({
   prepareFreshMachine: vi.fn(async () => {}),
 }));
 
-const { pickAndLoadCheckpoint } = await import('@/bus/upload');
+const { pickAndLoadCheckpoint, acceptFiles } = await import('@/bus/upload');
+const { machine } = await import('@/state/machine.svelte');
+const { dialogs, answerConfirm } = await import('@/state/dialogs.svelte');
 const { toasts, _resetForTests } = await import('@/state/toasts.svelte');
 const { reconcileUiWithMachine } = await import('@/bus/boot');
 
@@ -150,5 +152,23 @@ describe('Open Checkpoint...', () => {
     await pickAndLoadCheckpoint();
     expect(bridge.paths()).not.toContain('machine.rom.save');
     expect(toasts.active.some((t) => /is now stored/.test(t.msg))).toBe(false);
+  });
+
+  it('a file dropped on a live machine loads only once confirmed', async () => {
+    machine.status = 'running';
+    try {
+      const refused = acceptFiles([checkpoint()]);
+      await vi.waitFor(() => expect(dialogs.current?.kind).toBe('confirm'));
+      answerConfirm(false);
+      await refused;
+      expect(bridge.paths()).not.toContain('checkpoint.load');
+      const taken = acceptFiles([checkpoint()]);
+      await vi.waitFor(() => expect(dialogs.current?.kind).toBe('confirm'));
+      answerConfirm(true);
+      await taken;
+      expect(bridge.paths()).toContain('checkpoint.load');
+    } finally {
+      machine.status = 'no-machine';
+    }
   });
 });
