@@ -16,7 +16,11 @@
   // background checkpoints.  Not checkpoint.snapshot, which only refreshes
   // the machine's single background checkpoint and keeps no second point in
   // time.
+  // One at a time: a second click while one is being saved does nothing.
+  let creating = $state(false);
+
   export async function createCheckpoint(): Promise<void> {
+    if (creating) return;
     if (machine.status !== 'running' && machine.status !== 'paused') {
       showNotification('Start a machine before creating a checkpoint', 'warning');
       return;
@@ -24,6 +28,7 @@
     const label = autoLabel();
     const me = getOrCreateMachine();
     const dir = `${SAVED_CHECKPOINT_DIR}/${me.id}-${nowStamp()}`;
+    creating = true;
     startActivity(label, 'Saving');
     try {
       // The machine's own checkpoint (its autosave), then the copy in dir.
@@ -48,6 +53,7 @@
     } catch {
       showNotification('Checkpoint creation failed', 'error');
     } finally {
+      creating = false;
       endActivity();
     }
   }
@@ -64,6 +70,7 @@
 
 <Button
   class="action-btn"
+  disabled={creating}
   onclick={createCheckpoint}
   title="Save a checkpoint of the current machine"
 >
