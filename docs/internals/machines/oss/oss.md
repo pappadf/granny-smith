@@ -105,3 +105,7 @@ both directions).
 - [iifx_scsi_dma.md](iifx_scsi_dma.md) — the SCSI DMA wrapper
 - [core/peripherals/scsi.md](../../core/peripherals/scsi.md)
 - [reference/machines/iifx/iifx.md](../../../reference/machines/iifx/iifx.md)
+- The I/O processors' 65C02 is not emulated: their firmware is modelled by
+  its effects, so a program that loads code of its own into one never runs.
+  MacTest for the IIfx does, and reports "SCC I/O Controller Functions Test
+  FAILED!"; the tests it would run after that are not reached.
