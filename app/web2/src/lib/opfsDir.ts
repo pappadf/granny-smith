@@ -23,6 +23,24 @@ export async function getDirAtPath(
   return dir;
 }
 
+// `path`, or the first of `name (2).ext`, `name (3).ext`, … that is not there yet.
+export async function freeOpfsPath(path: string): Promise<string> {
+  const [d, name] = splitOpfsPath(path);
+  const dir = await getDirAtPath(d);
+  const dot = name.lastIndexOf('.');
+  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  for (let n = 1; ; n++) {
+    const candidate = n === 1 ? name : `${stem} (${n})${ext}`;
+    try {
+      await dir.getFileHandle(candidate);
+    } catch (e) {
+      if ((e as DOMException).name === 'NotFoundError') return `${d}/${candidate}`;
+      // A folder of that name takes it too
+      if ((e as DOMException).name !== 'TypeMismatchError') throw e;
+    }
+  }
+}
+
 // A file path's directory and name: `/opfs/a/b.mkv` -> [`/opfs/a`, `b.mkv`].
 export function splitOpfsPath(path: string): [string, string] {
   const i = path.lastIndexOf('/');

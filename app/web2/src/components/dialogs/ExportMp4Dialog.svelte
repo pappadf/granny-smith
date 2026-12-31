@@ -12,7 +12,7 @@
   import ProgressBar from '@/components/ui/ProgressBar.svelte';
   import Spinner from '@/components/ui/Spinner.svelte';
   import { mp4Export } from '@/state/mp4Export.svelte';
-  import { cancelExport, closeExportDialog, mp4PathFor, startExport } from '@/recorder/mp4Export';
+  import { cancelExport, closeExportDialog, startExport } from '@/recorder/mp4Export';
 
   const basename = (p: string): string => p.slice(p.lastIndexOf('/') + 1);
 
@@ -46,10 +46,10 @@
       <Hint class="export-help">
         {#if many}
           Each of the {mp4Export.paths.length} files becomes its own MP4 beside it ({basename(
-            mp4PathFor(mp4Export.paths[0]),
+            first?.dst ?? '',
           )}, …).
         {:else}
-          Saved as {basename(mp4PathFor(mp4Export.paths[0] ?? ''))} beside the recording.
+          Saved as {basename(first?.dst ?? '')} beside the recording.
         {/if}
       </Hint>
       <RadioGroup name="export-size" label="Picture size" bind:value={mp4Export.scale} {options} />

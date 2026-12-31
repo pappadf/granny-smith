@@ -423,7 +423,8 @@ The pipeline itself is in
   the emulator, so the machine runs on and can record again meanwhile.
   Messages are in `recorder/exportProtocol.ts`: `info` (each recording's
   size, rate, sound, and which of 1×–4× this browser can encode), `export`
-  (jobs `{src, dst, tmp}`: the `.mkv`, `<name>.mp4` beside it, and a
+  (jobs `{src, dst, tmp}`: the `.mkv`, `<name>.mp4` beside it (the worker
+  numbers it, `<name> (2).mp4`, when that exists), and a
   `scratchPath` for the samples), `progress` (at most ten a second),
   `done`, `failed`, `cancel` / `cancelled`.
 - **The dialog.** Reading → the size (the recording's own by default; a

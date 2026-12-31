@@ -354,7 +354,8 @@ browser through WebCodecs, in a worker apart from the emulator
   negative first timestamp, and ends at the sound's own length, so picture
   and sound end together. Samples go to a scratch file in OPFS
   (`/opfs/upload/.scratch/…`) as they are encoded; at the end the final
-  file is written index first (`<name>.mp4` beside the recording), so it
+  file is written index first (`<name>.mp4` beside the recording, or
+  `<name> (2).mp4`, … when that exists: no export replaces another), so it
   streams, and the scratch file is removed.
 - **Segments.** A recording that spans several files exports each to its
   own `.mp4`, one after the other. Cancel closes the encoders and removes

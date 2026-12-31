@@ -35,8 +35,9 @@ class FakeWorker {
 (globalThis as unknown as { Worker: unknown }).Worker = FakeWorker;
 const reply = (data: unknown) => workers[workers.length - 1].onmessage!({ data });
 
-const { openExportDialog, startExport, cancelExport, mp4PathFor, _resetMp4ExportWorkerForTests } =
+const { openExportDialog, startExport, cancelExport, _resetMp4ExportWorkerForTests } =
   await import('@/recorder/mp4Export');
+const { mp4PathFor } = await import('@/recorder/exportProtocol');
 const { mp4Export, _resetMp4ExportForTests } = await import('@/state/mp4Export.svelte');
 const { toasts, _resetForTests } = await import('@/state/toasts.svelte');
 const { _resetExportSupportForTests } = await import('@/recorder/probe');
@@ -45,6 +46,7 @@ const ExportMp4Dialog = (await import('@/components/dialogs/ExportMp4Dialog.svel
 
 const info = (path: string, audioRate = 22255) => ({
   path,
+  dst: path.replace('.mkv', ' (2).mp4'),
   info: {
     width: 512,
     height: 342,
@@ -110,7 +112,7 @@ describe('MP4 export, page side', () => {
     expect(screen.getByLabelText(/1× — 512 × 342/)).toBeChecked();
     expect(screen.getByLabelText(/4× — 2048 × 1368/)).toBeDisabled();
     expect(screen.getByText(/Sound: Opus/)).toBeInTheDocument();
-    expect(screen.getByText(/plus-1\.mp4 beside the recording/)).toBeInTheDocument();
+    expect(screen.getByText(/plus-1 \(2\)\.mp4 beside the recording/)).toBeInTheDocument();
     await fireEvent.click(screen.getByLabelText(/2× — 1024 × 684/));
     expect(mp4Export.scale).toBe(2);
 

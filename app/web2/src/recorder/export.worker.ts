@@ -19,8 +19,14 @@ import { loadRecdecModule, Recording, type RecdecModule, type RecordingSource } 
 import { EXPORT_SCALES, outputSize } from './scale';
 import { probeAudio, probeVideo } from './probe';
 import { encodeRecording, ExportCancelled, webCodecs } from './exportPipeline';
-import type { ExportFileInfo, ExportJob, ExportOutput, WorkerIn } from './exportProtocol';
-import { getDirAtPath, splitOpfsPath } from '@/lib/opfsDir';
+import {
+  mp4PathFor,
+  type ExportFileInfo,
+  type ExportJob,
+  type ExportOutput,
+  type WorkerIn,
+} from './exportProtocol';
+import { freeOpfsPath, getDirAtPath, splitOpfsPath } from '@/lib/opfsDir';
 
 // Worker-only APIs the page's DOM typings lack: OPFS's synchronous access
 // handle and FileReaderSync.
@@ -138,7 +144,7 @@ async function info(
         });
       }
       const audio = i.audioRate ? ((await probeAudio(i.audioChannels))?.codec ?? null) : null;
-      out.push({ path, info: i, sizes, audio });
+      out.push({ path, info: i, sizes, audio, dst: await freeOpfsPath(mp4PathFor(path)) });
     } catch (e) {
       out.push({ path, error: e instanceof Error ? e.message : String(e), sizes: [], audio: null });
     } finally {
@@ -176,8 +182,10 @@ async function exportOne(
       signal,
     });
     sink.flush();
-    // The final file: the header, then the samples copied over
-    dst = await createFile(job.dst);
+    // The final file, beside any earlier export: the header, then the
+    // samples copied over
+    const dstPath = await freeOpfsPath(job.dst);
+    dst = await createFile(dstPath);
     let at = 0;
     while (at < r.head.head.length) at += dst.h.write(r.head.head.subarray(at), { at });
     const buf = new Uint8Array(4 << 20);
@@ -198,7 +206,7 @@ async function exportOne(
     dst = null; // complete: no longer removed on a failure
     return {
       src: job.src,
-      dst: job.dst,
+      dst: dstPath,
       bytes,
       frames: r.frames,
       width: out.width,

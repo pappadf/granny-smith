@@ -132,7 +132,10 @@ It is in the notice when a recording finishes, and in the Filesystem tab on any
    stops and removes the partial file, **Hide** lets it carry on while you
    use the emulator (the machine keeps running, and you can record again).
 3. When it is done, a notice offers **Download**. The `.mp4` is kept
-   beside the recording in `/opfs/recordings/`. A recording that went on
+   beside the recording in `/opfs/recordings/`. Exporting the same recording
+   again, at another size say, keeps the first and numbers the new one
+   (`name (2).mp4`); delete those you no longer need in the Filesystem tab.
+   A recording that went on
    in several files (**-2**, **-3**) gives one `.mp4` for each.
 
 What the export can do depends on the browser. Chrome and Edge on Windows
