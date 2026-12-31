@@ -410,6 +410,10 @@ void scheduler_set_frame_hook(scheduler_frame_hook_t hook);
 // pacing setters, so a change shows at once.
 void scheduler_apply_pacing(struct scheduler *restrict s, const host_pacing_t *pacing);
 
+// How many times the original's instructions the CPU runs in a cycle of
+// emulated time, x256: 256 at the authentic CPI (turbo included).
+uint32_t scheduler_cpu_speed_x256(const struct scheduler *s);
+
 // Run the scheduler for a specified number of instructions
 void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n);
 

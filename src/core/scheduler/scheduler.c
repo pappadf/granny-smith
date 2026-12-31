@@ -1654,6 +1654,10 @@ uint32_t scheduler_effective_speed_x256(struct scheduler *restrict s) {
     return scheduler_current_speed_x256(s);
 }
 
+uint32_t scheduler_cpu_speed_x256(const struct scheduler *s) {
+    return s ? (uint32_t)(((uint64_t)s->saved.cpi << 16) / s->cpi_eff_x256) : SPEED_X256_ONE;
+}
+
 // Set the CPU clock frequency in Hz
 void scheduler_set_frequency(struct scheduler *restrict s, uint32_t frequency_hz) {
     if (!s)
