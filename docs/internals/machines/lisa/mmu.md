@@ -88,7 +88,11 @@ physical page number) and 12-bit **SLR** (bits 11-8 = access/space code, bits
 
 ### 3.2 START / setup mode
 
-START is set at power-on. While START is set, **logical bit 14 is a switch**:
+START is set at power-on and by the board's reset net, so a reset fetches its
+vector from the boot ROM. The Office System depends on it: its restart (the
+installer's **Start Up**) sets the address-error vector to `$FFFFFFFF` and
+accesses an odd address, which halts the CPU, and the halt resets the board.
+The descriptor RAM keeps its contents. While START is set, **logical bit 14 is a switch**:
 
 - `bit14 = 0` → special-I/O *directly*, MMU bypassed. Sub-decoded by **bit15**:
   `0` → boot ROM (offset `addr & $3FFF`); `1` → descriptor RAM

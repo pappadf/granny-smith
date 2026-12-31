@@ -140,7 +140,8 @@ object's block. `disk.eject` releases it (`ejected_release`).
 - `lisa-profile`: the rev-H ROM's own `PROREAD` ($FE1F70) reads block
   `$FFFFFF` over the real VIA handshake.
 - `lisa-los-profile`: the whole Lisa Office System install onto a blank
-  ProFile, driven by the mouse (`gs.lisa.mouse_to`), and the reboot from it.
+  ProFile, driven by the mouse (`gs.lisa.mouse_to`), and the installer's
+  own **Start Up** from it.
 - `suite-lisa`: `lisa-los31-profile` (LOS 3.1 cold-booted from the
   installed ProFile), `lisa-los31-lisaem` (from a LisaEm image), <!-- lint-allow: LisaEm -->
   `lisa-los31-idle` (the E-synchronised VIA timing).

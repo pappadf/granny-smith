@@ -11,7 +11,7 @@
 //  * Each segment has a 12-bit SOR (physical page-number origin) and a 12-bit
 //    SLR (bits 11-8 = access/space code, bits 7-0 = length in pages, two's
 //    complement) per context.  4 contexts x 128 segments.
-//  * START (setup) mode is set at power-on.  While START is set, logical bit 14
+//  * START (setup) mode is set at power-on and by a reset.  While START is set, logical bit 14
 //    switches: bit14=0 -> special-I/O directly (MMU bypassed: ROM if bit15=0,
 //    descriptor RAM if bit15=1); bit14=1 -> normal segment translation.  The
 //    boot ROM programs the descriptor RAM under START (bit14=0 writes to
@@ -180,6 +180,13 @@ void lisa_mmu_power_on(lisa_mmu_t *m) {
     m->mealtch = 0;
     m->hard_error = m->bus_timeout = false;
     line_restore(&m->nmi, false); // the driver's level; the receiver powers on itself
+}
+
+// The board's /RESET net: START is set, so the reset vector is fetched from
+// the boot ROM.  The descriptor RAM keeps its contents (the ROM's warm-start
+// check reads them back).
+static void lisa_mmu_reset(lisa_mmu_t *m) {
+    m->start = true;
 }
 
 void lisa_mmu_delete(lisa_mmu_t *m) {
@@ -1448,8 +1455,8 @@ static bool lisa_mmu_life_check(const void *params, checkpoint_t *cp, const char
 // without that the ROM's warm-start check (segment 126 still reading $x901)
 // would take the reset path into the ROM monitor instead of a cold start.  A
 // reset touches neither (Lisa Hardware Reference Manual §2.3.3, §4.7.2).
-OBJECT_LIFE_POWER_ON(lisa_mmu_life, lisa_mmu_t, lisa_mmu_checkpoint, lisa_mmu_checkpoint_restore, lisa_mmu_power_on,
-                     .check = lisa_mmu_life_check);
+OBJECT_LIFE_POWER_ON_RESET(lisa_mmu_life, lisa_mmu_t, lisa_mmu_checkpoint, lisa_mmu_checkpoint_restore,
+                           lisa_mmu_power_on, lisa_mmu_reset, .check = lisa_mmu_life_check);
 
 // Built by the engine (machine_build.h): the MMU over the flat RAM and ROM
 // the memory map allocated (ROM already in place), installed as the memory

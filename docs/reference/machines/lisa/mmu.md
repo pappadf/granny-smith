@@ -226,13 +226,15 @@ path" [1] §4.4.2 pp. 4-23 – 4-24. Two properties of the read are pinned by so
 §2.3.3 p. 2-8. Nothing in the hardware clears the RAM on reset; the descriptor RAM is ordinary
 static RAM and its contents survive a system reset that does not remove power — the boot ROM's
 warm-start detection depends on reading previously-programmed descriptors immediately after reset
-(§4.1) (*observed* in the boot ROM's `BEGIN` path, [2]). The context latch bits and
-the START latch likewise live in an LS259 latch that reset does not clear ([1] §4.7.2 p. 4-36;
-§4.1 for what the ROM does about it).
+(§4.1) (*observed* in the boot ROM's `BEGIN` path, [2]). The context latch bits live in an LS259
+latch whose value after a reset software can't rely on ([1] §4.7.2 p. 4-36; §4.1 for what the ROM
+does about it).
 
 START is "satisfied automatically at power-on time, or by the software accessing I/O address
 `$00E010`" [1] §2.3.3 p. 2-8 — the hardware asserts START for you at power-on, so the very first
-instruction fetch already works (§3.5).
+instruction fetch already works (§3.5). A reset without a power cycle asserts it too: the Office
+System restarts the machine by halting the CPU with a double fault, while START is off and RAM
+answers at logical address 0 (*observed* in the 3.1 installer's **Start Up**).
 
 ## 3. Behaviour
 
