@@ -413,7 +413,7 @@ static void cleanup_export_image(io_leaf_t *j) {
 }
 
 // The export of a device's live image (base + delta) to a new file as an
-// I/O job (io_leaf.h): the disk is snapshotted and write-locked here,
+// I/O job (io_leaf.h): the disk is snapshotted here,
 // streamed to the file on the I/O worker (image_export_begin/run/end,
 // image.h), and the answer comes when it is done.  `codec` is a .dmg
 // export's (image_export_set_codec; NULL: zlib), `what` names the leaf.

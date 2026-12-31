@@ -79,10 +79,11 @@ typedef int (*storage_write_callback_t)(void *context, const void *data, size_t 
 // An export view is a snapshot of the storage's READ side taken on the
 // emulator thread -- its own handles on the base and delta files and a copy
 // of the modification bitmap -- that another thread streams from with
-// storage_export_view_write while the guest keeps reading the disk.  The
-// storage is write-locked meanwhile: a guest write to it fails (what a
-// drive being copied does), and storage_export_view_end lifts the lock
-// (a storage deleted in between is recognised and skipped).
+// storage_export_view_write while the guest keeps using the disk.  The
+// disk streams as it was at the begin whatever the guest writes meanwhile:
+// a write to a block the view reads goes to another slot of the delta, and
+// storage_export_view_end gives the old ones back.  The storage may be
+// deleted in between; if its files are then opened again, the stream fails.
 typedef struct storage_export_view storage_export_view_t;
 storage_export_view_t *storage_export_view_begin(storage_t *storage);
 // Any thread: streams every block (one callback per block, the checkpoint
@@ -93,12 +94,12 @@ storage_export_view_t *storage_export_view_begin(storage_t *storage);
 // status.h, so one int holds all).
 int storage_export_view_write(storage_export_view_t *v, void *context, storage_write_callback_t write_cb,
                               progress_fn progress, void *progress_ctx);
-// Emulator thread: closes the view's handles and lifts the lock.  A read view
-// (below) holds no lock, and may be ended on any thread.
+// Emulator thread: closes the view's handles and lets go of what it read.  A
+// read view (below) holds nothing, and may be ended on any thread.
 void storage_export_view_end(storage_export_view_t *v);
 
 // A read view: the same snapshot of the read side, taken on the emulator
-// thread, without the write lock -- the guest keeps writing.  What a browser
+// thread, that follows the guest's writes instead.  What a browser
 // of an attached disk reads (image_live_source, image.h).  A block written
 // before the view was taken reads from the delta as it is there when
 // read, so a block the guest rewrites since reads as rewritten; one first
@@ -125,7 +126,7 @@ typedef int (*storage_read_callback_t)(void *context, void *data, size_t size);
 // (a bad argument, or a delta / checkpoint payload that does not validate),
 // STATUS_E_RANGE (a block or slot outside the device), STATUS_E_IO (a host
 // file operation failed), STATUS_E_NOMEM, or STATUS_ERROR (the checkpoint
-// stream reported an error, or the storage is locked by an export).
+// stream reported an error).
 
 // Creates or opens a delta-file storage instance.
 // An existing delta opens at its last commit, whatever a crash left after it

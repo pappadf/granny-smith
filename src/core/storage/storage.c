@@ -67,6 +67,7 @@ LOG_USE_CLASS(image);
 #include <fcntl.h>
 #include <inttypes.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -237,35 +238,24 @@ struct storage_t {
     delta_map_t *map; // shared with the views, NULL when none was taken
     uint32_t *moved; // clusters moved since the map was last brought up to date
     size_t moved_count, moved_cap;
-    int export_locks; // exports in flight: guest writes are refused
     uint64_t changes; // block-content changes: writes, rollbacks, loads (storage_changes)
-    struct storage_t *live_next; // the registry of live storages (export_view_end)
 };
 
-// Every storage alive, so a view's end can tell whether the storage it
-// locked still exists.
-static storage_t *s_live_storages;
+// An export in flight, as the storage it reads sees it.  The slots its tables
+// name are pinned: its storage writes none of the blocks it has in place, as
+// for the last commit's, and gives none of them away, so what the export
+// reads stays as it was when it began while the guest writes on.
+struct pin {
+    storage_t *storage; // NULL once deleted: the files stay as they are
+    char *delta_path;
+    const uint8_t *bitmap; // the export's own copies
+    const uint32_t *table;
+    atomic_bool lost; // the files were opened again, and may be written over it
+    struct pin *next;
+};
 
-static void live_add(storage_t *s) {
-    s->live_next = s_live_storages;
-    s_live_storages = s;
-}
-
-static void live_remove(storage_t *s) {
-    for (storage_t **pp = &s_live_storages; *pp; pp = &(*pp)->live_next) {
-        if (*pp == s) {
-            *pp = s->live_next;
-            return;
-        }
-    }
-}
-
-static bool live_has(const storage_t *s) {
-    for (storage_t *p = s_live_storages; p; p = p->live_next)
-        if (p == s)
-            return true;
-    return false;
-}
+// Every export in flight (emulator thread).
+static struct pin *s_pins;
 
 // ============================================================================
 // Bitmap helpers
@@ -608,7 +598,7 @@ static status_t delta_hold(storage_t *s, off_t pos, const void *data, size_t len
 // ============================================================================
 
 // Work out which slots are free: those below the high-water mark that
-// neither table names and no kept commit does (s->retired).  The high-water
+// neither table names, no kept commit does (s->retired) and no export reads.  The high-water
 // mark drops to the last slot in use.
 static void slots_rebuild(storage_t *s) {
     uint64_t high = 0;
@@ -621,6 +611,10 @@ static void slots_rebuild(storage_t *s) {
     for (size_t i = 0; i < s->retired_count; i++)
         if ((uint64_t)s->retired[i].slot + 1 > high)
             high = (uint64_t)s->retired[i].slot + 1;
+    for (const struct pin *p = s_pins; p; p = p->next)
+        for (uint64_t c = 0; p->storage == s && c < s->cluster_count; c++)
+            if (p->table[c] > high)
+                high = p->table[c];
     s->slots_used = high;
     free(s->free_slots);
     s->free_slots = NULL;
@@ -636,6 +630,10 @@ static void slots_rebuild(storage_t *s) {
     }
     for (size_t i = 0; i < s->retired_count; i++)
         bitmap_set(used, s->retired[i].slot);
+    for (const struct pin *p = s_pins; p; p = p->next)
+        for (uint64_t c = 0; p->storage == s && c < s->cluster_count; c++)
+            if (p->table[c])
+                bitmap_set(used, p->table[c] - 1);
     size_t n = 0;
     for (uint64_t k = 0; k < high; k++)
         n += !bitmap_test(used, (uint32_t)k);
@@ -685,8 +683,16 @@ static status_t delta_truncate_slots(storage_t *s) {
     return have < 0 ? STATUS_E_IO : STATUS_OK;
 }
 
+// Whether an export in flight reads block `lba` from `slot` (its number + 1).
+static bool block_pinned(const storage_t *s, uint32_t lba, uint32_t slot) {
+    for (const struct pin *p = s_pins; p; p = p->next)
+        if (p->storage == s && p->table[lba / s->cluster_blocks] == slot && bitmap_test(p->bitmap, lba))
+            return true;
+    return false;
+}
+
 // Hold block `lba`'s new data where it belongs.  A cluster with no slot gets
-// one, and so does one whose slot the last commit needs as it is -- the
+// one, and so does one whose slot the last commit (or an export) needs as it is -- the
 // commit names this block there: the cluster's other blocks are copied to the
 // new slot with it, in one read and (held with what follows) one write.  A
 // block the commit does not name may go into the commit's own slot, whose
@@ -695,7 +701,8 @@ static status_t place_block(storage_t *s, uint32_t lba, const void *data) {
     uint32_t c = lba / s->cluster_blocks;
     size_t within = (size_t)(lba % s->cluster_blocks) * s->block_size;
     uint32_t slot = s->table[c];
-    bool move = slot && slot == s->committed_table[c] && bitmap_test(s->committed_bitmap, lba);
+    bool move = slot && ((slot == s->committed_table[c] && bitmap_test(s->committed_bitmap, lba)) ||
+                         block_pinned(s, lba, slot));
     if (slot && !move)
         return delta_hold(s, slot_pos(s, slot - 1) + (off_t)within, data, s->block_size);
 
@@ -1599,7 +1606,10 @@ status_t storage_new(const storage_config_t *config, storage_t **out_storage) {
     if (rc != STATUS_OK)
         goto fail;
 
-    live_add(s);
+    // An export of these files' last instance can no longer count on them
+    for (struct pin *p = s_pins; p; p = p->next)
+        if (!p->storage && strcmp(p->delta_path, s->delta_path) == 0)
+            atomic_store(&p->lost, true);
     *out_storage = s;
     return STATUS_OK;
 
@@ -1612,7 +1622,9 @@ fail:
 status_t storage_delete(storage_t *storage) {
     if (!storage)
         return STATUS_OK;
-    live_remove(storage);
+    for (struct pin *p = s_pins; p; p = p->next)
+        if (p->storage == storage)
+            p->storage = NULL;
     free(storage->delta_path);
     free(storage->journal_path);
     source_release(storage->base);
@@ -1788,14 +1800,6 @@ status_t storage_write_block(storage_t *storage, uint64_t offset, const void *bu
     if (lba64 >= storage->block_count)
         return STATUS_E_RANGE;
     uint32_t lba = (uint32_t)lba64;
-
-    // An export in flight reads the delta through its own handle from a
-    // bitmap it copied: a write now would tear its copy.  Refused, as a
-    // drive being copied refuses.
-    if (storage->export_locks > 0) {
-        LOG_ALERT("disk write refused: block %u of %s while the drive is being exported", lba, storage->delta_path);
-        return STATUS_ERROR;
-    }
 
     status_t frc = storage_files_ready(storage);
     if (frc != STATUS_OK) {
@@ -2255,7 +2259,8 @@ status_t storage_save_state(storage_t *storage, void *context, storage_write_cal
 struct storage_export_view {
     block_src_view_t src;
     uint8_t *bitmap_copy;
-    storage_t *storage; // locked; checked against the live registry at end
+    uint32_t *table_copy; // an export's: the clusters as they were (pin)
+    struct pin pin; // in s_pins when it has a delta_path
 };
 
 storage_export_view_t *storage_read_view_begin(storage_t *storage) {
@@ -2301,8 +2306,24 @@ storage_export_view_t *storage_export_view_begin(storage_t *storage) {
     storage_export_view_t *v = storage_read_view_begin(storage);
     if (!v)
         return NULL;
-    v->storage = storage;
-    storage->export_locks++;
+    // Its own table in place of the one that follows the guest
+    v->table_copy = malloc(storage->table_bytes);
+    v->pin.delta_path = strdup(storage->delta_path);
+    if (!v->table_copy || !v->pin.delta_path) {
+        free(v->pin.delta_path);
+        v->pin.delta_path = NULL;
+        storage_export_view_end(v);
+        return NULL;
+    }
+    memcpy(v->table_copy, storage->table, storage->table_bytes);
+    v->src.layout.table = v->table_copy;
+    map_release(v->src.map);
+    v->src.map = NULL;
+    v->pin.storage = storage;
+    v->pin.bitmap = v->bitmap_copy;
+    v->pin.table = v->table_copy;
+    v->pin.next = s_pins;
+    s_pins = &v->pin;
     return v;
 }
 
@@ -2354,7 +2375,8 @@ int storage_export_view_write(storage_export_view_t *v, void *context, storage_w
                               progress_fn progress, void *progress_ctx) {
     if (!v || !context || !write_cb)
         return STATUS_E_INVAL;
-    return stream_blocks(&v->src, context, write_cb, progress, progress_ctx);
+    int rc = stream_blocks(&v->src, context, write_cb, progress, progress_ctx);
+    return rc == STATUS_OK && atomic_load(&v->pin.lost) ? STATUS_E_IO : rc;
 }
 
 void storage_export_view_end(storage_export_view_t *v) {
@@ -2363,10 +2385,18 @@ void storage_export_view_end(storage_export_view_t *v) {
     source_release(v->src.base);
     if (v->src.delta_fd >= 0)
         close(v->src.delta_fd);
-    free(v->bitmap_copy);
     map_release(v->src.map);
-    if (v->storage && live_has(v->storage) && v->storage->export_locks > 0)
-        v->storage->export_locks--;
+    if (v->pin.delta_path) {
+        struct pin **pp = &s_pins;
+        while (*pp != &v->pin)
+            pp = &(*pp)->next;
+        *pp = v->pin.next;
+        if (v->pin.storage)
+            slots_rebuild(v->pin.storage); // what only the export named is free
+        free(v->pin.delta_path);
+    }
+    free(v->table_copy);
+    free(v->bitmap_copy);
     free(v);
 }
 

@@ -363,8 +363,8 @@ int image_export_to_codec(image_t *image, const char *dest_path, const char *cod
 
 // The same export in three steps, so the write can run off the emulator
 // thread (an I/O job, io_leaf.h): begin on the emulator thread (refuses an
-// existing destination; snapshots the read side and write-locks the
-// storage: storage.h), run on any thread (0, -errno, -ECANCELED; a partial
+// existing destination; snapshots the disk, which the guest may go
+// on writing: storage.h), run on any thread (0, -errno, -ECANCELED; a partial
 // file is removed on failure), end on the emulator thread.
 typedef struct image_export image_export_t;
 image_export_t *image_export_begin(image_t *image, const char *dest_path, char *err, size_t err_cap);

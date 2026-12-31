@@ -1185,8 +1185,8 @@ static size_t storage_write_range(image_t *disk, uint64_t offset, uint8_t *buf, 
     size_t transferred = 0;
     while (transferred < backed) {
         status_t rc = storage_write_block(disk->storage, disk->wrap_base + offset + transferred, buf + transferred);
-        // A refused write (the drive is being exported) or a host failure
-        // (the delta cannot grow) is the guest's write error to see -- a
+        // A host failure (the delta cannot grow) is the guest's write error
+        // to see -- a
         // short count -- never a halt; only this function's own arithmetic
         // can produce the other two.
         GS_ASSERTF(rc != STATUS_E_INVAL && rc != STATUS_E_RANGE, "storage_write_block failed (%d)", rc);
@@ -1624,7 +1624,6 @@ image_export_t *image_export_begin(image_t *image, const char *dest_path, char *
                 image_export_end(e);
                 return NULL;
             }
-            // The export view write-locks the storage, so the bitmap holds still.
             for (uint64_t b = 0; b < sectors; b++)
                 if (storage_block_in_delta(image->storage, b))
                     e->in_delta[b >> 3] |= (uint8_t)(1u << (b & 7));
