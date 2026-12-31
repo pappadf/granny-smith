@@ -110,8 +110,8 @@ would.
 
 | Model | id | Memory (default; choices) | Video | Floppy | Slots |
 |---|---|---|---|---|---|
-| Macintosh II | `macii` | 8 MB; 1–128 MB | Macintosh II Video Card in slot 1 | internal 800K + optional second | NuBus 1–6 |
-| Macintosh II with the 68851 PMMU | `macii_pmmu` | 8 MB; 1–128 MB | Macintosh II Video Card in slot 1 | internal 800K + optional second | NuBus 1–6 |
+| Macintosh II | `macii` | 8 MB; 1–8 MB | Macintosh II Video Card in slot 1 | internal 800K + optional second | NuBus 1–6 |
+| Macintosh II with the 68851 PMMU | `macii_pmmu` | 8 MB; 1–8 MB | Macintosh II Video Card in slot 1 | internal 800K + optional second | NuBus 1–6 |
 | Macintosh II FDHD | `maciifdhd` | 8 MB; 1–128 MB | Macintosh II Video Card in slot 1 | two internal 1.4 MB | NuBus 1–6 |
 | Macintosh IIx | `iix` | 8 MB; 1–128 MB | Display Card 8•24 in slot 1 | two internal 1.4 MB | NuBus 1–6 |
 | Macintosh IIcx | `iicx` | 8 MB; 1–128 MB | Display Card 8•24 in slot 1 | internal + optional external | NuBus 1–3 |
