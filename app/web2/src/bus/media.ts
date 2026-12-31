@@ -214,16 +214,16 @@ export async function noDriveFor(category: MediaTypeId, path: string): Promise<s
   if (category === 'hd') {
     const bays = await machineBays();
     if (bays.some((b) => b.type === 'hd' && !b.present)) return null;
-    // A Mac CD image with no ISO 9660 is filed as a hard disk: on a machine
-    // with a CD-ROM drive, the CD-ROM section's Add takes it as a disc.
+    // A Mac CD image with no ISO 9660 is filed as a hard disk, and nothing in
+    // it tells it from one ("fits" lists cd for both): lead with the hard
+    // disk, and name the CD-ROM section only for the image that is a CD.
     const disc =
       bays.some((b) => b.type === 'cd') &&
       ((await identifyFile(gsEval, path).catch(() => null))?.fits.includes('cd') ?? false);
     return (
       'is a hard-disk image, and this machine has no free place for one: not stored. ' +
-      (disc
-        ? 'To use it as a disc, add it in Images › CD-ROM'
-        : 'Add it in Images › Hard Disk to use it in New Machine')
+      'Add it in Images › Hard Disk to use it in New Machine' +
+      (disc ? '. If it is a CD image, add it in Images › CD-ROM' : '')
     );
   }
   return null;
