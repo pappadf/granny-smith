@@ -81,9 +81,9 @@ Talk starts only after it has gone.
   while the Mac starts, it is reported after the ROM's reset and Flush, and the
   ROM ejects the floppies.
 - **Extended mouse.** The mouse accepts handler `$04` and then always sends
-  the 4-byte report (buttons 1-5 up). It uses deltas beyond ±63 only after
-  the host has read Register 1, because MkLinux DR3 selects `$04` without
-  reading it and decodes only bits 6-0 of each delta.
+  the 4-byte report (buttons 1-5 up). A delta stays within −64…63 although
+  the report has room for 13 bits, because Linux selects `$04` and decodes
+  only bits 6-0 of each delta; longer motion takes several reports.
 - **Bit 3 per phase** (`adb_deliver_next_byte`): always high at CMD
   completion; low on the first EVEN byte for `reply_len == 0`; low on the
   first ODD byte only if a device with data has R3 bit 13 set; low with the
