@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **MOOF floppy images** — Applesauce `.moof` bitstream (and flux) captures of 400K and 800K Mac disks insert, boot and browse like any floppy image. The IWM and SWIM read each captured track as recorded, weak bits included, while the image's sectors serve everything else; `disk.export` to a `.moof` name writes one, and a capture marked write-protected inserts read-only.
 
 ### Changed
+- New Machine no longer offers Thousands and Millions of colors as the video mode to start in on a Macintosh II, IIx and IIcx, which can't start in them.
+- Fit keeps a screen at 100 % when it misses that by an eighth or less, as the Lisa's often does, and lets it scroll, instead of going to 50 %.
+- **New Machine** says so when the chosen Mac OS X volume is on a SCSI disk, which it can't start from.
+- Images: **Save with the Mac's changes…** saves a disk that is in a drive with everything the Mac wrote to it.
+- Home says that a ROM is needed while none is stored.
+- New Machine says when the floppy chosen is not a startup disk.
+- **0** in the Logs panel's Levels drawer takes a class or part back to its default unless its part is raised, so a profile loaded later can raise it.
 - **Faster 68K Macs** — the predecoded 68K core does less work around each instruction and runs a compare together with the branch behind it: the core alone is 4–20% faster on Mac software in Chromium, depending on the software and the computer; A/UX gains nothing, and the whole web app gains less (`docs/internals/core/cpu/predecode.md` §3.5, §3.8).
 - **The shell's own script language is gone: every script and every terminal line is Lua** — the terminal, the headless REPL and the daemon read a line as a **command line** when it starts with a tree path, a command word or `$alias` (`machine.floppy.drive[0].insert disk.img writable=true`, `scheduler.run 20000000`, `machine.cpu.d0 = 0x1234`, `ls /tmp` — argument mode as before, with `"${expr}"`, `'raw'`, `(expr)` and `$alias` arguments), and as Lua otherwise (`x = machine.cpu.pc + 4`, `for i = 1, 3 do … end`); an unfinished Lua block waits for its next line. `let`, `def`, `if … { }`, `include` and `.script` files are gone, and so are `shell.functions` and the `alias NAME = PATH` and `command NAME = PATH` lines (`shell.alias.add` and `shell.command.add` declare them); `shell.eval` runs Lua, `shell.keywords` lists Lua's keywords, `script=` takes a `.lua` file. Breakpoint conditions are Lua expressions (`$pc`, `&&`, `||`, `!=` still read as before) and logpoint messages keep their `${expr}` / `$value` templates. `scripts/script-to-lua.py` converts an old `.script` file (`docs/internals/core/lua/lua.md`).
 - **Scripts run on the emulator thread, as coroutines** — the job thread is gone: a script is a task the mailbox drain resumes, suspended while a run it started or an I/O call it made is in flight and between 4 ms time slices, so a tree call is a plain call (no hand-off to another thread per access) and a computing script leaves the machine running. Requests, cancel, Ctrl-C and the job's output records are unchanged (`docs/internals/core/job/job.md`). `--jobs=inline` is accepted and ignored.
@@ -29,6 +36,97 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Faster bus-master writes into device memory** — a PCI card's DMA into another device (the QuickDraw 3D card's frames into the built-in video's VRAM) resolves each page once instead of taking the slow path per byte; same bytes, same order.
 
 ### Fixed
+- A checkpoint saved while the Mac ran below its original speed loads again.
+- Restarting in Faster no longer hangs or misboots a Mac whose ROM measures its own clock: the speed stays at 1x until the Mac first reads a disk.
+- Pausing the Mac, and the Mac switching itself off (Special > Shut Down), now save a background checkpoint, so a reload loses nothing.
+- A Mac that was switched off when it was saved comes back switched off.
+- Sound on the Plus no longer crackles in Faster, and Max is silent instead of playing fragments.
+- A saved state whose contents were damaged is refused, with the reason, instead of being loaded.
+- `machine.shutdown` in the Terminal leaves the page as the toolbar's Shut down does.
+- A speed set from the Terminal or the System panel shows in the toolbar.
+- Resuming a Power Mac G3 saved before its screen was on no longer says it has no display.
+- Running or stepping a Mac that switched itself off says so, and the Debug panel greys those buttons.
+- An autosave keeps the name you gave it after a Resume; a Create Checkpoint cut short is cleaned up at the next start; a double click creates one checkpoint.
+- The tooltip of Max says that there is no sound.
+- LC, LC II, LC III, LC III+, Classic II and Color Classic: an alert sound no longer freezes System 7.5 and later.
+- Macintosh II and II FDHD: Restart brings the Mac back instead of a black screen.
+- SE/30, IIx, IIcx and II FDHD start with 64 MB of memory. The Macintosh II no longer offers 16 MB and more, which its ROM can't start with.
+- Compact Macs: Special › Restart comes back with System 7.1 and 7.5 too (Plus, SE FDHD, Classic).
+- A CD can be ejected in the Mac with the AppleCD SC Plus, the drive most 68k Macs come with.
+- LC III: a key held or pressed while the Mac starts (Shift for no extensions) no longer freezes it.
+- SE FDHD: opening a 1.4 MB floppy that was inserted together with an 800K one while the Mac was starting no longer freezes it.
+- The Macintosh 512K enhanced starts with revision 1 of the Plus ROM too.
+- The New Machine dialog and the guide say that a Macintosh Plus with ROM revision 1 or 2 can't start from a hard disk.
+- Images tab: a CD ejected in the Mac no longer stays marked as inserted.
+- LC 475, LC 575 and Quadra 605: the Mac's clock shows the present time instead of 1904.
+- Holding the mouse button while the Mac starts ejects the floppy on ADB Macs (SE and later) too.
+- Macintosh Display Card 24AC with the generic video ROM in a II, IIx or IIcx: Thousands and Millions work, and the Mac starts again at that depth.
+- Macintosh Display Card 24AC with Apple's ROM: another resolution picked in Mac OS shows right, also after a restart, and 16 colours and 16 grays no longer give a wrong or white picture.
+- Macintosh II Video Card with the generic video ROM: Power Macintoshes no longer bomb while starting.
+- Macintosh Display Card 8•24 GC with 32-bit addressing: text, icons and window controls are drawn again, also with more than 16 MB.
+- Platinum appearance: the machine's name in the status bar is no longer cut in half.
+- **Serial ports of the PCI Power Macs.** With Mac OS 8.1, opening a serial port of a Power Macintosh 7500, 8500 or 9500, an ImageWriter print included, no longer freezes the Mac.
+- **Moving the mouse during a file copy.** A Power Macintosh 6100, 7100 or 8100 no longer stands still when the mouse is moved while files are copied to or from a shared folder.
+- **Large partitioned disks.** A partitioned hard disk with a volume over 4 GB and no Mac OS 9 driver, such as an installed Mac OS X 10.1, is attached again, as it is; a notice says that Mac OS 9 needs a driver on it.
+- **Mac OS 9 from an ATA disk.** A beige Power Macintosh G3 starts Mac OS 8 or 9 from an ATA disk that New Machine names as the startup disk, instead of staying on a black screen.
+- **Mouse in Linux.** A quick mouse movement in Debian and other Linux systems on a Macintosh with ADB moves the pointer the right way and the whole way.
+- **Windows NT on the Network Server** shows the mouse pointer.
+- **Power Macintosh G3 with the Rev A ROM.** Mac OS 9.2.1 starts without "The application 'Finder' has unexpectedly quit".
+- **Folders can be made on, and copied to, the Shared folder from System 7 and later** — both failed with "an error of type -50".
+- **Files can be copied to the Shared folder over EtherTalk** — every copy ended in "a disk error occurred".
+- **AppleTalk is as fast as LocalTalk from System 7** — file copies, printing and opening files on the Shared folder waited two thirds of a second for almost every packet.
+- **LaserWriter: printing works again after its interpreter could not be loaded** — the page says so at once, and the next print tries again; it stayed broken until the page was reloaded.
+- **A Power Macintosh G3 with Mac OS 9 reads the Shared folder at normal LocalTalk speed** — it managed a few hundred bytes a second.
+- **Internet Archive volumes: a Mac no longer stands still for minutes when archive.org does not answer** — a request is given up after 30 seconds of silence, and the page says why a folder or file could not be opened, also when there is no network.
+- **A Power Macintosh G3 with Mac OS 9 can print to the Virtual LaserWriter** — every print ended in "a PostScript error".
+- **ImageWriter: pages are whole after `paper` is changed** — the next print lost its top or bottom and every later one started in the middle of a sheet.
+- **New Machine's AppleTalk "Inactive" works with System 7 and later** — the Mac started with AppleTalk on and the printer port taken.
+- **LaserWriter: the notice says when a PostScript error ended a job** — a document cut short was announced like a whole one.
+- **Internet Archive volumes: deleting `/opfs/afp-remote` in the Filesystem panel frees the space** — it failed with "Deleted 0/1" and left the volumes empty. The folder can no longer be renamed or moved, nor can `/opfs/recordings`.
+- **Internet Archive volumes: Shareware Games under V and Z open like the other letters** — each game was a StuffIt archive the Mac could not open.
+- **The LaserWriter driver of System 3.2 prints** — it waited at "status: processing job" for ever.
+- **ImageWriter documents carry the printing application's name under System 7.5** — every one was called "Finder".
+- **A Mac resumed in the middle of a LaserWriter job says that printing failed** — it used to stay at "status: starting job" until you cancelled.
+- **System 7.0.1 can use the shared folder** — once it was connected, the Finder said there was not enough memory for anything. Network volumes now have an icon of their own, a folder on a cable.
+- Every disk, ROM and video ROM in a zip or other archive is stored, not the first kind alone; the message lists them and says what was not stored and why.
+- A disk image inside a `.tar` or `.tar.gz` is stored as the disk, whatever its size and whichever way it is added; one over 16 MB was stored as the tar itself.
+- An import that fails because the browser's storage is full (or a private window's small allowance is used up) says so, and what to do, instead of "I/O error" on an internal path.
+- A partitioned hard-disk image cut short gets its full size back instead of giving disk errors later, and a notice says when files were in the missing part.
+- A disk that cannot start because its file list is damaged, its beginning is missing, or it is a plain HFS Plus volume now says so instead of leaving only the blinking "?". The advice for a disk with two System Folders says how to keep the choice.
+- A cut-short image whose size is not a whole number of sectors can be stored and converted.
+- Every blank hard disk offered can be initialised with the machine's own software: the largest is 1024 MB (was 1034), and the Lisa's 10 MB disk is a ProFile the Office System can install on.
+- The Lisa Office System installer's **Start Up** restarts the Lisa instead of leaving a black screen.
+- The Lisa's beep is as loud as a Macintosh's instead of practically silent.
+- A diskette ejected by the Lisa no longer stays marked INSERTED in Images.
+- A Lisa or Macintosh XL with an empty or blank ProFile starts from the diskette in its drive instead of stopping at error 84 or the startup menu.
+- A script that moves a Lisa's mouse to an absolute position is told that this mouse takes relative moves only.
+- A Mac file copied to the browser's storage shows its resource fork's size in Filesystem, and its resources can be opened there.
+- A blank floppy that the emulated Mac has just initialised can be opened in Filesystem while it is in the drive.
+- Filesystem says "No file system Granny Smith can read" under a disk whose partitions it can't read, instead of "(empty)".
+- A `.7z` or `.rar` is named as such, with the advice to extract it on your computer first; a half-downloaded `.zip`, `.dmg`, `.sit` or `.hqx` is said to be incomplete or damaged.
+- Notices show their whole text, over several lines, with the buttons below it.
+- New Machine: Start waits for a disk that is still loading; a floppy the drive cannot read is refused when picked; the 128K and 512K get 400 KB blank floppies; a refused Start keeps the form.
+- Recent names a missing ROM by its machine, not its checksum.
+- A dead key (´, ^) on a German or French keyboard no longer stays pressed in the Mac (Chrome on Linux).
+- A link's file that the browser may not download says so (network or CORS), instead of "502"; a `vrom=` for a card the Mac does not have is left out; a refused `nvram.` variable is named.
+- Refusing the microphone permission keeps the chosen microphone.
+- The toolbar's More menu has the recording options and the choice of microphone.
+- The preview notice shows once per page where the browser blocks localStorage.
+- An image or ROM that a machine in another tab of the browser is using can no longer be deleted, moved or renamed.
+- A disk being compacted stays locked when you look at another tab, and its raw file is kept if a machine takes it meanwhile.
+- The refusal to rename or delete the running machine's hard disk says to shut the machine down, and the Filesystem tab no longer offers a second drive for a disk that is in one.
+- Debug > Memory shows the physical address and page badge from $80000000 up too, and a register field left without Enter shows the register again.
+- The System tab's confirmation for a method on a list entry names the entry ("remove volumes[1]?").
+- A relative path typed in the Terminal starts at the current folder (`cd`) for every method, not only `cp`, `mv` and `rm`: `files.create`, `files.convert`, `machine.screen.save`, `checkpoint.save` and others wrote to memory.
+- The System tab asks before `shutdown`, `restart`, `reset`, `checkpoint.clear` and `files.rm`.
+- Logs: an export whose filters match nothing says "No records to export" instead of saving an empty file; the Pivot's value filter is shown whole and closes on Escape or a click outside.
+- A recording cut short by reloading the page has its length, so players can show and seek it. One that could not begin because the storage is full is one clear message, without an empty file. A recording kept in memory no longer offers Export MP4 and Show in Files.
+- The page stays responsive when a busy class prints its log to the Terminal; lines past what can be drawn are left out and counted.
+- `files.list`, `find` and other tables are shown in the Terminal as printed, not folded to their heading.
+- When the browser refuses its storage to the emulator only, the page starts with storage in memory and says that nothing will be saved, instead of staying dead.
+- The System tab shows the disks of a SCSI bus without **Advanced**.
+- The open folders of the Filesystem tab show what is added elsewhere (a finished recording, the Mac writing to Shared, another tab) within seconds.
+- Renaming or moving a disk image no longer greys the Recent machines that use it.
 - **A breakpoint or a logpoint no longer slows the machine down** — any one armed, even if it was never reached, made a 68K Mac run 6 to 25 times slower (a Quadra 840AV fell from 220 to between 10 and 23 MIPS) and a Power Macintosh 2 to 10 times, without translation (JIT). Only the instructions it is on are checked now; everything else runs at full speed, translated code included, so the scsi-stack profile's logpoint costs a 68K Mac next to nothing. A breakpoint or logpoint on a 68K Mac also no longer shifts the timing of what the Mac does, as was already so on the Power Macs, and on the 68000 a breakpoint is hit when the program jumps to it through a pointer with a tag in its top byte.
 - **A crash or power cut during an automatic save no longer costs the machine's disks or its Resume** — a computer that lost power, or a browser that was killed, while a save was writing could leave a hard disk's changes unreadable, or the disks one save ahead of the machine's state, so that nothing could be resumed. Each save now takes effect in one moment, for the state and every disk together: whatever is interrupted, the last complete save is still there, also when a save fails because the storage is full. Disk changes from earlier versions still open, and those a crash had damaged are recovered where the data is all there. (#547)
 - **Damaged disk images start, or say why they cannot** — an image that holds a system but lacks something around it now boots as a hard disk, in the CD-ROM drive or as a floppy: boot blocks without their `LK` signature or missing altogether, no driver, a missing or damaged Driver Descriptor Map or partition map, a damaged volume header with a good spare, a System Folder that is there but not chosen, raw 2352-byte CD sectors, an incomplete last sector. CDs without a CD-ROM driver (Toast rebuilds, bare HFS volumes, hard-disk images) are given one. A notice says what was repaired, or in plain words why the Mac cannot start from the disk. The image file is never changed. (#555)

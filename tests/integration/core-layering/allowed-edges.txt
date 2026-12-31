@@ -32,6 +32,7 @@ debug -> peripherals
 debug -> scheduler
 debug -> shell
 debug -> storage
+debug -> vfs
 event -> .
 io -> .
 io -> job

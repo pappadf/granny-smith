@@ -1515,10 +1515,9 @@ static const object_life_t pmmu_life = {.save = pmmu_life_save, .load = pmmu_lif
 // The MC68851 is a chip of its own on the board's /RESET net, so the 68020's
 // RESET instruction reaches it (MC68851UM 4.1.1); the 68030's PMMU is inside
 // the CPU, which that instruction leaves alone.
-static void pmmu851_life_reset(void *self) {
-    mmu851_reset(self);
-}
-static const object_life_t pmmu851_life = {.save = pmmu_life_save, .load = pmmu_life_load, .reset = pmmu851_life_reset};
+OBJECT_LIFE_RESET_THUNK(pmmu851_life, mmu_state_t, mmu851_reset)
+static const object_life_t pmmu851_life = {
+    .save = pmmu_life_save, .load = pmmu_life_load, .reset = pmmu851_life_reset_};
 
 // Built by the engine as the CPU's child (cpu_build_children): the PMMU at
 // power-on, the memory map's translation unit (g_mmu) from here on.  The
