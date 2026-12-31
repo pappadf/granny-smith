@@ -53,5 +53,14 @@ machine.floppy.drive[0].insert("../../data/systems/System_6_0_5.dsk", false)
 machine.scheduler.run(60000000)
 assert(machine.screen.checksum() == frame1, "a pinned boot run twice drew different frames")
 
+-- --- the configuration's AppleTalk choice, in SPConfig's port B ----------------
+-- In use by AppleTalk (1) or by a serial driver (2) -- never by nobody (0),
+-- which System 7 takes as leave to open AppleTalk.
+for choice, use in pairs{active = 1, inactive = 2} do
+    machine.boot{model = "plus", ram = 4096, rom = plus_rom, config = '{"options":{"appletalk":"' .. choice .. '"}}'}
+    local spconfig = find{role = "rtc"}[1].pram.peek(0x13)
+    assert(spconfig & 0x0F == use, F"${choice}: SPConfig is ${spconfig}")
+end
+
 echo("rtc-seed ok")
 quit()

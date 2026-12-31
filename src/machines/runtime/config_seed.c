@@ -29,9 +29,12 @@ LOG_USE_CLASS(machine);
 // tracking, which the seed always sets to "Very Slow" (below).  Writing the
 // whole block valid is what keeps PRAMInit from overwriting them.
 
-// Serial-port use: the printer port (port B) in use by AppleTalk.
+// Serial-port use: what the printer port (port B) is in use by.  A port in use
+// by nothing (0) is one System 7 turns AppleTalk on for as it starts, so
+// AppleTalk inactive is what the Chooser's Inactive writes: a serial driver.
 #define SPCONFIG_PORTB_MASK 0x0Fu
 #define SPCONFIG_USE_ATALK  0x01u
+#define SPCONFIG_USE_ASYNC  0x02u
 #define SYSPARAM_PHYS_HI    0x10u
 #define SYSPARAM_PHYS_LO    0x08u
 #define SYSPARAM_SPCONFIG   0x03u
@@ -70,8 +73,8 @@ static void sysparam_image(uint8_t img[256], const uint8_t sysparam[20], int ata
     uint8_t sp[20];
     memcpy(sp, sysparam, sizeof(sp));
     if (atalk >= 0)
-        sp[SYSPARAM_SPCONFIG] =
-            (uint8_t)((sp[SYSPARAM_SPCONFIG] & ~SPCONFIG_PORTB_MASK) | (atalk ? SPCONFIG_USE_ATALK : 0));
+        sp[SYSPARAM_SPCONFIG] = (uint8_t)((sp[SYSPARAM_SPCONFIG] & ~SPCONFIG_PORTB_MASK) |
+                                          (atalk ? SPCONFIG_USE_ATALK : SPCONFIG_USE_ASYNC));
     sp[SYSPARAM_SPVOLCTL] &= (uint8_t)~SPVOLCTL_TRACKING_MASK;
     sp[SYSPARAM_SPMISC2] &= (uint8_t)~SPMISC2_MOUSE_SCALING;
     memcpy(img + SYSPARAM_PHYS_HI, sp, 16);
