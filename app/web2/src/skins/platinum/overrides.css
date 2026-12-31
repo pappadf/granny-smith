@@ -348,7 +348,9 @@
     --gs-statusbar-printer-error: var(--gs-danger-fg);
   }
   :root[data-skin='platinum'] .gs-statusbar__item {
+    align-self: center;
     height: 18px;
+    line-height: 16px;
     margin: 0 2px;
     padding: 0 8px;
     border-top: 1px solid #888888;
