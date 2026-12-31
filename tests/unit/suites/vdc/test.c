@@ -703,7 +703,7 @@ int main(void) {
     av_videoin_class.life->power_on(s_st.vdc); // the field clock runs
     // Any non-NULL scheduler: Cuda registers its event types with it (the
     // stubs above), which the tests fire by hand
-    s_st.cuda = cuda_init(NULL, (struct scheduler *)&s_cfg, /*mode3_clock=*/false);
+    s_st.cuda = cuda_init(NULL, (struct scheduler *)&s_cfg);
     ASSERT_TRUE(s_st.cuda != NULL);
     line_connect(cuda_treq(s_st.cuda), treq_in, NULL, NULL);
     pulse_connect(cuda_sr_out(s_st.cuda), sr_in, NULL);

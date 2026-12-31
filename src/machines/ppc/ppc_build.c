@@ -77,9 +77,9 @@ void ppc_core_children(struct object_emit *e, const machine_build_params_t *p, c
                          &(via_params_t){.freq_factor = via_freq_factor_for_clock(m->freq), .exact_clock_hz = m->freq});
     // The behavioral Cuda on VIA1, servicing the ADB in packets; the
     // Mode3Clock tick carries the guest clock
-    object_emit_with_at(
-        e, place, "cuda", &cuda_object_class, &machine_cuda_build_ops, sizeof(machine_companion_params_t),
-        &(machine_companion_params_t){.cuda = true, .adb = true, .mode3_clock = true, .fw240 = o->cuda_fw240});
+    object_emit_with_at(e, place, "cuda", &cuda_object_class, &machine_cuda_build_ops,
+                        sizeof(machine_companion_params_t),
+                        &(machine_companion_params_t){.cuda = true, .adb = true, .fw240 = o->cuda_fw240});
     machine_serial_children(e);
 }
 

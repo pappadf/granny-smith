@@ -149,12 +149,6 @@ struct cuda {
     void *i2c_ctx;
     // Firmware 2.40's wider pseudo-command table (cuda_set_firmware_240).
     bool fw240;
-
-    // Fixed machine property (config, not guest state): whether the one-second
-    // tick may carry the RTC in the Mode3Clock RdTime form.  Enabled on every
-    // machine: the AV Quadras' System 7.1 sends no RdTime at boot, only
-    // Wr1SecMode mode 3, and seeds lowmem Time from the ticks.
-    bool mode3_clock;
     struct object *object; // machine.cuda, once attached
     // The transport: buffers, auto-poll, tick, the clock and PRAM it keeps,
     // the soft-power-off request (its own block, after this one's).  A
@@ -456,10 +450,11 @@ static bool cuda_link_free(void *chip) {
 // carrying the 32-bit BE seconds, so the OS's CudaTickHandler seeds lowmem
 // Time from the real clock every second instead of merely incrementing a
 // counter that began at zero (always the RdTime form; the handler accepts
-// both).
+// both).  The ROMs of the LC 475 family and the AV Quadras send no RdTime
+// at startup: these ticks are where their clock comes from.
 static int cuda_tick(void *chip, uint8_t *tx) {
     cuda_t *cuda = (cuda_t *)chip;
-    if (cuda->onesec_mode == 3 && cuda->mode3_clock) {
+    if (cuda->onesec_mode == 3) {
         uint32_t secs = cuda->mcu.rtc.ops->get_seconds(cuda->mcu.rtc.peer);
         int n = adb_mcu_put_header(tx, ADB_MCU_PKT_PSEUDO, 0, CMD_RDTIME);
         LOG_OBJ(cuda->object, 3, "tick pkt (Mode3Clock, secs=$%08X)", secs);
@@ -730,14 +725,13 @@ void cuda_adb_data_in(void *rx, uint32_t word) {
 // The checkpointed plain-data prefix, up to the first host pointer
 CHECKPOINT_PREFIX(cuda_t, treq);
 
-cuda_t *cuda_init(struct adb *adb, struct scheduler *sched, bool mode3_clock) {
+cuda_t *cuda_init(struct adb *adb, struct scheduler *sched) {
     cuda_t *cuda = (cuda_t *)calloc(1, sizeof(*cuda));
     if (!cuda)
         return NULL;
     // Unconnected until the board connects it (cuda.h, Connections)
     cuda->treq = (line_t){.compute = treq_level, .drv = cuda};
     cuda_connect_i2c(cuda, NULL, NULL); // no slave answers
-    cuda->mode3_clock = mode3_clock; // config; lives outside the checkpointed region
     cuda->treq_high = true; // TREQ idles high (no request)
     cuda->last_pb = PB_TIP | PB_BYTEACK; // host idle state
     // The transport, its events and the RTC's (unconnected) store.  Async

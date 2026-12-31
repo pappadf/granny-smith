@@ -52,12 +52,7 @@ typedef struct cuda cuda_t;
 // 1-second tick, autopoll, and the delayed byte pushes the sync protocol
 // needs.  Its VIA1 transport and the RTC's store start unconnected
 // (Connections, below).
-// mode3_clock enables the Mode3Clock RdTime one-second tick (the tick carries
-// the RTC). Every machine on this Cuda passes true: System 7.1 on the AV
-// Quadras never sends RdTime at boot -- it asks for one-second mode 3 and
-// seeds lowmem Time from those ticks, so with the bare tick the guest clock
-// counted up from 1 January 1904.
-cuda_t *cuda_init(struct adb *adb, struct scheduler *sched, bool mode3_clock);
+cuda_t *cuda_init(struct adb *adb, struct scheduler *sched);
 // Load a saved Cuda over one as built (cuda_checkpoint's block).
 void cuda_load(cuda_t *cuda, checkpoint_t *cp);
 void cuda_delete(cuda_t *cuda);

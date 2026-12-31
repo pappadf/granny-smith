@@ -721,7 +721,7 @@ static void av_children(const void *params, struct object_emit *e) {
     // the ADB in packets.  The one-second tick carries the RTC (Mode3Clock):
     // it is how the AV's System seeds its clock.
     object_emit_with(e, "cuda", &cuda_object_class, &machine_cuda_build_ops, sizeof(machine_companion_params_t),
-                     &(machine_companion_params_t){.cuda = true, .adb = true, .mode3_clock = true});
+                     &(machine_companion_params_t){.cuda = true, .adb = true});
     object_emit_with(e, "ethernet", &mace_class, &av_mace_build, 0, NULL);
     object_emit_child_at(e, "board", "display", &av_civic_class, NULL);
     // The video digitizer (DMSD + VDC + frame engine) is an I2C target of
