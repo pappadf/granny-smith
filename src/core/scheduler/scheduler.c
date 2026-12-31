@@ -625,6 +625,49 @@ bool scheduler_run_with_budget(scheduler_t *s, uint64_t instructions) {
     return true;
 }
 
+// Run exactly `instructions` instructions (scheduler.h).
+sched_stop_reason_t scheduler_step(scheduler_t *s, uint64_t instructions, const host_pacing_t *pacing) {
+    GS_ASSERT(s != NULL);
+    if (instructions == 0)
+        return SCHED_STOP_NONE;
+    // No cycle deadline: the count itself ends the run
+    remove_event(s, s->ev_run_stop);
+    s->step_left = instructions;
+    s->step_sleep_cycles = 0;
+    open_mode(s, instructions);
+    while (s->running)
+        scheduler_run_frame(s, pacing);
+    // A breakpoint or a stop can end the step with instructions left
+    s->step_left = 0;
+    return s->stop_reason;
+}
+
+// How long, in VBL periods, a step waits for a sleeping CPU to wake: two always
+// hold a VBL pulse, which wakes any machine that is still running an OS.
+#define STEP_SLEEP_VBLS 2
+
+// Ends a step whose CPU has slept (STOP, doze) for longer than any VBL can be
+// away: nothing is going to wake it, and the step would never return.
+static void step_note_sleep(struct scheduler *s, uint64_t cycles) {
+    if (s->step_left == 0)
+        return;
+    s->step_sleep_cycles += cycles;
+    if (s->step_sleep_cycles > (uint64_t)(STEP_SLEEP_VBLS * MAC_VBL_PERIOD * (double)s->frequency))
+        scheduler_stop_reason(s, SCHED_STOP_ASLEEP);
+}
+
+// Counts the instruction a step's sprint ran, and ends the step with its last
+// one.  Every sprint that entered the CPU counts, whatever it retired: a
+// faulting instruction retires nothing, and a step that waited for a
+// retirement would never return from a CPU that only faults.
+static void step_note_instruction(struct scheduler *s) {
+    if (s->step_left == 0)
+        return;
+    s->step_sleep_cycles = 0; // awake
+    if (--s->step_left == 0)
+        scheduler_stop_reason(s, SCHED_STOP_BUDGET);
+}
+
 // ============================================================================
 // Lifecycle: Constructor
 // ============================================================================
@@ -1519,6 +1562,8 @@ const char *sched_stop_reason_name(sched_stop_reason_t reason) {
         return "cancelled";
     case SCHED_STOP_ASSERT:
         return "assert";
+    case SCHED_STOP_ASLEEP:
+        return "asleep";
     }
     return "?";
 }
@@ -1755,6 +1800,9 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
                 s->saved.cpu_cycles += advance;
                 process_event_queue(s, s->saved.cpu_cycles);
                 cpu->poll_interrupt(cpu->ctx); // event may have raised the IPL → take it (clears stopped)
+                step_note_sleep(s, advance);
+                if (s->step_left != 0 && !s->running)
+                    break; // the step ended asleep, or an event stopped it
             }
             continue;
         }
@@ -1783,6 +1831,14 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // Clamp rather than cast: a huge budget must not wrap to a tiny sprint
         uint64_t instr_budget = cycles_to_instructions(s, cycles_to_execute);
         uint32_t instr_to_exec = instr_budget > UINT32_MAX ? UINT32_MAX : (uint32_t)instr_budget;
+
+        // A step runs one instruction per sprint, after any stall slots
+        // carried into it.  Longer sprints cannot be counted in instructions:
+        // at a fractional effective CPI one cycle holds several, and a
+        // PowerPC sprint folds its branches into no slot at all, except in
+        // its last one.
+        if (s->step_left != 0)
+            instr_to_exec = (uint32_t)min_u64(instr_to_exec, (uint64_t)s->saved.io_stall_slots + 1);
 
         // The PC the debugger last saw before this sprint (below)
         uint32_t probe_pc = 0;
@@ -1864,6 +1920,18 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         uint32_t phantom = g_sprint_io.phantom_instructions;
         g_sprint_io.phantom_instructions = 0;
         s->sprint_total = 0;
+        // The PowerPC cores take an instruction's slot after running it, so a
+        // stall or a reschedule inside a step's one instruction leaves none
+        // to take.  The instruction ran: it gets its slot, and a stall that
+        // took it is owed one slot more.
+        if (s->step_left != 0 && cpu_ran && unrun == 0 && executed_slots == phantom) {
+            if (phantom > owed) {
+                phantom--;
+                s->saved.io_stall_slots++;
+            } else {
+                executed_slots++;
+            }
+        }
         // Fixed-point x256: whole cycles advance the clock, the sub-cycle
         // remainder carries in scheduler state so nothing is ever dropped —
         // cycle-timestamped events and the peripheral divisors observe an
@@ -1912,6 +1980,9 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // It is also the state the next instruction runs in, so a breakpoint
         // condition or a logpoint message sees what the CPU will see.
         process_event_queue(s, s->saved.cpu_cycles);
+        // (A sprint its probe stopped reports the breakpoint, below)
+        if (cpu_ran && probe != SCHED_PROBE_STOP)
+            step_note_instruction(s);
 
         // Strict now, not relaxed as above: process_event_queue fires every
         // event due at or before cpu_cycles -- including any a callback or a

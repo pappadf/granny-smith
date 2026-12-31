@@ -413,8 +413,8 @@ void scheduler_apply_pacing(struct scheduler *restrict s, const host_pacing_t *p
 // Run the scheduler for a specified number of instructions
 void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n);
 
-// Why a run ended.  A mode (a run started by scheduler_run_with_budget)
-// carries the reason it stopped and whose it was; scheduler_run_frame
+// Why a run ended.  A mode (a run started by scheduler_run_with_budget
+// or scheduler_step) carries the reason it stopped and whose it was; scheduler_run_frame
 // reports both in a mode_ended event (event.h) at the point where
 // `running` drops.
 typedef enum sched_stop_reason {
@@ -424,6 +424,7 @@ typedef enum sched_stop_reason {
     SCHED_STOP_REQUEST, // scheduler.stop, a client's stop, a signal
     SCHED_STOP_CANCELLED, // the owner's job was cancelled
     SCHED_STOP_ASSERT, // a failed assertion halted the machine
+    SCHED_STOP_ASLEEP, // a step gave up on a CPU that nothing wakes
 } sched_stop_reason_t;
 
 const char *sched_stop_reason_name(sched_stop_reason_t reason);
@@ -451,9 +452,20 @@ bool scheduler_mode_bounded(struct scheduler *restrict s);
 
 // Start running with a stop scheduled after `instructions` more instructions
 // (0 = until stopped).  scheduler_run_frame does the executing: the
-// platform's loop for scheduler.run N, a loop inside the call for debug.step N.
+// platform's loop for scheduler.run N.  The budget is a stretch of guest time,
+// N instruction slots long: bus wait states use slots up, and at a fractional
+// effective CPI (accelerated) its end rounds to a whole cycle.
 // Returns false if the count overflows.
 bool scheduler_run_with_budget(struct scheduler *s, uint64_t instructions);
+
+// Run exactly `instructions` instructions, whatever the effective CPI and the
+// wait states, and return stopped, with the reason (debug.step N).  Runs
+// frame-units, so VBLs pulse and events fire as in any run.  An instruction
+// that faults counts; so does a PowerPC branch, which a run folds into no
+// time: stepped, it takes a slot.  Fewer run when a breakpoint or a stop ends
+// the step, or when the CPU sleeps and nothing wakes it (SCHED_STOP_ASLEEP).
+// SCHED_STOP_NONE for a zero count.
+sched_stop_reason_t scheduler_step(struct scheduler *s, uint64_t instructions, const host_pacing_t *pacing);
 
 // Check if the scheduler is currently running
 bool scheduler_is_running(struct scheduler *restrict s);
