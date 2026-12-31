@@ -67,9 +67,10 @@ the part that is gone.
 Choosing between two System Folders changes the running Mac's disk only.
 Shut down without exporting that disk, and the choice is lost with it.
 
-The image file is never changed, and converting it (**Compact**, **Export as
-raw image…**) keeps the damage. To get a repaired copy of a disk in a drive,
-click **Save with the Mac's changes…** in its menu in the Images panel (§4),
+The image file is never changed, and converting it (**Compact**, or **Export
+as raw image…** while it is in no drive) keeps the damage. To get a repaired
+copy, put the disk in a drive and click **Save to computer…** in its menu in
+the Images panel (§4),
 or export it in the Terminal: `find role=scsi_device` lists the drives of the
 running Mac by path (it differs between models), and
 `<path>.image.export "/opfs/images/hd/copy.img"` saves the disk. The System
@@ -162,9 +163,8 @@ Right-click an image:
 |---|---|
 | **Insert** / **Eject** | Put a floppy or CD into the running machine's drive, or take it out. With several drives, choose which ("Insert into …"). Ejecting a floppy here asks first: it pulls the disk out without the Mac's knowledge, so anything the Mac has not yet written to it is lost. To eject a floppy safely, eject it in the Mac (drag it to the Trash or press ⌘E). Once ejected, either way, the floppy's file is free again: it can be renamed, replaced or deleted, and the files on it copied out. A disk the Mac wrote to keeps those writes: inserted again into the same machine, unchanged, it comes back as the Mac left it (`machine.ejected` lists such disks, and `machine.export_ejected` saves one to a file). (A Lisa keeps each disk it has had open until the machine shuts down.) |
 | **Mount** / **Unmount** | Attach a hard-disk image to the running machine, or detach it. A hard disk is not unmounted while the machine is running or paused (the item is greyed): the Mac has it mounted, and pulling it out from under it crashes the Mac. Shut the machine down first. |
-| **Save to computer…** | Download the stored file. |
-| **Save with the Mac's changes…** | Download a disk that is in a drive as the Mac has it now, with everything it wrote to it (an installed System, say), as one new image. Another machine can start from it. Shut the Mac down inside itself first (Special › Shut Down) for a clean disk. |
-| **Export as raw image…** | Download a `.dmg` as a plain, uncompressed image. |
+| **Save to computer…** | Download the image. A floppy or hard disk that is in a drive of this machine is saved as the Mac has it now, with everything it wrote to it (an installed System, say), as one new image that another machine can start from; any other image as it is stored. The Mac can go on using the disk while it is saved. For a clean disk, shut the Mac down inside itself first (Special › Shut Down). |
+| **Export as raw image…** | Download a `.dmg` as a plain, uncompressed image; one that is in a drive with the Mac's changes, as above. |
 | **Compact (store as .dmg)** | Convert a large raw hard-disk or CD image to compact storage and remove the raw file. Saved machines that use the raw file will no longer find it. |
 | **Rename** | Rename the stored file. Not while it is inserted or mounted (the item is greyed): eject a floppy or CD first; for a hard disk, shut the machine down. |
 | **Delete** | Remove it (asks first). Not while it is inserted or mounted. Not the ROM of the running machine either (greyed, as is **Rename**): its saved state needs the file to resume. Shut the machine down first. Both are greyed too while a machine in another tab of the browser uses the file. |
@@ -257,10 +257,11 @@ alongside its saved state. This means:
 - Starting a *new* machine with an image always starts from the image as
   you loaded it. To continue with your changes, resume the machine
   ([Saving and resuming](saving-and-resuming.md)).
-- **Save to computer…** on an image gives the original file, not the Mac's
-  changes; **Save with the Mac's changes…**, offered while the disk is in a
-  drive, gives it with them (§4), and another machine can start from that.
-  You can also copy your work to the shared folder
+- To get a disk out with the Mac's changes, click **Save to computer…** (or
+  **Export as raw image…**) on it while it is in a drive of the machine, in
+  the Images or the Filesystem panel (§4). Another machine can start from
+  that file. Once it is in no drive, or in a machine in another tab, you get
+  the original file. You can also copy your work to the shared folder
   ([Sharing files](sharing-files.md)), or save the whole machine with
   **Save State**.
 - The Terminal can write the disk out too. On a Lisa, `machine.disk.image.export "<new

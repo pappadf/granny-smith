@@ -33,8 +33,7 @@
   import type { OpfsEntry, ImageCategory } from '@/bus/types';
   import { LARGE_IMPORT_BYTES, type MediaTypeId } from '@/lib/media';
   import { formatSize } from '@/lib/format';
-  import { downloadFiles, downloadRawImage } from '@/bus/fsOps';
-  import { saveAttachedImage } from '@/bus/saveAttached';
+  import { saveFiles, saveRawImage } from '@/bus/saveAttached';
   import { storedDmgName } from '@/bus/importImage';
   import { startActivity, endActivity, setActivityDetail } from '@/state/activity.svelte';
   import { machine } from '@/state/machine.svelte';
@@ -238,14 +237,6 @@
       items.push({ sep: true });
     }
     items.push({ label: 'Save to computer…', action: () => doDownload(entry) });
-    // The stored file never changes: what the Mac wrote to the disk is saved
-    // from the drive that holds it.
-    const bay = images.mounted[entry.path]?.bay;
-    if (bay && (cat === 'fd' || cat === 'hd'))
-      items.push({
-        label: 'Save with the Mac’s changes…',
-        action: () => void saveAttachedImage(`${bay}.image`),
-      });
     if ((cat === 'hd' || cat === 'cd') && /\.dmg$/i.test(entry.name))
       items.push({ label: 'Export as raw image…', action: () => doDownloadRaw(entry) });
     if ((cat === 'hd' || cat === 'cd') && !/\.dmg$/i.test(entry.name) && !mounted)
@@ -335,11 +326,22 @@
     onMountedChange?.();
   }
 
+  // How far a save is, in the status bar.
+  function showProgress(done: number, total: number) {
+    if (total > 0) setActivityDetail(`${Math.round((100 * done) / total)} %`);
+  }
+
   async function doDownload(entry: OpfsEntry) {
     startActivity(entry.name, 'Saving');
     try {
-      const r = await downloadFiles([entry.path]);
-      if (r.failures.length) showNotification(`Could not save '${entry.name}'`, 'error');
+      const r = await saveFiles([entry.path], undefined, showProgress);
+      if (r.failures.length)
+        showNotification(
+          `Could not save '${entry.name}'${r.firstError ? `: ${r.firstError}` : ''}`,
+          'error',
+        );
+      else if (r.live.length)
+        showNotification(`Saving '${entry.name}' as the machine has it now`, 'info');
     } finally {
       endActivity();
     }
@@ -348,10 +350,12 @@
   async function doDownloadRaw(entry: OpfsEntry) {
     startActivity(entry.name, 'Saving');
     try {
-      const r = await downloadRawImage(entry.path, (done, total) =>
-        setActivityDetail(`${Math.round((100 * done) / total)} %`),
-      );
-      if (r.ok) showNotification(`Exported '${entry.name}' as a raw image`, 'info');
+      const r = await saveRawImage(entry.path, showProgress);
+      if (r.ok)
+        showNotification(
+          `Exported '${entry.name}' as a raw image${r.live ? ', as the machine has it now' : ''}`,
+          'info',
+        );
       else if (r.error !== 'cancelled')
         showNotification(`Could not export '${entry.name}' as a raw image: ${r.error}`, 'error');
     } finally {

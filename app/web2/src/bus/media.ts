@@ -484,6 +484,33 @@ export async function imageFileName(target: string): Promise<string> {
 
 // Export an attached image to `dest`: true, or the core's raw answer (an
 // error naming why, or false).
-export async function exportImage(target: string, dest: string): Promise<unknown> {
-  return gsEval(`${target}.export`, [dest]);
+export async function exportImage(
+  target: string,
+  dest: string,
+  onProgress?: (done: number, total: number) => void,
+): Promise<unknown> {
+  return onProgress
+    ? gsEvalWithProgress(`${target}.export`, [dest], onProgress)
+    : gsEval(`${target}.export`, [dest]);
+}
+
+// The bay of this machine that holds each writable disk image, by the image's
+// path: a floppy or hard disk, which may differ from its stored file.
+export async function writableBays(): Promise<Map<string, string>> {
+  const held = await readMounts().catch(() => ({}));
+  return new Map(
+    Object.entries({ ...images.mounted, ...held })
+      .filter(([, m]) => m.kind === 'fd' || m.kind === 'hd')
+      .map(([path, m]) => [path, m.bay]),
+  );
+}
+
+// What the disk image at object path `target` is: the kind of drive it is in
+// and its wrapper layers ("dc42", "bin+ndif", ...).
+export async function imageForm(target: string): Promise<{ kind: string; encoding: string }> {
+  const text = (r: unknown) => (typeof r === 'string' ? r : '');
+  return {
+    kind: text(await gsEval(`${target}.kind`)),
+    encoding: text(await gsEval(`${target}.encoding`)),
+  };
 }

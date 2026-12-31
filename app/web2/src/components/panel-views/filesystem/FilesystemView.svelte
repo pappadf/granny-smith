@@ -13,13 +13,12 @@
     copyOutOfImage,
     moveItems,
     deleteItems,
-    downloadFiles,
-    downloadRawImage,
     downloadMacBinary,
     unpackArchive,
     type BulkResult,
     type ProgressFn,
   } from '@/bus/fsOps';
+  import { saveFiles, saveRawImage } from '@/bus/saveAttached';
   import { isExpandable, isInImageSpace, listViaVfs } from '@/lib/diskImage';
   import {
     mountImage,
@@ -938,15 +937,22 @@
     else showNotification(`Deleted ${label}`, 'info');
   }
 
-  // Download a stored .dmg as the flat raw disk it holds (bus/fsOps.ts).
+  // How far a save is, in the status bar.
+  function showProgress(done: number, total: number) {
+    if (total > 0) setActivityDetail(`${Math.round((100 * done) / total)} %`);
+  }
+
+  // Download a stored .dmg as the flat raw disk it holds (bus/saveAttached.ts).
   async function doDownloadRaw(target: string) {
     const name = target.split('/').pop() ?? target;
     startActivity(name, 'Saving');
     try {
-      const r = await downloadRawImage(target, (done, total) =>
-        setActivityDetail(`${Math.round((100 * done) / total)} %`),
-      );
-      if (r.ok) showNotification(`Exported '${name}' as a raw image`, 'info');
+      const r = await saveRawImage(target, showProgress);
+      if (r.ok)
+        showNotification(
+          `Exported '${name}' as a raw image${r.live ? ', as the machine has it now' : ''}`,
+          'info',
+        );
       else if (r.error !== 'cancelled')
         showNotification(`Could not export '${name}' as a raw image: ${r.error}`, 'error');
     } finally {
@@ -974,19 +980,24 @@
       showNotification('Only files can be saved', 'warning');
       return;
     }
-    let result: Awaited<ReturnType<typeof downloadFiles>>;
+    let result: Awaited<ReturnType<typeof saveFiles>>;
     try {
-      result = await downloadFiles(files, (name, i, total) =>
-        startActivity(total > 1 ? `${name} (${i + 1}/${total})` : name, 'Saving'),
+      result = await saveFiles(
+        files,
+        (name, i, total) =>
+          startActivity(total > 1 ? `${name} (${i + 1}/${total})` : name, 'Saving'),
+        showProgress,
       );
     } finally {
       endActivity();
     }
     const ok = result.total - result.failures.length;
     if (result.failures.length) {
-      showNotification(`Saved ${ok}/${result.total}`, ok ? 'warning' : 'error');
+      const why = result.firstError ? `: ${result.firstError}` : '';
+      showNotification(`Saved ${ok}/${result.total}${why}`, ok ? 'warning' : 'error');
     } else if (files.length === 1) {
-      showNotification(`Saving '${files[0].split('/').pop()}'`, 'info');
+      const live = result.live.length ? ' as the machine has it now' : '';
+      showNotification(`Saving '${files[0].split('/').pop()}'${live}`, 'info');
     } else {
       showNotification(`Saving ${files.length} files`, 'info');
     }

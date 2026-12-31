@@ -55,7 +55,7 @@ problem.
 | **Automatic save failed** | The latest automatic save was not written, so a reload resumes an earlier state. It is said once while the failures go on, and again after ten minutes if they do not stop. Usually the browser's storage is full: free space as below, or use **Save State** to keep the machine. |
 | No **Continue from saved checkpoint?** after the emulator was updated | Checkpoints belong to the build that made them; after an update they cannot be resumed. Start the machine again from its disks ([Saving and resuming](saving-and-resuming.md) §6). |
 | "Not enough browser storage", "Could not import … (the browser's storage is full …)", or "Could not copy … into the browser's storage" when opening a saved-state file | Delete images and checkpoints you no longer need, in the Images and Checkpoints panels. Large hard disks are stored compressed already; a saved-state file is copied into storage while it is opened, so it needs about its own size free. |
-| My changes to a disk are not in the file I saved from the Images panel | Stored images are never changed; the Mac's changes live with the machine. Use the shared folder or **Save State** ([Disks and images](disks-and-images.md) §6). |
+| My changes to a disk are not in the file I saved from the Images panel | The disk was in no drive when you saved it: stored images are never changed, and the Mac's changes live with the machine. Resume that machine and save the disk while it is in a drive, or use the shared folder or **Save State** ([Disks and images](disks-and-images.md) §6). |
 
 ## 5. A stuck machine, alerts and logs
 
