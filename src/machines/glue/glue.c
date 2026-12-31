@@ -206,7 +206,14 @@ static void glue_amu_load(void *self, checkpoint_t *cp) {
     amu_set_line(amu, high);
 }
 
-static const object_life_t glue_amu_life = {.save = glue_amu_save, .load = glue_amu_load};
+// /RESET turns VIA2's PB3 back into an input, and its pull-up puts vFC3 high:
+// 32-bit mode, in which the ROM sizes the RAM.  The VIA's own reset does not
+// report its released pins (via_reset).
+static void glue_amu_reset(void *self) {
+    amu_set_line(self, true);
+}
+
+static const object_life_t glue_amu_life = {.save = glue_amu_save, .load = glue_amu_load, .reset = glue_amu_reset};
 
 // Built by the engine (machine_build.h): the AMU over the board's decode; the
 // board arms it once its 32-bit map is complete (amu_arm).

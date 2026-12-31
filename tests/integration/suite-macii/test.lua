@@ -110,6 +110,18 @@ row{label = "maciifdhd-608-hd", model = "maciifdhd", rom_rev = "universal", hd =
     feature = "hd-boot scsi amu about",
     finder = "goldens/maciifdhd-608-hd-finder.png", about = "goldens/maciifdhd-608-hd-about.png"}
 
+-- ---- macii-restart, maciipmmu-restart -----------------------------------------
+-- Special > Restart: the guest's RESET puts the 24-bit address unit (the AMU,
+-- the MC68851) back to 32-bit addresses, where the ROM's memory test expects
+-- RAM at $800000 and up.
+for _, t in ipairs{{"macii-restart", "macii"}, {"maciipmmu-restart", "macii_pmmu"}} do
+    local label, model = t[1], t[2]
+    mac.row(label, function()
+        mac.boot_finder(fill{label = label, model = model, rom_rev = "v2", hd = hd_71})
+        mac.guest_restart(label, 215, 124)
+    end)
+end
+
 -- ---- macii-checkpoint -------------------------------------------------------
 -- The AMU's mode is not saved: a restore re-derives it from VIA2's restored
 -- PB3.  Boot to the 6.0.8 Finder (24-bit mode), save, boot a DIFFERENT
