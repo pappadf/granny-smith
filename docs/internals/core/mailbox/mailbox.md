@@ -97,7 +97,7 @@ The scheduler is the first emitter. Every run is a **mode** with an owner
 ```
 EVT_STATE {"event":"mode_started","mode":N,"owner":C,"budget":I}
 EVT_STATE {"event":"mode_ended","mode":N,"owner":C,"reason":R,"pc":P,"instr_count":I}
-  R ∈ budget | breakpoint | stop_request | cancelled | assert
+  R ∈ budget | breakpoint | stop_request | cancelled | assert | asleep
 ```
 
 `mode_ended` goes out from `scheduler_run_frame` at the point where the

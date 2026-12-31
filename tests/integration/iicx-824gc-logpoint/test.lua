@@ -35,9 +35,8 @@ local function case(logpoint)
   end
   machine.cpu.sr = 0x2700
   machine.cpu.pc = 0x10000
-  -- Six instructions, stepped one at a time to the `bra.s *`.  A step can
-  -- run none: the CPU first pays a bus stall the ROM's last I/O access left
-  -- owing (scheduler.c, io_stall_slots), so the count of steps is not fixed.
+  -- Stepped one instruction at a time to the `bra.s *`; the bound only ends
+  -- the loop when the code goes astray.
   for _ = 1, 12 do
     if machine.cpu.pc == 0x10038 then break end
     machine.debug.step(1)

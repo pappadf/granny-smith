@@ -181,6 +181,11 @@ struct scheduler {
     bool boot_reads_known; // boot_reads holds a sample
     uint64_t boot_reads; // the drives' read count while in_boot_rom
 
+    // The step in progress (scheduler_step).  Live run-loop state, so never
+    // checkpointed: a step runs to its end inside one call.
+    uint64_t step_left; // instructions still to run, 0 when none is in progress
+    uint64_t step_sleep_cycles; // how long its CPU has been asleep, 0 while awake
+
     // Sprint execution counters
     uint32_t sprint_total; // instructions planned for current sprint
     uint32_t sprint_burndown; // instructions remaining in current sprint
@@ -188,7 +193,7 @@ struct scheduler {
     // The mode: who started the current run and why it stopped.  Live
     // run-loop state, so never checkpointed; a
     // restored machine starts stopped, with no mode open.  `mode_open` is
-    // set by scheduler_run_with_budget and cleared by scheduler_run_frame when it
+    // set by open_mode and cleared by scheduler_run_frame when it
     // sees `running` down, which is where the mode_ended event goes out --
     // once per mode, whichever path dropped `running`.
     uint32_t run_owner;
