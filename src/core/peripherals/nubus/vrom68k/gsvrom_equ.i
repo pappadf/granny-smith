@@ -295,22 +295,30 @@
 | Shared between the DRVR framework (gsvrom_drvr.s) and the personality
 | ops (which read pvBase/pvSlot in their BaseAddr op) — defined here so
 | every EmitOps instantiation sees the values up front.
-.equ pvBase,          0               | long: csBaseAddr (dCtlDevBase form)
-.equ pvSlotBase,      4               | long: 0xFs000000 (32-bit form)
-.equ pvMode,          8               | word: current csMode (0x80 + depth code)
-.equ pvFlags,         10              | word: bit0 gray mode, bit1 VBL disabled
-.equ pvSlot,          12              | word: slot number
-.equ pvWidth,         14              | word: monitor width  (from the record)
-.equ pvHeight,        16              | word: monitor height (from the record)
-.equ pvRowBytes,      18              | word: current-mode vpRowBytes (record)
-.equ pvSQEl,          20              | 16-byte slot interrupt queue element
-.equ pvGamma,         36              | 3x256 gamma LUT (R, G, B planes)
-.equ pvClut,          36+768          | 3x256 raw CLUT copy (R, G, B planes)
-.equ pvGTbl,          36+768+768      | GammaTbl block for GetGamma (12+256)
-.equ pvSpID,          36+768+768+268  | word: dCtlSlotId (the sResource that
-                                        | loaded us; DrvReadVP queries it)
-.equ pvPage,          36+768+768+270  | word: currently displayed page (0-based).
+|
+| The first 22 bytes are laid out as in Apple's .Display_Video_Apple_TFB:
+| System 7 puts its own driver in place of that one when its version is below
+| 5, and carries these fields of the old driver's storage over.
+.equ pvSlotBase,      0               | long: 0xFs000000 (32-bit form)
+.equ pvMode,          4               | word: current csMode (0x80 + depth code)
+.equ pvPage,          6               | word: currently displayed page (0-based).
                                         | Only ever non-zero on a personality
                                         | declaring GS_NPAGES > 1 (SE/30).
-.equ pvFbOffs,        36+768+768+272  | long: current-mode vpBaseOffset (record)
-.equ pvSize,          36+768+768+276
+.equ pvBase,          8               | long: csBaseAddr (dCtlDevBase form)
+.equ pvSQPtr,         12              | long: the slot interrupt queue element
+.equ pvTFBGamma,      16              | long: GammaTbl pointer in Apple's form
+                                        | (GS_TFB_TAKEOVER; else unused)
+.equ pvTFBGray,       20              | word: Apple's gray flag, left 0
+.equ pvFlags,         22              | word: bit0 gray mode, bit1 VBL disabled
+.equ pvSlot,          24              | word: slot number
+.equ pvWidth,         26              | word: monitor width  (from the record)
+.equ pvHeight,        28              | word: monitor height (from the record)
+.equ pvRowBytes,      30              | word: current-mode vpRowBytes (record)
+.equ pvSQEl,          32              | 16-byte slot interrupt queue element
+.equ pvGamma,         48              | 3x256 gamma LUT (R, G, B planes)
+.equ pvClut,          pvGamma+768     | 3x256 raw CLUT copy (R, G, B planes)
+.equ pvGTbl,          pvClut+768      | GammaTbl block for GetGamma (12+256)
+.equ pvSpID,          pvGTbl+268      | word: dCtlSlotId (the sResource that
+                                        | loaded us; DrvReadVP queries it)
+.equ pvFbOffs,        pvSpID+2        | long: current-mode vpBaseOffset (record)
+.equ pvSize,          pvFbOffs+4

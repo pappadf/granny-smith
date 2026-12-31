@@ -166,9 +166,9 @@ forward difference OR'd with a constant), and strings use
 
 ## 3. Behaviour
 
-### 3.1 Two 68K correctness rules
+### 3.1 Three 68K correctness rules
 
-Two non-obvious hazards, both fixed in the shared driver and worth calling
+Three non-obvious hazards, handled in the shared driver and worth calling
 out because they are easy to reintroduce:
 
 - The saved `_SwapMMUMode` state is kept in a **register (D7)**, never in the
@@ -180,6 +180,19 @@ out because they are easy to reintroduce:
   through `_StripAddress`. On a 24-bit machine a Memory Manager master
   pointer carries flag bits in its high byte; those bits address nothing once
   the CPU is in 32-bit mode, so an unstripped pointer reads garbage.
+- The `DRVR` header carries a **version word** after its name, as every driver
+  does, because ROMs and Systems replace old ones. The Macintosh II Video
+  Card's must be 0, as in Apple's ROM: the Power Macintosh 6100/7100/8100 ROM
+  puts its own driver in place of a version 0 driver for that card (DrHW 1),
+  and with any other version its `sGetDriver` goes on with a stale spBlock
+  pointer and overwrites master pointers of the system heap. System 7
+  replaces a `.Display_Video_Apple_TFB` older than version 5 as well, on every
+  machine, and carries over the mode, the page, the queue element, the gamma
+  table and the gray flag from the old driver's private storage. So the first
+  22 bytes of that storage are laid out as in Apple's driver (`gsvrom_equ.i`),
+  and this card's driver keeps a gamma table in Apple's complemented form for
+  it (`GS_TFB_TAKEOVER`). The other cards' drivers declare version $0100,
+  which is newer than any the ROMs and Systems we have looked at replace.
 
 ### 3.2 How the emulator uses it
 

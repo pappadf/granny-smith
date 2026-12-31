@@ -21,6 +21,7 @@
 .equ GS_SISTER24,     0               | no f32BitMode family, so no 24-bit sister
 .equ GS_ALT_BIT,       0               | no monitor with an alternate raster
 .equ GS_MONO_CONFIGS,  0               | no monitor the driver grays by itself
+.equ GS_TFB_TAKEOVER,  1               | ROMs and System 7 replace this card's driver
 .equ GS_FBOFS_REC,     0               | the FbBase op gives the page itself
 
 	.macro	GSDrvrName

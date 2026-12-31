@@ -29,6 +29,18 @@ GSDrvrHdr:
 	dc.w	DrvClose-GSDrvrHdr
 	GSDrvrName                      | personality Pascal name string
 	.balign	2
+	| The version word after the name.  Systems and Power Macintosh ROMs put
+	| their own driver in place of an old one, which must not happen to a
+	| card whose storage they would misread: hence a late version.  The
+	| Macintosh II Video Card's must be 0, as in Apple's ROM: when a driver
+	| of DrHW 1 has another version, the Power Macintosh 6100's sGetDriver
+	| goes on with a stale spBlock pointer and overwrites the system heap's
+	| master pointers.
+	.if	GS_TFB_TAKEOVER
+	dc.w	0
+	.else
+	dc.w	0x0100
+	.endif
 
 | === Open ====================================================================
 | A0 = IO parameter block, A1 = DCE.  Allocates the locked private block,
@@ -107,8 +119,27 @@ DrvOpenClutLoop:
 	cmp.w	#256,d0
 	bne.s	DrvOpenClutLoop
 
+	.if	GS_TFB_TAKEOVER
+	| the table a System's replacement driver takes over: a pointer block,
+	| its data complemented (the card's data bus is inverted)
+	move.l	#12+256,d0
+	dc.w	_NewPtrSysClear
+	tst.w	d0
+	bne	DrvOpenFailFree
+	move.l	a0,pvTFBGamma(a5)
+	addq.l	#6,a0                   | gVersion, gType, gFormulaSize = 0
+	move.w	#1,(a0)+                | gChanCnt
+	move.w	#256,(a0)+              | gDataCnt
+	move.w	#8,(a0)+                | gDataWidth
+	move.w	#255,d0
+DrvOpenTFBLoop:
+	move.b	d0,(a0)+                | ~0, ~1, ... ~255
+	dbf	d0,DrvOpenTFBLoop
+	.endif
+
 	| slot interrupt queue element + card VBL on
 	lea	pvSQEl(a5),a0
+	move.l	a0,pvSQPtr(a5)
 	move.w	#sqHW,sqType(a0)
 	clr.w	sqPrio(a0)
 	lea	DrvVBL(pc),a1
@@ -165,6 +196,10 @@ DrvClose:
 	lea	pvSQEl(a5),a0
 	move.w	pvSlot(a5),d0
 	dc.w	_SIntRemove
+	.if	GS_TFB_TAKEOVER
+	movea.l	pvTFBGamma(a5),a0
+	dc.w	_DisposePtr
+	.endif
 	movea.l	a2,a0
 	dc.w	_DisposeHandle
 	clr.l	dCtlStorage(a3)

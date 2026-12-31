@@ -16,6 +16,8 @@ local run_pdm_75
 --                the Slot Manager, its own video driver runs, and the OS
 --                carries it as a second screen while the built-in video
 --                keeps the menu bar.  The BART acceptance row.
+--   8100-75-tfb  pm8100 x 7.5 with the Macintosh II Video Card on the
+--                substitute ROM in slot $C, second screen again.
 --   8100-75-24ac-slot-b  pm8100 x 7.5, the 24AC in slot $B as the only
 --                screen: its slot interrupt (bit 2) is enabled and serviced,
 --                so the cursor task in its slot queue runs.
@@ -208,6 +210,21 @@ local function row_8100_75_24ac()
     mac.check_ex("goldens/pm8100-7.5-640x480-finder.png", 0, 440, 20, 640)
     mac.report_row("7.5", "24ac", "nubus slot C hd-boot")
     mac.report_perf("suite-pdm/pm8100-75-24ac", machine.scheduler.instr_count)
+end
+
+-- ---- 8100-75-tfb ------------------------------------------------------------
+-- The Macintosh II Video Card on the substitute ROM: the machine's ROM puts
+-- its own driver in the place of a version 0 one for this card, and System
+-- 7.5 replaces that one in turn.  The card's VRAM has the secondary screen's
+-- gray and the built-in screen the usual desktop.
+local function row_8100_75_tfb()
+    machine.boot{model = "pm8100", ram = 16384, rom = vars.ROM, slots = "12=mac_ii_video_card,rom=substitute"}
+    run_pdm_75("pm8100", 0)
+    local c = machine.board.nubus_bridge.slot[12].card
+    assert(c.substitute, "slot C card is not on the substitute ROM")
+    assert(machine.memory.peek.l(0xFCC00020) == 0xAAAAAAAA, "slot C fb: no gray dither at row 0")
+    mac.check_ex("goldens/pm8100-7.5-640x480-finder.png", 0, 440, 20, 640)
+    mac.report_row("7.5", "tfb", "nubus slot C hd-boot")
 end
 
 -- ---- 8100-75-24ac-slot-b ----------------------------------------------------
@@ -551,6 +568,13 @@ if mac.row_on("8100-75-24ac") then
     end
 end
 
+if mac.row_on("8100-75-tfb") then
+    if mac.have_media(hd_75) then
+        mac.row("8100-75-tfb", row_8100_75_tfb)
+    else
+        echo("skip: 8100-75-tfb (7.5 prepared image not fetched)")
+    end
+end
 if mac.row_on("8100-75-24ac-slot-b") then
     if mac.have_media(hd_75) then
         mac.row("8100-75-24ac-slot-b", row_8100_75_24ac_slot_b)

@@ -30,6 +30,7 @@
 .equ GS_SISTER24,     0               | no f32BitMode family, so no 24-bit sister
 .equ GS_ALT_BIT,       0               | no monitor with an alternate raster
 .equ GS_MONO_CONFIGS,  0               | no monitor the driver grays by itself
+.equ GS_TFB_TAKEOVER,  0               | no System replaces this card's driver
 .equ GS_FBOFS_REC,     0               | the FbBase op gives the page itself
 
 .equ SE30_FB_OFFSET,   0xE08040        | primary framebuffer, 0xFE000000 base

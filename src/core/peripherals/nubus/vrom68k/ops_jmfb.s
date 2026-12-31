@@ -24,6 +24,7 @@
 .equ GS_SISTER24,     0x10            | the 24-bit sister of each monitor: $Ax -> $Bx
 .equ GS_ALT_BIT,       0               | no monitor with an alternate raster
 .equ GS_MONO_CONFIGS,  0               | no monitor the driver grays by itself
+.equ GS_TFB_TAKEOVER,  0               | no System replaces this card's driver
 .equ GS_FBOFS_REC,     0               | the FbBase op gives the page itself
 
 | DRVR name — "." + the functional sResource name the builder generates

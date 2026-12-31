@@ -26,6 +26,7 @@
 .equ GS_ALT_BIT,       8               | an encoder's full-frame raster: $A0 -> $A8
 .equ GS_MONO_CONFIGS,  0x000A          | configurations 1 and 3 (bits) are
                                         | monochrome monitors
+.equ GS_TFB_TAKEOVER,  0               | no System replaces this card's driver
 .equ GS_FBOFS_REC,     1               | the FbBase op gives the DRAM; the page
                                         | in it is the record's vpBaseOffset
 
