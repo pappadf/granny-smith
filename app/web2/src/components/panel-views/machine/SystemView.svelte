@@ -39,6 +39,7 @@
   import Field from '@/components/ui/Field.svelte';
   import FormGrid from '@/components/ui/FormGrid.svelte';
   import { showNotification } from '@/state/toasts.svelte';
+  import { nodeLabel } from '@/lib/objectPath';
   import { copyText } from '@/lib/clipboard';
   import Checkbox from '@/components/ui/Checkbox.svelte';
 
@@ -156,10 +157,6 @@
 
   function argsOf(m: MemberInfo): ArgInfo[] {
     return Array.isArray(m.args) ? m.args : [];
-  }
-
-  function nodeLabel(path: string): string {
-    return path.slice(Math.max(path.lastIndexOf('.'), path.lastIndexOf('[')) + 1) || path;
   }
 
   // Methods the tab runs its own way, by the method's full path or its

@@ -17,3 +17,10 @@ export function pathPrefixes(path: string): string[] {
   if (path) out.push(path);
   return out;
 }
+
+// A node's own name for a sentence about it: the path's last segment, a list
+// entry with its list's name ("machine.cpu" -> "cpu", "appletalk.afp.volumes[1]"
+// -> "volumes[1]").
+export function nodeLabel(path: string): string {
+  return /[^.[\]]+(\[[^\]]*\])*$/.exec(path)?.[0] ?? path;
+}
