@@ -160,11 +160,13 @@ machine.restart                # power cycle: RAM cold, nothing rebuilt (PRAM/NV
 machine.boot model="iicx" rom="tests/data/roms/iix-iicx-se30-97221136.rom" ram=8192   # a new machine; media go with the old one
 ```
 
-- `machine.debug.step N` runs through the frame loop exactly as `machine.scheduler.run N`
-  does: VBL and VIA timers keep running and `Ticks` moves, so stepping and
-  running from the same state end in the same place.
-- `machine.scheduler.run N` can retire fewer than N instructions when the guest
-  sits in `STOP`; loop on `machine.cpu.instr_count` for an exact count.
+- `machine.debug.step N` runs exactly N instructions, at every speed. It runs
+  through the frame loop as `machine.scheduler.run N` does: VBL and VIA timers
+  keep running and `Ticks` moves.
+- `machine.scheduler.run N` is a stretch of guest time N instruction slots long. It
+  retires fewer than N when the guest sits in `STOP` or waits on I/O, and its end
+  rounds to a whole cycle in accelerated mode; use `machine.debug.step N` for an
+  exact count.
 - `machine.boot` is a complete document: `model=` and `rom=` are required,
   and every other field defaults per model.
 - Runs are deterministic at `--speed=turbo`: the same command sequence gives

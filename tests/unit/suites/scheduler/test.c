@@ -2204,6 +2204,74 @@ TEST(test_a_stall_past_an_event_is_carried_not_dropped) {
     teardown(s);
 }
 
+// --- Stepping an exact instruction count (scheduler_step) ---------------------
+
+// scheduler_step(n) runs n instructions whatever the speed: at 8x and CPI 1 a
+// cycle holds eight of them, so no cycle deadline could stop after one.
+TEST(test_a_step_is_exact_at_every_speed) {
+    static const uint32_t speeds[] = {1, 2, 3, 4, 8};
+    static const uint64_t counts[] = {1, 1, 10, 13, 100, 100003};
+    for (size_t i = 0; i < sizeof speeds / sizeof *speeds; i++) {
+        scheduler_t *s = fresh_scheduler(true);
+        scheduler_set_cpi(s, 1);
+        platform_pacing()->mode = schedule_accelerated;
+        platform_pacing()->speed_x256 = speeds[i] * 256;
+        scheduler_apply_pacing(s, platform_pacing());
+        for (size_t j = 0; j < sizeof counts / sizeof *counts; j++) {
+            uint64_t ran = g_host.cpu_executed, i0 = cpu_instr_count();
+            ASSERT_TRUE(scheduler_step(s, counts[j], platform_pacing()));
+            ASSERT_EQ_INT((long long)(g_host.cpu_executed - ran), (long long)counts[j]);
+            ASSERT_EQ_INT((long long)(cpu_instr_count() - i0), (long long)counts[j]);
+            ASSERT_TRUE(!scheduler_is_running(s));
+            ASSERT_TRUE(strstr(g_last_event, "\"reason\":\"budget\"") != NULL);
+        }
+        teardown(s);
+    }
+}
+
+// Wait states take time, not instructions: a step whose access stalls for
+// longer than the step, and past an event, still runs its whole count.
+TEST(test_a_step_is_exact_across_a_stall) {
+    scheduler_t *s = fresh_scheduler(true); // events every 77,777 cycles
+    scheduler_set_cpi(s, 4);
+    g_host.cpu_mode = FAKE_STALL;
+    g_host.cpu_stall_cycles = 200000;
+    uint64_t c0 = scheduler_cpu_cycles(s), i0 = cpu_instr_count();
+    g_host.count_base = i0;
+    ASSERT_TRUE(scheduler_step(s, 10, platform_pacing()));
+    ASSERT_EQ_INT((long long)(cpu_instr_count() - i0), 10);
+    ASSERT_TRUE(scheduler_step(s, 1, platform_pacing()));
+    ASSERT_EQ_INT((long long)(cpu_instr_count() - i0), 11);
+    ASSERT_EQ_INT((long long)(scheduler_cpu_cycles(s) - c0), 200000 + 11 * 4); // the stall was paid once
+    teardown(s);
+}
+
+// A step sleeps through a STOP and runs on when an event wakes the CPU; when
+// nothing does, it gives up instead of never returning.
+TEST(test_a_step_wakes_from_a_stop_or_gives_up) {
+    scheduler_t *s = fresh_scheduler(true);
+    scheduler_set_cpi(s, 4);
+    g_host.cpu_mode = FAKE_STOP;
+    g_host.cpu_k = 10;
+    ASSERT_TRUE(scheduler_step(s, 25, platform_pacing()));
+    ASSERT_EQ_INT((long long)g_host.cpu_executed, 25); // two sleeps on the way
+    teardown(s);
+
+    s = fresh_scheduler(false); // no events at all
+    scheduler_set_cpi(s, 4);
+    g_host.cpu_mode = FAKE_STOP;
+    g_host.cpu_k = 10;
+    ASSERT_TRUE(scheduler_step(s, 25, platform_pacing()));
+    ASSERT_EQ_INT((long long)g_host.cpu_executed, 10);
+    ASSERT_TRUE(!scheduler_is_running(s));
+    // The abandoned step limits nothing that runs after it
+    g_host.cpu_mode = FAKE_RUN_ALL;
+    g_host.cpu_stopped = false;
+    scheduler_run_instructions(s, 1000);
+    ASSERT_EQ_INT((long long)g_host.cpu_executed, 1010);
+    teardown(s);
+}
+
 // --- Breakpoint stops ---------------------------------------------------
 
 static int g_bp_fires; // bp_event firings
@@ -2306,6 +2374,9 @@ int main(void) {
     RUN(test_a_stop_counts_no_instructions_while_asleep);
     RUN(test_a_stop_with_an_empty_queue_still_sees_the_next_vbl);
     RUN(test_a_stall_past_an_event_is_carried_not_dropped);
+    RUN(test_a_step_is_exact_at_every_speed);
+    RUN(test_a_step_is_exact_across_a_stall);
+    RUN(test_a_step_wakes_from_a_stop_or_gives_up);
     RUN(test_a_breakpoint_stop_leaves_no_overdue_event);
     fprintf(stderr, "[OK  ] scheduler suite passed\n");
     return 0;

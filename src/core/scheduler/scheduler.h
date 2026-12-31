@@ -451,9 +451,18 @@ bool scheduler_mode_bounded(struct scheduler *restrict s);
 
 // Start running with a stop scheduled after `instructions` more instructions
 // (0 = until stopped).  scheduler_run_frame does the executing: the
-// platform's loop for scheduler.run N, a loop inside the call for debug.step N.
+// platform's loop for scheduler.run N.  The budget is a stretch of guest time,
+// N instruction slots long: bus wait states use slots up, and at a fractional
+// effective CPI (accelerated) its end rounds to a whole cycle.
 // Returns false if the count overflows.
 bool scheduler_run_with_budget(struct scheduler *s, uint64_t instructions);
+
+// Run exactly `instructions` instructions, whatever the effective CPI and the
+// wait states, and return stopped (debug.step N).  Runs frame-units, so VBLs
+// pulse and events fire as in any run.  Fewer run when a breakpoint or a stop
+// ends it, or when the CPU sleeps and nothing wakes it.  False for a zero
+// count.
+bool scheduler_step(struct scheduler *s, uint64_t instructions, const host_pacing_t *pacing);
 
 // Check if the scheduler is currently running
 bool scheduler_is_running(struct scheduler *restrict s);

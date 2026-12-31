@@ -625,6 +625,50 @@ bool scheduler_run_with_budget(scheduler_t *s, uint64_t instructions) {
     return true;
 }
 
+// Run exactly `instructions` instructions (scheduler.h).
+bool scheduler_step(scheduler_t *s, uint64_t instructions, const host_pacing_t *pacing) {
+    GS_ASSERT(s != NULL);
+    if (instructions == 0)
+        return false;
+    // No cycle deadline: the count itself ends the run
+    remove_event(s, s->ev_run_stop);
+    s->step_left = instructions;
+    s->step_sleep_cycles = 0;
+    open_mode(s, instructions);
+    while (s->running)
+        scheduler_run_frame(s, pacing);
+    // A breakpoint or a stop can end the step with instructions left
+    s->step_left = 0;
+    return true;
+}
+
+// How long, in VBL periods, a step waits for a sleeping CPU to wake: two always
+// hold a VBL pulse, which wakes any machine that is still running an OS.
+#define STEP_SLEEP_VBLS 2
+
+// Ends a step whose CPU has slept (STOP, doze) for longer than any VBL can be
+// away: nothing is going to wake it, and the step would never return.
+static void step_note_sleep(struct scheduler *s, uint64_t cycles) {
+    if (s->step_left == 0)
+        return;
+    s->step_sleep_cycles += cycles;
+    if (s->step_sleep_cycles > (uint64_t)(STEP_SLEEP_VBLS * MAC_VBL_PERIOD * (double)s->frequency))
+        scheduler_stop_reason(s, SCHED_STOP_BUDGET);
+}
+
+// Takes the instructions a sprint retired off the step in progress, and ends
+// the step with its last one.
+static void step_note_retired(struct scheduler *s, uint32_t retired) {
+    if (s->step_left == 0 || retired == 0)
+        return;
+    GS_ASSERTF(retired <= s->step_left, "a step ran %u instructions with %llu left", retired,
+               (unsigned long long)s->step_left);
+    s->step_sleep_cycles = 0; // awake
+    s->step_left -= min_u64(retired, s->step_left);
+    if (s->step_left == 0)
+        scheduler_stop_reason(s, SCHED_STOP_BUDGET);
+}
+
 // ============================================================================
 // Lifecycle: Constructor
 // ============================================================================
@@ -1755,6 +1799,9 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
                 s->saved.cpu_cycles += advance;
                 process_event_queue(s, s->saved.cpu_cycles);
                 cpu->poll_interrupt(cpu->ctx); // event may have raised the IPL → take it (clears stopped)
+                step_note_sleep(s, advance);
+                if (s->step_left != 0 && !s->running)
+                    break; // the step ended asleep, or an event stopped it
             }
             continue;
         }
@@ -1783,6 +1830,12 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // Clamp rather than cast: a huge budget must not wrap to a tiny sprint
         uint64_t instr_budget = cycles_to_instructions(s, cycles_to_execute);
         uint32_t instr_to_exec = instr_budget > UINT32_MAX ? UINT32_MAX : (uint32_t)instr_budget;
+
+        // A step ends on an instruction count, not a cycle: at a fractional
+        // effective CPI one cycle holds several instructions.  Stall slots
+        // carried into the sprint run none, so they come on top.
+        if (s->step_left != 0 && instr_to_exec > s->step_left)
+            instr_to_exec = (uint32_t)min_u64(instr_to_exec, s->step_left + s->saved.io_stall_slots);
 
         // The PC the debugger last saw before this sprint (below)
         uint32_t probe_pc = 0;
@@ -1883,7 +1936,8 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
             GS_ASSERT(executed_cycles <= cycles_to_execute + max_overshoot_cycles(s));
         }
 
-        s->saved.total_instructions += (executed_slots > phantom) ? (executed_slots - phantom) : 0;
+        uint32_t retired = (executed_slots > phantom) ? (executed_slots - phantom) : 0;
+        s->saved.total_instructions += retired;
         // The final sprint can overshoot the remaining budget by under one
         // instruction — a fractional effective CPI makes this routine, but it
         // already happened at integer CPI whenever a STOP'd-CPU advance (raw
@@ -1912,6 +1966,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // It is also the state the next instruction runs in, so a breakpoint
         // condition or a logpoint message sees what the CPU will see.
         process_event_queue(s, s->saved.cpu_cycles);
+        step_note_retired(s, retired);
 
         // Strict now, not relaxed as above: process_event_queue fires every
         // event due at or before cpu_cycles -- including any a callback or a

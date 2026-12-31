@@ -3119,9 +3119,7 @@ const arg_decl_t debug_frame_args[DEBUG_FRAME_NARGS] = {
      .doc = "Rows to show ahead of the PC when addr is omitted"},
 };
 
-// `debug.step([n])` — single-step n instructions (default 1) and stop.
-// Wraps the scheduler's run-N-then-stop pattern in one call so debug
-// scripts don't have to chain `scheduler.run(n)` + `scheduler.stop`.
+// `debug.step([n])` — run exactly n instructions (default 1) and stop.
 static DEF_METHOD(debug_method_step) {
     int64_t count = (argc >= 1) ? argv[0].i : 1;
     if (count <= 0)
@@ -3129,19 +3127,11 @@ static DEF_METHOD(debug_method_step) {
     scheduler_t *s = system_scheduler();
     if (!s)
         return val_err("debug.step: scheduler not initialised");
-    // Arm the same instruction budget `scheduler.run N` does and drive it
-    // through scheduler_run_frame -- the loop the headless pump runs -- so
+    // scheduler_step runs frame-units -- the loop the headless pump runs -- so
     // stepped time pulses VBL and consumes frame_cycles_left exactly as
-    // running does (scheduler_run_instructions would advance cpu_cycles with
-    // the VBL line dead, so N stepped instructions would not match N run
-    // ones).  Synchronous, so `while cond { debug.step 1 }` works in the
-    // browser terminal too, where nothing pumps between statements;
-    // returning at once would need an asynchronous step, which does not
-    // exist.
-    if (!scheduler_run_with_budget(s, (uint64_t)count))
-        return val_err("debug.step: instruction count too large");
-    while (scheduler_is_running(s))
-        scheduler_run_frame(s, platform_pacing());
+    // running does.  Synchronous, so `while cond { debug.step 1 }` works in
+    // the browser terminal too, where nothing pumps between statements.
+    scheduler_step(s, (uint64_t)count, platform_pacing());
     return val_none();
 }
 
