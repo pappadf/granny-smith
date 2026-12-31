@@ -28,6 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fit keeps a screen at 100 % when it misses that by an eighth or less, as the Lisa's often does, and lets it scroll, instead of going to 50 %.
 - **New Machine** says so when the chosen Mac OS X volume is on a SCSI disk, which it can't start from.
 - **Save to computer…** and **Export as raw image…** on a disk that is in a drive save it with everything the Mac wrote to it, not as it was first loaded. The Mac can go on using the disk meanwhile: the file is the disk of one moment.
+- A hard disk dropped on a Mac that has none is connected, and a Mac waiting at the blinking “?” starts from it. When the Mac already has one, a notice says the dropped disk is only stored, and what to do.
 - Home says that a ROM is needed while none is stored.
 - New Machine says when the floppy chosen is not a startup disk.
 - **0** in the Logs panel's Levels drawer takes a class or part back to its default unless its part is raised, so a profile loaded later can raise it.

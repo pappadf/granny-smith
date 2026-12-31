@@ -85,7 +85,7 @@ themselves; run Disk First Aid in the Mac for that.
 |---|---|
 | New Machine dialog | A drive's menu → **Load image...** ([Creating a machine](new-machine.md)); or drop a ROM on the dialog: it is stored and selected there |
 | Home screen | **Load ROM...** (several files at once); or drop a ROM on it: it is stored and its machine starts |
-| The display | Drop files on the screen: ROMs are stored; floppies and CDs go into the running machine's drives |
+| The display | Drop files on the screen: ROMs are stored; floppies and CDs go into the running machine's drives, a hard disk into a machine that has none |
 | Images panel | The add button of a section, or drop files on the section (each checked strictly against that kind; only the first goes into the machine) |
 | Filesystem panel | Drop files into a folder (§5) |
 | A link | `rom=`, `fd0=`, `hd0=`, `cd=` … ([URL parameters](url-parameters.md)) |
@@ -101,10 +101,17 @@ A medium the drive cannot read is refused, with the reason, wherever it
 comes from: a 1.4 MB floppy for the 800K drive of a Plus, SE or Mac II
 (and an 800K one for a 400K drive), in a link, a drop or the Images panel.
 A file dropped on a **running** machine is stored only when that machine
-has a drive for it: a hard-disk image (which a running machine does not
-take), a CD image on a machine without a CD-ROM drive, or a floppy none of
+has a drive for it: a hard-disk image when every hard-disk position is
+taken, a CD image on a machine without a CD-ROM drive, or a floppy none of
 its drives reads is refused and not stored. Add such a disk in the Images
 panel to use it in New Machine.
+
+A **hard disk** dropped on a Mac that has none is connected at once: a Mac
+waiting at the blinking “?” starts from it. One that has already started
+(from a floppy or a CD) shows the disk after a restart. When the Mac already has a
+hard disk, the dropped one is stored but not connected, and the notice
+says so: choose **Mount** in its menu under Images › Hard Disk and restart
+the Mac, or pick it in New Machine.
 
 ### 2.1 Compact storage
 

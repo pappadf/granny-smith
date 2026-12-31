@@ -595,7 +595,7 @@ worker's OPFS request through the page's thread — it deadlocked the page.
    1 ROM), 1 rejected: 'notes.txt' doesn't look like …".  What follows is
    what single drops would do, and no more: a ROM boots only when it is the
    drop's only ROM, and per category only the first file goes into an empty
-   drive.  A checkpoint is loaded only when dropped on its own; in a drop
+   drive (a hard disk only into a machine without one: `connectIfNoHardDisk`).  A checkpoint is loaded only when dropped on its own; in a drop
    with other files it is rejected ("load a checkpoint on its own"), since
    loading it would replace the machine they were meant for.  The two
    8 KB chip dumps of a Lisa / Macintosh XL boot ROM (`341-0175`/`341-0176`,

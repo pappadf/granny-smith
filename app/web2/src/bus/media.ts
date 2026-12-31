@@ -220,7 +220,7 @@ export async function noDriveFor(category: MediaTypeId, path: string): Promise<s
       bays.some((b) => b.type === 'cd') &&
       ((await identifyFile(gsEval, path).catch(() => null))?.fits.includes('cd') ?? false);
     return (
-      'is a hard-disk image, and a running machine takes no new hard disk: not stored. ' +
+      'is a hard-disk image, and this machine has no free place for one: not stored. ' +
       (disc
         ? 'To use it as a disc, add it in Images › CD-ROM'
         : 'Add it in Images › Hard Disk to use it in New Machine')

@@ -70,7 +70,7 @@ import {
   type MediaTypeId,
   type MediaTypeDescriptor,
 } from '@/lib/media';
-import { mountImage, insertFloppy, noDriveFor } from './media';
+import { machineDevices, mountImage, insertFloppy, noDriveFor } from './media';
 import { opfsSafeName, adSidecarPath } from './fsOps';
 import { findStoredCopy, pathExists, rmPath, uniquePath, walkFiles } from './vfs';
 import {
@@ -423,7 +423,8 @@ async function acceptOne(file: File, quiet: boolean, admit?: Admit): Promise<Fil
 
 // What a drop does with what it stored, exactly as single drops would: a ROM
 // boots a default machine when it is the drop's only ROM, and the first file
-// of each other category goes into an empty drive.  Nothing more is mounted.
+// of each other category goes into an empty drive (a hard disk only into a
+// machine without one).  Nothing more is mounted.
 async function actOnStored(
   stored: Array<{ category: MediaTypeId; path: string }>,
   autoBootOnRom: boolean,
@@ -439,8 +440,37 @@ async function actOnStored(
   for (const s of stored) {
     if (s.category === 'rom' || mounted.has(s.category)) continue;
     mounted.add(s.category);
-    await autoMountIfEmpty(s.path, s.category, booted);
+    if (s.category === 'hd') await connectIfNoHardDisk(s.path, booted);
+    else await autoMountIfEmpty(s.path, s.category, booted);
   }
+}
+
+// A hard disk dropped on a machine that has none is connected: a Mac waiting
+// at the "?" looks for a startup disk again and again, and starts from it.
+// One dropped on a machine that has a hard disk is only stored, and the notice says so.
+async function connectIfNoHardDisk(path: string, justBooted: boolean): Promise<void> {
+  if (!justBooted && machine.status !== 'running' && machine.status !== 'paused') return;
+  const name = path.split('/').pop();
+  if ((await machineDevices('hd')).some((d) => d.present)) {
+    showNotification(
+      `'${name}' is stored, not connected: this machine already has a hard disk. ` +
+        'To add it, choose Mount in its menu in Images › Hard Disk and restart the Mac, ' +
+        'or use it in New Machine',
+      'warning',
+    );
+    return;
+  }
+  const r = await mountImage('hd', path);
+  if (!r.ok) {
+    showNotification(`'${name}' is stored, not connected: ${r.reason}`, 'warning');
+    return;
+  }
+  setMounted(path, r.mount);
+  showNotification(
+    `Connected '${name}' as the hard disk. A Mac waiting at the “?” starts from it; ` +
+      'one that has already started shows it after a restart',
+    'info',
+  );
 }
 
 // Several files dropped on one Images section: each is stored as that
@@ -644,8 +674,9 @@ async function importGzipAs(file: File, category: MediaTypeId): Promise<ImportOu
 // After a floppy / CD image lands in /opfs/images/{fd,cd}/, try to
 // auto-insert it into an empty drive. Mirrors the physical metaphor of
 // dropping a disk into a Mac — if a slot is free, the disk goes in.
-// ROM uses maybeBootFromRom instead (full cold boot); HD / VROM stay
-// on disk until explicitly mounted from the Images tab. Toast on the
+// ROM uses maybeBootFromRom instead (full cold boot), a hard disk dropped on
+// the display connectIfNoHardDisk; one added to its Images section stays on
+// disk until mounted there, as a video ROM does. Toast on the
 // outcome either way.
 async function autoMountIfEmpty(
   persistedPath: string,

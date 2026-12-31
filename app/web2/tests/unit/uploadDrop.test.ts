@@ -28,6 +28,7 @@ vi.mock('@/bus/media', () => ({
   insertFloppy: vi.fn(async () => ({ ok: true, mount: { drive: 0 } })),
   mountImage: vi.fn(async () => ({ ok: true, mount: {} })),
   noDriveFor: vi.fn(async () => null),
+  machineDevices: vi.fn(async () => []),
 }));
 
 const { acceptFiles, acceptFilesRaw, acceptFilesIntoCategory, dropSummary } =
@@ -192,6 +193,66 @@ describe('a single file', () => {
     expect(toastText()).toContain('a.dsk added');
     expect(media.insertFloppy).toHaveBeenCalledWith('/opfs/images/fd/a.dsk', null);
     expect(scratchLeft()).toEqual([]);
+  });
+
+  describe('a hard disk', () => {
+    const disk = () => new File([new Uint8Array(1024 * 1024).fill(0x48)], 'Disk.img');
+    const bays = (...present: boolean[]) =>
+      vi.mocked(media.machineDevices).mockResolvedValue(
+        present.map((p, unit) => ({
+          bay: `b${unit}`,
+          unit,
+          position: '',
+          type: 'hd',
+          present: p,
+        })),
+      );
+    async function dropLive(files: File[]) {
+      machine.status = 'running';
+      try {
+        await acceptFiles(files);
+      } finally {
+        machine.status = 'no-machine';
+      }
+    }
+
+    it('is connected to a machine that has none', async () => {
+      bays(false);
+      await dropLive([disk()]);
+      expect(media.mountImage).toHaveBeenCalledExactlyOnceWith('hd', '/opfs/images/hd/Disk.img');
+      expect(toastText().join()).toMatch(
+        /Connected 'Disk\.img' as the hard disk\. .*starts from it/,
+      );
+    });
+
+    it('is only stored when the machine has one, and the notice says what to do', async () => {
+      bays(true, false);
+      await dropLive([disk()]);
+      expect(files.has('/opfs/images/hd/Disk.img')).toBe(true);
+      expect(media.mountImage).not.toHaveBeenCalled();
+      expect(toastText().join()).toMatch(
+        /'Disk\.img' is stored, not connected: .*already has a hard disk\. To add it, choose Mount/,
+      );
+    });
+
+    it('says why the machine did not take it', async () => {
+      bays(false);
+      vi.mocked(media.mountImage).mockResolvedValueOnce({ ok: false, reason: 'no such file' });
+      await dropLive([disk()]);
+      expect(toastText().join()).toContain("'Disk.img' is stored, not connected: no such file");
+    });
+
+    it('is only stored with no machine, or when added to the Images section', async () => {
+      bays(false);
+      await acceptFiles([disk()]);
+      machine.status = 'running';
+      try {
+        await acceptFilesIntoCategory([disk()], 'hd');
+      } finally {
+        machine.status = 'no-machine';
+      }
+      expect(media.mountImage).not.toHaveBeenCalled();
+    });
   });
 
   it('after Shut down a floppy is stored, not inserted into the stopped machine', async () => {
