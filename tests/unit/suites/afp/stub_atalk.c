@@ -139,14 +139,34 @@ uint32_t io_submit_work(io_work_fn work, void *ud, io_done_fn done, void *dud) {
     return 0;
 }
 
-// No VFS: nothing unpacks, so a container shows as its file.
+// No VFS.  What unpacks here is a toy archive: a signature (a zip's, or
+// "TOY!"), then for each file its name, a '|', its length, a '|' and its bytes.
+// Anything else does not open.
 int shell_cp_contents(const char *src, const char *dst, uint64_t *files, uint64_t *bytes, char *err_buf,
                       size_t err_cap) {
-    (void)src, (void)dst, (void)bytes;
-    if (files)
-        *files = 0;
-    snprintf(err_buf, err_cap, "no VFS in this suite");
-    return -38; // ENOSYS
+    (void)bytes;
+    *files = 0;
+    FILE *f = fopen(src, "rb");
+    char sig[4] = "", name[64], path[600];
+    unsigned len;
+    if (!f || fread(sig, 1, 4, f) != 4 || (memcmp(sig, "PK\003\004", 4) != 0 && memcmp(sig, "TOY!", 4) != 0)) {
+        if (f)
+            fclose(f);
+        snprintf(err_buf, err_cap, "not a toy archive");
+        return -38; // ENOSYS
+    }
+    mkdir(dst, 0755);
+    while (fscanf(f, "%63[^|]|%u|", name, &len) == 2) {
+        snprintf(path, sizeof path, "%s/%s", dst, name);
+        FILE *o = fopen(path, "wb");
+        for (; o && len; len--)
+            fputc(fgetc(f), o);
+        if (o)
+            fclose(o);
+        ++*files;
+    }
+    fclose(f);
+    return 0;
 }
 
 void event_emit(event_kind_t kind, const char *json) {

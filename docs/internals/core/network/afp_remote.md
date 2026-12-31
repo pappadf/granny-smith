@@ -133,6 +133,9 @@ Compact Pro, zip (merging macOS's `__MACOSX` resource forks), tar, gzip,
 BinHex, MacBinary and HFS, MFS and ISO 9660 images, and each file arrives
 with both forks and its Finder info.  A container holding one container is
 opened in turn, up to three levels (`.sit.hqx`, a disk image in a zip).
+In a zip every archive and disk image is opened the same way, into a folder
+beside its neighbours: a collection's zip looks the same whether it was
+small enough to unpack or is browsed through archive.org's listing.
 Then the tree is tidied before it is moved into the folder: the bookkeeping
 of a copied disk (Desktop DB / DF, DeskTop, Trash, `.DS_Store`, ...) is left
 out, and a lone folder is collapsed into its parent (twice at most), so

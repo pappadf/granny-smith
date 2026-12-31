@@ -4522,6 +4522,38 @@ TEST(a_second_server_keeps_its_own_volumes) {
     fixture_down();
 }
 
+// A zip that is unpacked whole shows the archives it collects as the folders a
+// larger one's listing makes of them; any other archive keeps the ones in it.
+TEST(a_zips_archives_are_opened_with_it) {
+    fixture_up("zip");
+    remote_up("zip", NULL);
+    char path[600];
+    snprintf(path, sizeof path, "%s/games.zip", g_src);
+    put_host_file(path, "PK\003\004"
+                        "Alpha.sit|15|TOY!Game|4|playBeta.sit|6|brokenRead Me|2|hi"
+                        "Delta.sit|29|TOY!Delta.image|10|TOY!d1|1|1");
+    snprintf(path, sizeof path, "%s/other.sit", g_src);
+    put_host_file(path, "TOY!Alpha.sit|15|TOY!Game|4|playRead Me|2|hi");
+    uint16_t n = 0;
+    ASSERT_EQ_INT((int)ERR_OK, (int)renumerate("", &n));
+    ASSERT_EQ_INT((int)ERR_OK, (int)renumerate("games", &n));
+    ASSERT_EQ_INT(4, (int)n);
+    snprintf(path, sizeof path, "%s/games/Alpha/Game", g_cache);
+    ASSERT_EQ_INT(4, (int)host_size(path));
+    snprintf(path, sizeof path, "%s/games/Alpha.sit", g_cache);
+    ASSERT_EQ_INT(-1, (int)host_size(path));
+    snprintf(path, sizeof path, "%s/games/Beta.sit", g_cache); // does not open
+    ASSERT_EQ_INT(6, (int)host_size(path));
+    snprintf(path, sizeof path, "%s/games/Delta/d1", g_cache); // a disk in an archive
+    ASSERT_EQ_INT(1, (int)host_size(path));
+    ASSERT_EQ_INT((int)ERR_OK, (int)renumerate("other", &n));
+    ASSERT_EQ_INT(2, (int)n);
+    snprintf(path, sizeof path, "%s/other/Alpha.sit", g_cache);
+    ASSERT_EQ_INT(15, (int)host_size(path));
+    remote_down();
+    fixture_down();
+}
+
 TEST(a_remote_volume_is_listed_and_fetched_on_demand_and_refuses_changes) {
     fixture_up("remote");
     remote_up("remote", NULL);
@@ -4832,6 +4864,7 @@ int main(void) {
     RUN(desktop_store_reopens_and_prunes);
 
     RUN(a_second_server_keeps_its_own_volumes);
+    RUN(a_zips_archives_are_opened_with_it);
     RUN(a_remote_volume_is_listed_and_fetched_on_demand_and_refuses_changes);
     RUN(a_command_waits_for_the_page_and_runs_again);
     RUN(a_listing_takes_entries_of_its_own_scheme_only);

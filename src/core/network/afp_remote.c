@@ -743,11 +743,151 @@ static char *unpack_lone_container(const char *dir) {
     return (visible == 1 && found[0]) ? gs_strdup(found) : NULL;
 }
 
+// Open the archive or disk image that is all `dir` holds in its place, and what
+// that turns out to hold alone in turn, up to three deep (archive.org's
+// "X.image_.sit_.hqx" is a disk in a StuffIt archive): the guest gets the
+// files, not a file it would have to mount.  `*files` follows what `dir` holds;
+// true when something opened.
+static bool unpack_lone(const char *dir, uint64_t *files) {
+    bool opened = false;
+    for (int depth = 0; depth < 3; depth++) {
+        char *inner = unpack_lone_container(dir);
+        if (!inner)
+            break;
+        // Out of the way, then opened into the emptied directory; put back
+        // when it does not open.
+        char blob[PATH_MAX], inner_sc[PATH_MAX], blob_sc[PATH_MAX];
+        bool sc = afp_meta_sidecar_path(inner, inner_sc, sizeof inner_sc) && remote_exists(inner_sc);
+        if ((size_t)snprintf(blob, sizeof blob, "%s.inner", dir) >= sizeof blob || rename(inner, blob) != 0) {
+            free(inner);
+            break;
+        }
+        if (sc && afp_meta_sidecar_path(blob, blob_sc, sizeof blob_sc))
+            rename(inner_sc, blob_sc);
+        rm_tree(dir);
+        uint64_t n = 0;
+        char inner_err[128];
+        if (shell_cp_contents(blob, dir, &n, NULL, inner_err, sizeof inner_err) == 0 && n > 0) {
+            *files = n;
+            if (sc)
+                unlink(blob_sc);
+            unlink(blob);
+            free(inner);
+            opened = true;
+            continue;
+        }
+        rm_tree(dir);
+        mkdir(dir, 0755);
+        rename(blob, inner);
+        if (sc)
+            rename(blob_sc, inner_sc);
+        free(inner);
+        break;
+    }
+    return opened;
+}
+
+// Move the unpacked `tree` into the existing folder `to`: without a disk's
+// bookkeeping, and a folder that is all it holds left out (twice: an archive
+// holding a disk image's one folder).
+static bool unpack_move(const char *tree, const char *to) {
+    char *src = gs_strdup(tree);
+    for (int depth = 0; src && depth < 2; depth++) {
+        char *only = unpack_prune(src);
+        if (!only)
+            break;
+        free(src);
+        src = only;
+    }
+    bool moved = src && afp_move_entries(src, to) == 0;
+    free(src);
+    return moved;
+}
+
+// Replace the container `path`, a file of the folder `dir`, by a folder of what
+// it holds, named without its endings (and "X folder" where the folder has an
+// X).  One that does not open stays the file it is.
+static void unpack_in_place(const char *dir, const char *path) {
+    char out[PATH_MAX], bare[AFP_MAX_NAME * 3 + 1], into[PATH_MAX];
+    snprintf(bare, sizeof bare, "%s", afp_last_component(path));
+    while (strip_one_ext(bare)) {
+    }
+    if ((size_t)snprintf(out, sizeof out, "%s.out", path) >= sizeof out ||
+        (size_t)snprintf(into, sizeof into, "%s/%s", dir, bare) >= sizeof into)
+        return;
+    if (remote_exists(into) && (size_t)snprintf(into, sizeof into, "%s/%s folder", dir, bare) >= sizeof into)
+        return;
+    uint64_t n = 0;
+    char err[128];
+    struct stat st;
+    if (stat(path, &st) == 0 && shell_cp_contents(path, out, &n, NULL, err, sizeof err) == 0 && n > 0) {
+        unpack_lone(out, &n);
+        if (mkdir(into, 0755) == 0) {
+            char sc[PATH_MAX];
+            if (unpack_move(out, into)) {
+                unlink(path);
+                if (afp_meta_sidecar_path(path, sc, sizeof sc))
+                    unlink(sc);
+                remote_set_mtime(into, st.st_mtime);
+            } else
+                rm_tree(into);
+        }
+    }
+    rm_tree(out);
+}
+
+// Open every archive and disk image in the tree at `dir`, as the listing of a
+// zip too large to unpack does with each of its members.
+static void unpack_members(const char *dir) {
+    // The names first: opening one changes the directory
+    char **names = NULL;
+    size_t cap = 0, count = 0;
+    DIR *d = opendir(dir);
+    if (!d)
+        return;
+    for (struct dirent *de; (de = readdir(d)) != NULL;) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0 || strncmp(de->d_name, "._", 2) == 0)
+            continue;
+        if (count == cap) {
+            char **grown = gs_grow(names, &cap, count + 1, sizeof *grown, 32);
+            if (!grown)
+                break;
+            names = grown;
+        }
+        names[count] = gs_strdup(de->d_name);
+        if (names[count])
+            count++;
+    }
+    closedir(d);
+    for (size_t i = 0; i < count; i++) {
+        char path[PATH_MAX];
+        struct stat st;
+        if ((size_t)snprintf(path, sizeof path, "%s/%s", dir, names[i]) < sizeof path && stat(path, &st) == 0) {
+            if (S_ISDIR(st.st_mode))
+                unpack_members(path);
+            else if (is_container_name(names[i]) && (uint64_t)st.st_size <= s_unpack_limit)
+                unpack_in_place(dir, path);
+        }
+        free(names[i]);
+    }
+    free(names);
+}
+
+// Whether the file at `path` is a zip (its first entry's signature)
+static bool is_zip(const char *path) {
+    char sig[4] = "";
+    FILE *f = fopen(path, "rb");
+    if (!f)
+        return false;
+    bool zip = fread(sig, 1, sizeof sig, f) == sizeof sig && memcmp(sig, "PK\003\004", 4) == 0;
+    fclose(f);
+    return zip;
+}
+
 // On the I/O worker: copy the container's tree out into the request's
-// directory, with every file's forks (the VFS opens archives and images).
-// What comes out of an archive as one disk image or archive is opened in
-// turn (archive.org's "X.image_.sit_.hqx" is a disk in a StuffIt archive):
-// the guest gets the files, not a file it would have to mount.
+// directory, with every file's forks (the VFS opens archives and images), and
+// open what it holds in turn: a single archive or disk image, and every one
+// that a zip collects.
 static int unpack_work(void *ud, char *err, size_t err_cap) {
     remote_req_t *q = ud;
     uint64_t files = 0;
@@ -759,41 +899,8 @@ static int unpack_work(void *ud, char *err, size_t err_cap) {
     }
     if (rc != 0)
         return rc;
-    for (int depth = 0; depth < 3; depth++) {
-        char *inner = unpack_lone_container(q->tmp);
-        if (!inner)
-            break;
-        // Out of the way, then opened into the emptied directory; put back
-        // when it does not open.
-        char blob[PATH_MAX], inner_sc[PATH_MAX], blob_sc[PATH_MAX];
-        char name[AFP_MAX_NAME * 3 + 1];
-        snprintf(name, sizeof name, "%s", afp_last_component(inner));
-        bool sc = afp_meta_sidecar_path(inner, inner_sc, sizeof inner_sc) && remote_exists(inner_sc);
-        if ((size_t)snprintf(blob, sizeof blob, "%s.inner", q->tmp) >= sizeof blob || rename(inner, blob) != 0) {
-            free(inner);
-            break;
-        }
-        if (sc && afp_meta_sidecar_path(blob, blob_sc, sizeof blob_sc))
-            rename(inner_sc, blob_sc);
-        rm_tree(q->tmp);
-        uint64_t n = 0;
-        char inner_err[128];
-        if (shell_cp_contents(blob, q->tmp, &n, NULL, inner_err, sizeof inner_err) == 0 && n > 0) {
-            q->files = n;
-            if (sc)
-                unlink(blob_sc);
-            unlink(blob);
-            free(inner);
-            continue;
-        }
-        rm_tree(q->tmp);
-        mkdir(q->tmp, 0755);
-        rename(blob, inner);
-        if (sc)
-            rename(blob_sc, inner_sc);
-        free(inner);
-        break;
-    }
+    if (!unpack_lone(q->tmp, &q->files) && is_zip(q->dest))
+        unpack_members(q->tmp);
     return 0;
 }
 
@@ -815,18 +922,7 @@ static void unpack_place(vol_t *v, remote_node_t *n, remote_req_t *q) {
     mkdir(host, 0755);
     bool placed = false;
     if (q->files) {
-        // Collapse a lone folder at the top (twice: an archive holding a
-        // disk image's one folder)
-        char *src = gs_strdup(q->tmp);
-        for (int depth = 0; src && depth < 2; depth++) {
-            char *only = unpack_prune(src);
-            if (!only)
-                break;
-            free(src);
-            src = only;
-        }
-        placed = src && afp_move_entries(src, host) == 0;
-        free(src);
+        placed = unpack_move(q->tmp, host);
         if (!placed)
             LOG(1, "AFP remote: cannot move the contents of '%s' into place", n->rel);
     } else
