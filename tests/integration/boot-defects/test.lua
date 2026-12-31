@@ -57,6 +57,7 @@ local DEFECTS = {
     {"driver.img"},
     {"map.img", "partition map or header is missing"},
     {"mdb.img", "spare copy"},
+    {"half.img"}, -- only free space is gone: nothing is said
     {"raw-boot.bin", "the copy in its System file"},
 }
 

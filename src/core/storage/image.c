@@ -758,6 +758,17 @@ static image_t *image_open_source(const char *name, source_t *data, source_t *rs
     }
     uint32_t block_size = STORAGE_BLOCK_SIZE + t;
     uint32_t file_block = units_in_file ? block_size : STORAGE_BLOCK_SIZE;
+    // As it is, a file that ends inside a sector still converts: to whole
+    // sectors, the rest of the last one zeros.
+    if (geom.as_is && raw % file_block) {
+        uint64_t whole = (raw / file_block + 1) * file_block;
+        source_t *filled = source_pad(u.data, whole, 0, NULL, 0);
+        if (filled) {
+            source_release(u.data);
+            u.data = filled;
+            raw = whole;
+        }
+    }
     if (raw == 0 || (raw % file_block) != 0) {
         format_unwrapped_free(&u);
         errno = EINVAL;

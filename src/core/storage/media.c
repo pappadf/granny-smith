@@ -1029,7 +1029,8 @@ bool system_media_open(image_kind_t kind, const char *path, bool atapi, media_sl
         out_printf("%s: bare HFS volume — wrapped with a partition map and the GSDisk driver\n", path);
     else if (wrapped != IMAGE_WRAP_NONE)
         image_add_notice(slot->img, "The disk has no driver that a Macintosh can load from a hard disk; one is "
-                                    "supplied, with a partition map of its own.");
+                                    "supplied, with a partition map of its own. That is normal for many images; "
+                                    "the image file itself stays as it is.");
     media_announce(path, slot->img);
     uint64_t sz = disk_size(slot->img);
     // Find the closest drive model from the catalog

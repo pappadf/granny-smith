@@ -17,7 +17,7 @@ derive() {
 }
 
 sys71=systems/system_7_1_20mb_24ac_cd_32bit.img
-for d in boot unbless ddm driver map mdb; do
+for d in boot unbless ddm driver map mdb half; do
     derive "$sys71" "$d.img" --damage "$d"
 done
 derive "$sys71" raw-boot.bin --damage raw,boot,unbless

@@ -102,7 +102,12 @@ System Folder) and is not read further; its source comes back as it was.
 | raw 2352-byte CD sectors (or 2448) | starts | starts | – | their 2048 data bytes are served |
 | the last sector incomplete | starts | starts | starts | filled with zeros |
 | floppy image longer (by up to 64 KB) or shorter than its volume | – | – | starts | the volume's size |
-| volume cut short of its free tail | starts | starts | starts | [bare-volume-wrapper.md](../storage/bare-volume-wrapper.md) §3.1 |
+| bare volume cut short | starts | starts | starts | its full size, the missing part reading as zeros: [bare-volume-wrapper.md](../storage/bare-volume-wrapper.md) §3.1 |
+| partitioned disk cut short inside an HFS partition (by up to 1 GiB) | starts | starts | – | the length its map gives the last HFS partition, with the volume's alternate MDB; the missing part reads as zeros |
+| … files were in the missing part (by the volume bitmap) | told | told | told | none |
+| catalog does not read | told | told | told | none: Disk First Aid's work |
+| the disk's beginning missing: only a volume's alternate MDB is found, in the last 2 MiB | told | told | told | none |
+| a bare HFS Plus volume that names a System Folder | told | told | – | none: a ROM reads HFS only |
 | no driver, in an ATAPI CD-ROM drive | – | told | – | none: the supplied driver speaks SCSI |
 
 ### 3.2 How a repair is served
@@ -147,7 +152,8 @@ The image keeps it (`image_get_notice`), the attach adds what the wrapper
 did for a CD, and it is shown once per attach: on the console
 (`media_announce`), and by the page as a notice (`sayImageNotice`,
 `app/web2/src/bus/media.ts`). A volume that holds a system but cannot be
-helped gets the reason instead ("… cannot start the Macintosh: …").
+helped gets the reason instead ("… cannot start the Macintosh: …"). A disk cut
+short of free space alone is lengthened without a word.
 
 ## 4. Object-model / shell surface
 

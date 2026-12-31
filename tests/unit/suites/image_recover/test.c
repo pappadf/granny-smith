@@ -364,6 +364,49 @@ TEST(test_floppy_sizes) {
     free(want);
 }
 
+// A partitioned disk whose file ends inside the volume gets its length back,
+// and is told of only when files were in the missing part.
+TEST(test_disk_cut_short) {
+    uint8_t *d = make_disk(with_system, NULL);
+    const size_t cut = DISK - 50 * BLK;
+    uint8_t *bitmap = d + (PART_AT + 3) * BLK;
+    memset(bitmap, 0xFF, 5); // blocks 0..39 in use, all in what is left
+    uint8_t *want = malloc(DISK);
+    memcpy(want, d, DISK);
+    size_t n;
+    uint8_t *got = recovered(d, cut, &n);
+    ASSERT_TRUE(got != NULL);
+    ASSERT_EQ_INT(n, DISK);
+    ASSERT_TRUE(memcmp(got, want, DISK) == 0); // zeros, and the alternate MDB
+    ASSERT_TRUE(!g_note[0]);
+    free(got);
+    bitmap[(NBLKS - 1) / 8] |= 0x80u >> (NBLKS - 1) % 8; // and the last one
+    memcpy(want, d, DISK);
+    expect_result(d, cut, want, DISK, "cut short by 25600 bytes");
+    free(want);
+    free(d);
+}
+
+// A volume that cannot be used is told of, and left as it is.
+TEST(test_unusable_volumes) {
+    uint8_t *v = malloc(VOL);
+    make_volume(v, with_system);
+    WR_BE16(v + 1024 + MDB_OFF_NM_RT_DIRS, 1);
+    memset(v + (FIRST + 1) * BLK, 0, BLK); // the catalog's records
+    expect_untouched(v, VOL);
+    ASSERT_TRUE(strstr(g_note, "is damaged") != NULL);
+    // Only its end.
+    make_volume(v, with_system);
+    expect_untouched(v + 100 * BLK, VOL - 100 * BLK);
+    ASSERT_TRUE(strstr(g_note, "only the end of the disk “Test”") != NULL);
+    // An empty volume is no damaged one.
+    make_volume(v, data_only);
+    memset(v + (FIRST + 1) * BLK, 0, BLK);
+    expect_untouched(v, VOL);
+    ASSERT_TRUE(!g_note[0]);
+    free(v);
+}
+
 TEST(test_raw_cd_sectors) {
     uint8_t *v = malloc(VOL), *raw = calloc(200, 2448);
     make_volume(v, with_system);
@@ -448,6 +491,8 @@ int main(void) {
     RUN(test_volume_without_a_map);
     RUN(test_foreign_disks_are_untouched);
     RUN(test_floppy_sizes);
+    RUN(test_disk_cut_short);
+    RUN(test_unusable_volumes);
     RUN(test_raw_cd_sectors);
     RUN(test_mutated_headers);
     return 0;

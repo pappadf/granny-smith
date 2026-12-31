@@ -32,9 +32,16 @@
 // second-last block; a file may carry some padding after it).
 #define ALT_SEARCH_BLOCKS 64u
 
+// How far from an image's end the spare header of a volume whose beginning is
+// gone is looked for: past the free space a partitioned disk ends with.
+#define TAIL_BYTES (2u * 1024u * 1024u)
+
 // A floppy image longer than its volume by no more than this has a trailer,
 // not a larger disk's space.
 #define FLOPPY_TRAILER_MAX (64u * 1024u)
+
+// The most a partitioned disk cut short is lengthened by.
+#define EXTEND_MAX (1024ull * 1024u * 1024u)
 
 // The disk under repair.
 typedef struct {
@@ -184,6 +191,103 @@ static int only_system_folder(hfs_volume_t *vol, uint32_t *cnid, char name[256],
 
 // === A volume's own damage ==================================================
 
+// Pascal volume name of an MDB as printable ASCII (the note's only use of it).
+static void mdb_name(const uint8_t *m, char out[28]) {
+    int n = m[MDB_OFF_VN] <= 27 ? m[MDB_OFF_VN] : 27;
+    for (int i = 0; i < n; i++) {
+        uint8_t c = m[MDB_OFF_VN + 1 + i];
+        out[i] = c >= 0x20 && c < 0x7F ? (char)c : '?';
+    }
+    out[n] = '\0';
+}
+
+// The end of the last allocation block in use, in bytes from the start of the
+// volume (its bitmap has a bit per block, the first block's the top one); 0
+// when the bitmap cannot be read.
+static uint64_t used_end(source_t *s, uint64_t off, const uint8_t *m) {
+    uint32_t nblks = RD_BE16(m + MDB_OFF_NM_AL_BLKS);
+    uint8_t bits[8192];
+    if (!read_at(s, off + (uint64_t)RD_BE16(m + MDB_OFF_VBM_ST) * BLK, bits, (nblks + 7) / 8))
+        return 0;
+    while (nblks && !(bits[(nblks - 1) / 8] & (0x80u >> (nblks - 1) % 8)))
+        nblks--;
+    return (uint64_t)RD_BE16(m + MDB_OFF_AL_BL_ST) * BLK + (uint64_t)nblks * RD_BE32(m + MDB_OFF_AL_BLK_SIZ);
+}
+
+// Say so when the file ends inside the volume at `off` and files are in the
+// missing part.  A volume trimmed of its free tail has lost nothing.
+static void tell_cut_short(recover_t *r, uint64_t off, const uint8_t *m) {
+    uint64_t size = source_size(r->disk), end = off + volume_hfs_blocks(m) * BLK;
+    if (end <= size || off + used_end(r->disk, off, m) <= size)
+        return;
+    char name[28];
+    mdb_name(m, name);
+    say(r,
+        "The image is cut short by %llu bytes, and files of “%s” were in the missing part, which reads as empty: get a "
+        "complete copy of the image if you can.",
+        (unsigned long long)(end - size), name);
+}
+
+// Say so when the volume, sound by its header, has a catalog (the list of its
+// files) that does not read: it neither starts a Macintosh nor opens on one.
+static void tell_unreadable(recover_t *r, extent_t v) {
+    uint8_t m[BLK];
+    if (!read_at(r->disk, v.off + MAC_VOLUME_HEADER_OFF, m, sizeof m) || RD_BE16(m + MDB_OFF_SIG) != HFS_SIG_BD ||
+        RD_BE16(m + MDB_OFF_EMBED_SIG) == HFS_SIG_HP || !mdb_plausible(m, v.size))
+        return;
+    hfs_volume_t *vol = hfs_open_source(r->disk, v.off, v.size);
+    hfs_dirent_t root;
+    bool lists = vol && hfs_lookup(vol, NULL, 0, &root) == 0 && root.valence > 0;
+    hfs_close(vol);
+    // An empty volume lists nothing, and its header says so.
+    if (lists || (vol && !RD_BE16(m + MDB_OFF_NM_FLS) && !RD_BE16(m + MDB_OFF_NM_RT_DIRS)))
+        return;
+    char name[28];
+    mdb_name(m, name);
+    say(r,
+        "“%s” is damaged: the list of its files cannot be read, so it cannot start the Macintosh. Disk First Aid, run "
+        "from another startup disk, may repair it.",
+        name);
+}
+
+// Say so when an image that holds no volume ends with the spare header of a
+// larger one: its beginning is gone.
+static void tell_headless(recover_t *r) {
+    uint64_t size = source_size(r->disk) / BLK * BLK;
+    size_t len = size < TAIL_BYTES ? (size_t)size : TAIL_BYTES;
+    uint8_t *tail = malloc(len ? len : 1);
+    bool ok = tail && read_at(r->disk, size - len, tail, len);
+    for (size_t at = ok ? len : 0; at >= BLK; at -= BLK) {
+        const uint8_t *m = tail + at - BLK;
+        uint64_t b = (size - len + at) / BLK - 1;
+        if (RD_BE16(m + MDB_OFF_SIG) != HFS_SIG_BD || !mdb_plausible(m, size) || volume_hfs_blocks(m) <= b + 2)
+            continue;
+        char name[28];
+        mdb_name(m, name);
+        say(r,
+            "The image has only the end of the disk “%s”: its beginning is missing, so it cannot be used. Get a "
+            "complete copy of it.",
+            name);
+        break;
+    }
+    free(tail);
+}
+
+// An HFS Plus volume that names a System Folder and stands alone, without the
+// HFS wrapper a ROM starts from.
+static void tell_plain_plus(recover_t *r) {
+    uint8_t h[BLK];
+    if (!read_at(r->disk, MAC_VOLUME_HEADER_OFF, h, sizeof h) || !RD_BE32(h + VH_OFF_FNDR_INFO))
+        return;
+    hfs_volume_t *vol = hfs_open_source(r->disk, 0, source_size(r->disk));
+    if (vol)
+        say(r,
+            "“%s” holds a system on a plain HFS Plus volume, which cannot start the Macintosh: its ROM reads HFS only. "
+            "Attach it beside another startup disk to use its files.",
+            hfs_volume_name(vol));
+    hfs_close(vol);
+}
+
 // Replace the first `len` bytes of the volume's header, if the volume then reads.
 static bool patch_header(recover_t *r, extent_t v, const uint8_t *bytes, size_t len) {
     source_t *next = source_patch(r->disk, v.off + MAC_VOLUME_HEADER_OFF, bytes, len);
@@ -273,6 +377,7 @@ static bool boot_blocks_from_system(hfs_volume_t *vol, const hfs_dirent_t *sys, 
 // without a system is left as it is, with nothing said.
 static void repair_startup(recover_t *r, extent_t v) {
     uint8_t m[BLK], bb[BOOT_BLOCKS_LEN];
+    tell_unreadable(r, v);
     if (!volume_there(r->disk, v.off, v.size, m) || !read_at(r->disk, v.off, bb, sizeof bb))
         return;
     bool signature = RD_BE16(bb + BB_OFF_ID) == BB_SIG_LK;
@@ -303,7 +408,8 @@ static void repair_startup(recover_t *r, extent_t v) {
         if (n > 1)
             say(r,
                 "“%s” holds %d System Folders and does not say which one to start from, so it cannot start the "
-                "Macintosh. Start from another disk, and open the System Folder to use and close it again.",
+                "Macintosh. Start from another disk, and open the System Folder to use and close it again; the choice "
+                "is lost at Shut Down unless you export that disk first.",
                 vname, n);
         if (n != 1) {
             hfs_close(vol);
@@ -344,16 +450,6 @@ static void repair_startup(recover_t *r, extent_t v) {
 }
 
 // === The disk's structure ===================================================
-
-// Pascal volume name of an MDB as printable ASCII (the note's only use of it).
-static void mdb_name(const uint8_t *m, char out[28]) {
-    int n = m[MDB_OFF_VN] <= 27 ? m[MDB_OFF_VN] : 27;
-    for (int i = 0; i < n; i++) {
-        uint8_t c = m[MDB_OFF_VN + 1 + i];
-        out[i] = c >= 0x20 && c < 0x7F ? (char)c : '?';
-    }
-    out[n] = '\0';
-}
 
 // True when the volume at `off` names a System Folder that holds a System.
 static bool holds_system(source_t *s, uint64_t off, uint64_t avail, const uint8_t *m) {
@@ -424,7 +520,10 @@ static void fill_sector(recover_t *r, uint64_t off) {
     uint64_t size = source_size(r->disk), whole = (size + BLK - 1) / BLK * BLK;
     if (whole == size || !volume_opens(r->disk, off, size - off))
         return;
-    if (advance(r, source_pad(r->disk, whole, 0, NULL, 0)))
+    uint8_t m[BLK];
+    bool inside = read_at(r->disk, off + MAC_VOLUME_HEADER_OFF, m, sizeof m) &&
+                  off + volume_hfs_blocks(m) * BLK > whole; // more is missing than the sector's rest
+    if (advance(r, source_pad(r->disk, whole, 0, NULL, 0)) && !inside)
         say(r, "The image ends in the middle of a sector; the missing %llu bytes read as empty.",
             (unsigned long long)(whole - size));
 }
@@ -451,9 +550,31 @@ static void fit_floppy(recover_t *r) {
             (unsigned long long)(want - size));
 }
 
+// Give a partitioned disk cut short inside the volume `v` its full length:
+// `v` as its map entry has it, `end` where the map's last HFS partition ends.
+static void extend_disk(recover_t *r, extent_t v, uint64_t end) {
+    uint64_t size = source_size(r->disk);
+    uint8_t m[BLK];
+    if (v.off >= size || !volume_there(r->disk, v.off, v.size, m) || !volume_opens(r->disk, v.off, size - v.off))
+        return;
+    uint64_t vol_end = v.off + volume_hfs_blocks(m) * BLK;
+    if (vol_end <= size || vol_end > end || end - size > EXTEND_MAX)
+        return;
+    tell_cut_short(r, v.off, m);
+    // The volume's alternate MDB, when it was cut off with the rest.
+    uint64_t at = vol_end - 2 * BLK;
+    bool alt = at >= size;
+    advance(r, source_pad(r->disk, end, alt ? at : 0, alt ? m : NULL, alt ? BLK : 0));
+}
+
 // The rest of a bare volume's repairs, its header being sound.
 static void repair_bare(recover_t *r) {
     fit_floppy(r);
+    // The image layer opens a trimmed bare volume at its full size (image_wrap_extended_blocks).
+    // However much is gone, the header, catalog and listing in what is left are evidence enough.
+    uint8_t m[BLK];
+    if (volume_there(r->disk, 0, UINT64_MAX, m) && volume_opens(r->disk, 0, source_size(r->disk)))
+        tell_cut_short(r, 0, m);
     fill_sector(r, 0);
     repair_startup(r, (extent_t){0, source_size(r->disk)});
 }
@@ -466,7 +587,8 @@ static void recover_partitioned(recover_t *r) {
         return;
     uint64_t size = source_size(r->disk);
     bool claims = false, sound = false, foreign = false;
-    extent_t v[SCAN_MAX];
+    extent_t v[SCAN_MAX], whole[SCAN_MAX]; // in the file, and as the map has it
+    uint64_t end = 0; // of the last HFS partition
     int n = 0;
     for (uint32_t i = 0; i < t->n_partitions; i++) {
         const apm_partition_t *p = &t->partitions[i];
@@ -476,12 +598,17 @@ static void recover_partitioned(recover_t *r) {
             continue;
         claims = true;
         extent_t e = {(uint64_t)p->start_block * BLK, (uint64_t)p->size_blocks * BLK};
+        if (e.off + e.size > end)
+            end = e.off + e.size;
         if (e.off >= size)
             continue;
+        extent_t full = e;
         if (e.size > size - e.off)
             e.size = size - e.off;
-        if (n < SCAN_MAX)
+        if (n < SCAN_MAX) {
+            whole[n] = full;
             v[n++] = e;
+        }
         sound = sound || header_sound(r->disk, e.off);
     }
     // A map cut short may have lost its Apple_HFS entry.
@@ -489,6 +616,9 @@ static void recover_partitioned(recover_t *r) {
     image_apm_free(t);
     if (foreign)
         return;
+    for (int i = 0; i < n; i++)
+        if (end > size)
+            extend_disk(r, whole[i], end);
     for (int i = 0; i < n; i++)
         if (repair_mdb(r, v[i]) || header_sound(r->disk, v[i].off)) {
             sound = true;
@@ -518,11 +648,16 @@ source_t *image_recover(source_t *disk, char *note, size_t note_cap) {
                 (void)(repair_mdb(&r, (extent_t){0, size}) || find_volume(&r));
             if (kind == VOL_HFS || r.changed)
                 repair_bare(&r);
+            else if (kind == VOL_HFSPLUS || kind == VOL_HFSX)
+                tell_plain_plus(&r);
+            else if (kind == VOL_NONE && !pc)
+                tell_headless(&r);
         }
     }
     free(head);
     if (r.changed) {
-        say(&r, "The image file itself is not changed.");
+        if (note[0])
+            say(&r, "The image file itself is not changed.");
         return r.disk;
     }
     source_release(r.disk);

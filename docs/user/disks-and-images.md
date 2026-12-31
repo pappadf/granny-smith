@@ -57,7 +57,13 @@ raw 2352-byte CD sector.
 
 A notice says once what was repaired, and so does the Terminal. If the disk
 holds a system but cannot be made to start, it says why: for example, that
-there are two System Folders and none is chosen.
+there are two System Folders and none is chosen, that the list of its files
+is damaged, or that the beginning of the image is missing. An image cut
+short gets its full size back, and the notice tells you when files were in
+the part that is gone.
+
+Choosing between two System Folders changes the running Mac's disk only.
+Shut down without exporting that disk, and the choice is lost with it.
 
 The image file is never changed, and converting it (**Compact**, **Export as
 raw image…**) keeps the damage. To get a repaired copy, attach the image and
