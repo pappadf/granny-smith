@@ -22,6 +22,10 @@ interface ImagesState {
    *  after a checkpoint restore; onFloppyDriveChange() removes floppy entries
    *  the guest has ejected on its own. */
   mounted: Record<string, MountInfo>;
+  /** OPFS path → what an operation is doing to the file ("Compacting · 40 %"):
+   *  the source and the unfinished result of a Compact.  Nothing renames,
+   *  moves, mounts or deletes these until it is done. */
+  busy: Record<string, string>;
   /** Number of floppy drives the active machine exposes (-1 = not yet probed).
    *  Decides whether a floppy badge names its drive. */
   fdDriveCount: number;
@@ -35,6 +39,7 @@ interface ImagesState {
 export const images: ImagesState = $state({
   collapsed: { rom: false, vrom: true, prom: true, fd: false, hd: true, cd: true },
   mounted: {},
+  busy: {},
   fdDriveCount: -1,
   revision: 0,
 });
@@ -53,6 +58,14 @@ export function setMounted(path: string, info: MountInfo | null): void {
 // checkpoint restore), so its badges and eject targets are too.
 export function clearMounts(): void {
   images.mounted = {};
+}
+
+// The first file an operation is working on that is one of `paths` or lies
+// under one of them, or null.
+export function busyUnder(paths: string[]): string | null {
+  for (const b of Object.keys(images.busy))
+    if (paths.some((p) => b === p || b.startsWith(`${p}/`))) return b;
+  return null;
 }
 
 export function isMounted(path: string): boolean {

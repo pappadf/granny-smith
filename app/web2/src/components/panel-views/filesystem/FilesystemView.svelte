@@ -49,7 +49,7 @@
   import { showNotification } from '@/state/toasts.svelte';
   import { exportActionState, openExportDialog, probeExportSupport } from '@/recorder/mp4Export';
   import { mp4Export } from '@/state/mp4Export.svelte';
-  import { images, bumpImagesRevision, setMounted } from '@/state/images.svelte';
+  import { images, bumpImagesRevision, busyUnder, setMounted } from '@/state/images.svelte';
   import { machine } from '@/state/machine.svelte';
   import { startActivity, endActivity, setActivityDetail } from '@/state/activity.svelte';
   import {
@@ -109,6 +109,14 @@
     if (rom) {
       showNotification(
         `Can't ${verb} '${rom.split('/').pop()}'. ${ROM_IN_USE_REFUSAL}.`,
+        'warning',
+      );
+      return true;
+    }
+    const busy = busyUnder(paths);
+    if (busy) {
+      showNotification(
+        `Can't ${verb} '${busy.split('/').pop()}' while it is being compacted`,
         'warning',
       );
       return true;
@@ -648,7 +656,7 @@
   // offered as a floppy only.  Anything else, as each of hard disk and CD
   // the core accepts.
   async function mediaItems(target: string): Promise<ContextMenuItem[]> {
-    if (!(await machineCreated())) return [];
+    if (busyUnder([target]) || !(await machineCreated())) return [];
     const density = await identifyFloppy(target);
     const valid = (id: 'hd' | 'cdrom') => validateMedium(id, target);
     const items: ContextMenuItem[] = [];

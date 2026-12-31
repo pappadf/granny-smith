@@ -61,10 +61,6 @@
   let { cat, open, onToggle, onMountedChange }: Props = $props();
 
   let entries = $state<OpfsEntry[]>([]);
-  // Rows an operation is working on (Compact), with what to show: their
-  // menu is closed until it finishes, so nothing renames, mounts or
-  // deletes the file the operation is reading.
-  let busy = $state<Record<string, string>>({});
   let loading = $state(false);
 
   async function refresh() {
@@ -188,9 +184,10 @@
 
   async function onRowContext(entry: OpfsEntry, ev: MouseEvent) {
     ev.preventDefault();
-    if (busy[entry.path]) {
+    // Its menu is closed until the operation on it finishes.
+    if (images.busy[entry.path]) {
       openContextMenu(
-        [{ label: busy[entry.path], disabled: true, action: () => {} }],
+        [{ label: images.busy[entry.path], disabled: true, action: () => {} }],
         ev.clientX,
         ev.clientY,
       );
@@ -376,22 +373,29 @@
       message: `Store '${entry.name}' compressed as a .dmg and remove the raw file? Saved states that use this disk will no longer find it.`,
       confirmText: 'Compact',
     });
-    if (!ok) return;
+    if (!ok || (await refuseInUse(entry, 'compact'))) return;
     const dir = entry.path.replace(/\/[^/]+$/, '');
     let dest = `${dir}/${storedDmgName(entry.name)}`;
     for (let i = 2; await pathExists(dest); i++)
       dest = `${dir}/${storedDmgName(entry.name).replace(/\.dmg$/, `_${i}.dmg`)}`;
     startActivity(entry.name, 'Compacting');
-    busy[entry.path] = 'Compacting…';
+    images.busy[entry.path] = 'Compacting…';
+    images.busy[dest] = 'Being written…';
     try {
       const r = await convertImage(entry.path, dest, (done, total) => {
         if (total <= 0) return;
         const pct = `${Math.round((100 * done) / total)} %`;
-        busy[entry.path] = `Compacting · ${pct}`;
+        images.busy[entry.path] = `Compacting · ${pct}`;
         setActivityDetail(pct);
       });
       if (typeof r === 'string') {
         showNotification(`Could not compact '${entry.name}': ${r}`, 'error');
+        return;
+      }
+      // A machine may have taken the raw file meanwhile (New Machine, another
+      // tab): it keeps it, and the copy goes.
+      if (await refuseInUse(entry, 'compact')) {
+        await rmPath(dest);
         return;
       }
       const st = r;
@@ -400,11 +404,12 @@
         `'${entry.name}' compacted: ${formatSize(st.bytes_in ?? size ?? 0)} disk in ${formatSize(st.stored_bytes ?? 0)}`,
         'info',
       );
-      bumpImagesRevision();
-      await refresh();
     } finally {
-      delete busy[entry.path];
+      delete images.busy[entry.path];
+      delete images.busy[dest];
       endActivity();
+      // This view may be gone by now: whichever shows the images re-reads them
+      bumpImagesRevision();
     }
   }
 
@@ -510,7 +515,7 @@
           name={entry.name}
           desc={romDesc[entry.path] || undefined}
           icon={iconForCategory(cat)}
-          badge={busy[entry.path] ?? mountBadge(entry.path)}
+          badge={images.busy[entry.path] ?? mountBadge(entry.path)}
           onContextMenu={(ev) => onRowContext(entry, ev)}
         />
       {/each}
