@@ -882,7 +882,8 @@ static int table_monitors(const nubus_monitor_t *t, const char **out, int max) {
 // The video modes a NuBus card can be told to start up in, per monitor:
 // {monitor: [{id: "WxHxD", label}]}.  Only the NuBus display cards seed a
 // startup mode today (their slot PRAM record), so only they have modes.
-static value_t card_modes_value(const nubus_monitor_t *t) {
+// `max_depth`: the deepest the machine can start up in.
+static value_t card_modes_value(const nubus_monitor_t *t, int max_depth) {
     value_map_builder_t *b = val_map_new();
     const char *mons[MONITORS_MAX];
     int nm = table_monitors(t, mons, MONITORS_MAX);
@@ -893,6 +894,8 @@ static value_t card_modes_value(const nubus_monitor_t *t) {
             if (!m->monitor || strcmp(m->monitor, mons[i]) != 0)
                 continue;
             for (const int *d = m->depths; d && *d; d++) {
+                if (*d > max_depth)
+                    continue;
                 char id[32], label[64];
                 snprintf(id, sizeof id, "%ux%ux%d", m->width, m->height, *d);
                 monitor_mode_label(cat, m->width, m->height, *d, label, sizeof label);
@@ -984,11 +987,18 @@ static value_t monitor_ids_value(const char *const *ids, int n) {
     return vl_finish(&l);
 }
 
+// The deepest video mode the machine's ROM starts a card up in.  The ROMs that
+// are not 32-bit clean predate 32-Bit QuickDraw: told to start in a direct
+// depth, they come up in black and white.
+static int max_startup_depth(const hw_profile_t *p) {
+    return (p->pram && p->pram->addressing == PRAM_ADDRESSING_MODE32) ? 8 : 32;
+}
+
 // One NuBus card entry of the tree.  `variant_of` names the card a generic
 // variant runs (it needs no ROM file and drives the generated ROM's
 // monitors); NULL for the card itself.  Takes `fits`.
-static value_t nubus_card_entry(const nubus_card_kind_t *k, const char *id, const char *label, const char *variant_of,
-                                value_t fits) {
+static value_t nubus_card_entry(const hw_profile_t *p, const nubus_card_kind_t *k, const char *id, const char *label,
+                                const char *variant_of, value_t fits) {
     value_map_builder_t *b = val_map_new();
     val_map_put(b, "id", val_str(id));
     val_map_put(b, "label", val_str(label));
@@ -1009,7 +1019,7 @@ static value_t nubus_card_entry(const nubus_card_kind_t *k, const char *id, cons
     const char *mons[MONITORS_MAX];
     int nm = table_monitors(t, mons, MONITORS_MAX);
     val_map_put(b, "monitors", monitor_ids_value(mons, nm));
-    val_map_put(b, "modes", card_modes_value(t));
+    val_map_put(b, "modes", card_modes_value(t, max_startup_depth(p)));
     val_map_put(b, "options", val_list(NULL, 0));
     return val_map_finish(b);
 }
@@ -1034,7 +1044,7 @@ static value_t cards_value(const hw_profile_t *p, const socket_t *socks, int ns)
         }
         value_t fits_v = vl_finish(&fits);
         if (!nubus_has_generic(*k)) {
-            vl_push(&cards, nubus_card_entry(*k, (*k)->id, (*k)->display_name, NULL, fits_v));
+            vl_push(&cards, nubus_card_entry(p, *k, (*k)->id, (*k)->display_name, NULL, fits_v));
             continue;
         }
         // A card that runs either ROM is listed once per ROM: on its
@@ -1043,11 +1053,11 @@ static value_t cards_value(const hw_profile_t *p, const socket_t *socks, int ns)
         char id[64], label[128];
         if (nubus_status(*k) == CARD_OK) {
             snprintf(label, sizeof label, "%s" REAL_LABEL, (*k)->display_name);
-            vl_push(&cards, nubus_card_entry(*k, (*k)->id, label, NULL, value_dup(&fits_v)));
+            vl_push(&cards, nubus_card_entry(p, *k, (*k)->id, label, NULL, value_dup(&fits_v)));
         }
         snprintf(id, sizeof id, "%s" GENERIC_SUFFIX, (*k)->id);
         snprintf(label, sizeof label, "%s" GENERIC_LABEL, (*k)->display_name);
-        vl_push(&cards, nubus_card_entry(*k, id, label, (*k)->id, fits_v));
+        vl_push(&cards, nubus_card_entry(p, *k, id, label, (*k)->id, fits_v));
     }
     for (const pci_card_kind_t *const *k = pci_card_registry(); *k; k++) {
         if ((*k)->variant_of)

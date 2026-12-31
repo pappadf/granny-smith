@@ -50,6 +50,9 @@ and so on. [Supported machines](machines.md) lists what each model offers.
    screen show it here without a choice.
 3. **Video mode** — **Default (chosen by the Mac)** lets the Mac pick, as
    a new Mac would; or choose a resolution and colour depth to start in.
+   The Macintosh II, IIx and IIcx can't start in Thousands or Millions of
+   colors, so these are not in their list. With a disk that has 32-Bit
+   QuickDraw, such as System 7, choose them in the **Monitors** control panel.
 
 **The same monitor can look different on two Macs.** Each emulated monitor
 has its own colour response, as a real one has, and each Mac or display card

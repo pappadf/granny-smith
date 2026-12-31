@@ -37,6 +37,20 @@ end
 -- A card without a substitute has no variant
 assert(card("mdc_8_24_generic_generic") == nil, "a variant of a variant")
 
+-- A ROM without 32-Bit QuickDraw can't start in a direct depth, so the
+-- startup modes offered end at 8 bpp there
+for model, deepest in pairs({iicx = 8, iici = 32}) do
+    for _, c in ipairs(gs.list(catalog.profile(model).cards)) do
+        if c.id == "display_card_24ac" then
+            local max = 0
+            for _, m in ipairs(gs.list(c.modes["13in_rgb"])) do
+                max = math.max(max, tonumber(m.id:match("x(%d+)$")))
+            end
+            assert(max == deepest, F"${model}: the 24AC's deepest startup mode is ${max} bpp, want ${deepest}")
+        end
+    end
+end
+
 -- The plain card runs Apple's ROM when it is offered
 assert(machine.boot{model = "iicx", rom = ROM, config = "{\"cards\":[{\"slot\":\"nubus_9\",\"card\":\"mdc_8_24\"}]}"}, "the plain card boots")
 assert(machine.nubus.slot[9].card.substitute == false, "the plain card does not run Apple's ROM")
