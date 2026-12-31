@@ -716,6 +716,26 @@ TEST(test_a_flush_keeps_the_last_queued_level) {
     teardown(adb);
 }
 
+// A button held through a bus reset or a Flush is reported again: how a ROM
+// learns at startup that it is down.
+TEST(test_a_held_button_is_reported_after_a_reset) {
+    adb_t *adb = setup();
+    uint8_t r0[8];
+    uint8_t out[8];
+    int n = 0;
+    adb_mouse_event(adb, true, 0, 0);
+    ASSERT_TRUE(talk_r0(adb, 3, r0));
+    static const uint8_t cmds[] = {0x00, (3 << 4) | 0x01}; // SendReset; Flush, mouse
+    for (int i = 0; i < 2; i++) {
+        adb_transact(adb, cmds[i], NULL, 0, out, &n);
+        ASSERT_TRUE(talk_r0(adb, 3, r0));
+        ASSERT_EQ_INT(0x00, r0[0]);
+        ASSERT_EQ_INT(0x80, r0[1]);
+        ASSERT_TRUE(!talk_r0(adb, 3, r0));
+    }
+    teardown(adb);
+}
+
 // Run one Talk on the VIA shift-register path and abort it the way the ROM's
 // SRQ scan does: CMD, then straight back to IDLE without fetching a byte.
 static void aborted_via_talk(adb_t *adb, uint8_t cmd) {
@@ -922,6 +942,7 @@ int main(void) {
     RUN(test_a_click_lands_where_the_pointer_went);
     RUN(test_keys_and_clicks_keep_the_users_order);
     RUN(test_a_flush_keeps_the_last_queued_level);
+    RUN(test_a_held_button_is_reported_after_a_reset);
     RUN(test_an_aborted_register_talk_does_not_make_the_mouse_answer);
     RUN(test_an_aborted_mouse_talk_re_presents_its_report);
     RUN(test_an_aborted_talk_keeps_a_queued_click_in_order);

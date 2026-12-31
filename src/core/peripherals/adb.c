@@ -444,6 +444,31 @@ int adb_report_bytes(const adb_t *adb, uint8_t addr) {
     return 2;
 }
 
+// The button level the host last asked for: the newest queued event's, or the
+// current one when nothing is queued.
+static bool mouse_latest_button(const adb_t *adb) {
+    if (ring_empty(&adb->mouse_queue))
+        return adb->mouse_button;
+    return ring_back(&adb->mouse_queue).button;
+}
+
+// Drops the mouse's buffered input after a bus reset or a Flush.  The button
+// is a switch, not input: it stays at the level the last event left it, and
+// one still down is reported afresh, as kbd_rereport_held does for the keys.
+// The ROM's startup learns only from that report that the button is held (it
+// ejects the floppies then), and Flushes the mouse after enumerating the bus.
+static void mouse_input_drop(adb_t *adb) {
+    adb->mouse_button = mouse_latest_button(adb);
+    adb->mouse_dx = 0;
+    adb->mouse_dy = 0;
+    ring_clear(&adb->mouse_queue);
+    adb->mouse_button_keys_ahead = 0;
+    adb->mouse_button_unreported = adb->mouse_button;
+    adb->mouse_data_pending = adb->mouse_button;
+    if (adb->mouse_button)
+        device_data_arrived(adb);
+}
+
 // Resets all ADB devices to power-on defaults and clears all data queues
 static void adb_reset(adb_t *adb) {
     LOG_OBJ(adb->bus_object, 2, "adb_reset: resetting all devices to defaults");
@@ -465,13 +490,7 @@ static void adb_reset(adb_t *adb) {
     // reset re-reports each held key on Register 0 (kbd_rereport_held).
     kbd_rereport_held(adb, "reset");
 
-    adb->mouse_dx = 0;
-    adb->mouse_dy = 0;
-    adb->mouse_button = false;
-    adb->mouse_data_pending = false;
-    adb->mouse_button_unreported = false;
-    adb->mouse_button_keys_ahead = 0;
-    ring_clear(&adb->mouse_queue);
+    mouse_input_drop(adb);
     adb->mouse_ext_identified = false;
 
     adb->reply_len = 0;
@@ -494,23 +513,10 @@ static void flush_device(adb_t *adb, uint8_t addr) {
         kbd_rereport_held(adb, "flush_device");
     } else if (addr == adb->mouse.address) {
         LOG_OBJ(adb->bus_object, 3, "flush_device: flushing mouse at addr %d", addr);
-        adb->mouse_dx = 0;
-        adb->mouse_dy = 0;
-        // Clear the pending flag too, or device_has_pending_data() keeps
-        // reporting data and the next Talk R0 delivers a zero-delta report
-        // the host did not ask for.  Guide 2e: "Any user input data being
-        // stored by the device ... are lost."
-        //
-        // mouse_button is deliberately NOT cleared: a held button is the
-        // switch's state, not buffered input, so the next report (on motion)
-        // still carries it.  For the same reason the queued events' motion
-        // is dropped but the switch ends at the level the last one left.
-        if (!ring_empty(&adb->mouse_queue)) {
-            adb->mouse_button = ring_back(&adb->mouse_queue).button;
-            ring_clear(&adb->mouse_queue);
-        }
-        adb->mouse_button_unreported = false;
-        adb->mouse_data_pending = false;
+        // Guide 2e: "Any user input data being stored by the device ... are
+        // lost", the pending flag with it: else the next Talk R0 delivers a
+        // zero-delta report the host did not ask for.
+        mouse_input_drop(adb);
     } else {
         LOG_OBJ(adb->bus_object, 3, "flush_device: unknown device at addr %d, ignoring", addr);
     }
@@ -1013,14 +1019,6 @@ void adb_keyboard_event(adb_t *adb, key_event_t event, int key) {
         byte |= 0x80;
 
     kbd_enqueue(adb, byte); // tells the transceiver (adb_data)
-}
-
-// The button level the host last asked for: the newest queued event's, or the
-// current one when nothing is queued.
-static bool mouse_latest_button(const adb_t *adb) {
-    if (ring_empty(&adb->mouse_queue))
-        return adb->mouse_button;
-    return ring_back(&adb->mouse_queue).button;
 }
 
 // Records a host mouse event: updates accumulated deltas and current button

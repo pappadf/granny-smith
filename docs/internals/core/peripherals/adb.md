@@ -77,6 +77,9 @@ Talk starts only after it has gone.
 - **Held keys.** `adb_reset()` keeps every key still held, and
   `kbd_rereport_held()` re-reports them as fresh key-downs after a reset and
   after a Flush, as the reference page's Caps Lock section requires.
+- **Held mouse button.** The same for the button (`mouse_input_drop()`): held
+  while the Mac starts, it is reported after the ROM's reset and Flush, and the
+  ROM ejects the floppies.
 - **Extended mouse.** The mouse accepts handler `$04` and then always sends
   the 4-byte report (buttons 1-5 up). It uses deltas beyond ±63 only after
   the host has read Register 1, because MkLinux DR3 selects `$04` without
