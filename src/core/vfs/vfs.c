@@ -132,6 +132,21 @@ static int probe_host_file(const char *path, image_mount_t **out) {
     return pr;
 }
 
+// True if the FIRST component of `rem` (which starts with '/') is a synthetic
+// fork keyword — i.e. `rem` addresses the just-matched file's own fork rather
+// than descending into it as a nested image.  Deeper "rsrc"/"finf" belong to
+// files *inside* a nested image and must not disqualify the descent.
+static bool first_component_is_fork(const char *rem) {
+    const char *p = rem;
+    while (*p == '/')
+        p++;
+    const char *start = p;
+    while (*p && *p != '/')
+        p++;
+    size_t len = (size_t)(p - start);
+    return vfs_is_fork_keyword(start, len);
+}
+
 // Walk `resolved` from left to right.  At the first intermediate segment
 // that resolves to a regular file, probe it as an image or archive; on success set
 // *out_prefix_len to the byte length of the image-file prefix and return
@@ -181,6 +196,15 @@ static image_mount_t *walk_for_descent(const char *resolved, size_t *out_prefix_
                 *out_prefix_len = j;
                 return mount;
             }
+            // A plain file's own forks: the file is the one entry of its
+            // mount, whose paths start in the directory it is in.
+            if (pr == -ENOTDIR && first_component_is_fork(resolved + j)) {
+                pr = image_vfs_acquire_host_forks(tmp, &mount);
+                if (pr == 0) {
+                    *out_prefix_len = i - 1;
+                    return mount;
+                }
+            }
             *rc = pr;
             return NULL;
         }
@@ -207,21 +231,6 @@ static bool tail_has_fork_component(const char *tail) {
             return true;
     }
     return false;
-}
-
-// True if the FIRST component of `rem` (which starts with '/') is a synthetic
-// fork keyword — i.e. `rem` addresses the just-matched file's own fork rather
-// than descending into it as a nested image.  Deeper "rsrc"/"finf" belong to
-// files *inside* a nested image and must not disqualify the descent.
-static bool first_component_is_fork(const char *rem) {
-    const char *p = rem;
-    while (*p == '/')
-        p++;
-    const char *start = p;
-    while (*p && *p != '/')
-        p++;
-    size_t len = (size_t)(p - start);
-    return vfs_is_fork_keyword(start, len);
 }
 
 // Given an outer image mount `m` and its in-image tail (starting with '/'),

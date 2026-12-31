@@ -186,6 +186,10 @@ source_t *source_open_path(const char *path, source_fork_t fork, int *err);
 // "%NAME"), or a raw "NAME.rsrc" for the resource fork.
 source_t *source_open_host_path(const char *path, source_fork_t fork, int *err);
 
+// The size of the resource fork in host file `path`'s "._NAME" companion,
+// from its header alone; 0 when there is none.
+uint64_t source_host_sidecar_rsrc_size(const char *path);
+
 // === The chunk cache =========================================================
 //
 // A bounded in-memory LRU of decoded units keyed by (source key, index), with

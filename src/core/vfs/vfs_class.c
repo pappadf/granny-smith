@@ -76,19 +76,32 @@ value_t files_method_ls(struct object *self, const member_t *m, int argc, const 
     return val_none();
 }
 
+// Whether host directory `path` has any "._" companion file (AppleDouble),
+// so that its files are worth asking for a resource fork.
+static bool has_companions(const vfs_backend_t *be, const char *path) {
+    vfs_dir_t *dir = NULL;
+    const vfs_backend_t *dbe = NULL;
+    if (vfs_opendir(path, &dir, &dbe) < 0 || dbe != be)
+        return false;
+    vfs_dirent_t entry;
+    bool found = false;
+    while (!found && be->readdir(dir, &entry) > 0)
+        found = strncmp(entry.name, "._", 2) == 0;
+    be->closedir(dir);
+    return found;
+}
+
 // `files.list([path])` — like `files.ls`, but returns a structured listing the
 // GUI can render instead of printing names to stdout. Result is a list of
 //   {name: "...", kind: "file"|"directory", size: <bytes>, rsrc_size: <bytes>,
 //    mtime: <secs>, expandable: <bool>}
 // maps.  `size` is a Mac file's data fork and `rsrc_size` its resource fork
-// (0 where there is none, and on every host file).  `mtime` is the modification time in Unix seconds, 0 when the
-// backend does not know it.  `expandable` is true for a file the format registry recognises as an
-// image or archive the VFS can descend into -- the GUI routes on it rather
-// than guessing from the file's extension.  Descends into disk images and
-// archives through the same resolver as `files.ls`, so a bare image path
-// lists its partitions and a partition path lists the HFS/UFS volume.
-// Read-only throughout. Returns VK_ERROR (falsy via the bridge) when the path
-// can't be opened as a directory.
+// (0 where there is none; a host file's is in its "._" companion).  `mtime` is the modification time in Unix seconds, 0
+// when the backend does not know it.  `expandable` is true for a file the format registry recognises as an image or
+// archive the VFS can descend into -- the GUI routes on it rather than guessing from the file's extension.  Descends
+// into disk images and archives through the same resolver as `files.ls`, so a bare image path lists its partitions and
+// a partition path lists the HFS/UFS volume. Read-only throughout. Returns VK_ERROR (falsy via the bridge) when the
+// path can't be opened as a directory.
 value_t files_method_list(struct object *self, const member_t *m, int argc, const value_t *argv) {
     (void)self;
     (void)m;
@@ -106,6 +119,8 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
     // (the open directory holds its mount meanwhile).
     vfs_listing_t listing;
     bool have_listing = vfs_listing_init(&listing, path) == 0;
+
+    bool companions = be == vfs_host_backend() && has_companions(be, path);
 
     vfs_dirent_t entry;
     int r;
@@ -130,6 +145,8 @@ value_t files_method_list(struct object *self, const member_t *m, int argc, cons
                 size = st.size;
                 rsrc_size = st.rsrc_size;
                 mtime = st.mtime;
+                if (companions && (mode & VFS_MODE_FILE) && strncmp(entry.name, "._", 2) != 0)
+                    rsrc_size = source_host_sidecar_rsrc_size(child);
             }
         }
         // Expandable: a non-empty file the registry recognises, read from a

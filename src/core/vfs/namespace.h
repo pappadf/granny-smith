@@ -97,6 +97,11 @@ ns_t *ns_open_disk(source_t *src);
 // as below.
 ns_t *ns_open_archive(source_t *src, const char *format);
 
+// One host file with its forks, for `<file>/rsrc` and `<file>/finf`: the root
+// lists the file at host path `path` alone, under its own name.  `rsrc` is its
+// resource fork (retained).  Holds no file open.
+ns_t *ns_open_host_forks(const char *path, source_t *rsrc);
+
 // Whether archive format `format` (a peeler format name) stores member names
 // in MacRoman: the Mac formats (sit, cpt, hqx, bin).  Their names are shown
 // in UTF-8, a '/' inside one as ':' (mac_name_to_vfs), and matched as the

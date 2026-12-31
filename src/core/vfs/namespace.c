@@ -7,11 +7,14 @@
 
 #include "namespace.h"
 
+#include "common.h"
 #include "format_registry.h"
 #include "image_recover.h"
 #include "image_volume.h"
+#include "vbuf.h"
 
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -135,6 +138,68 @@ void ns_finder_info(uint32_t type, uint32_t creator, uint16_t flags, uint8_t out
 // or ISO 9660 volume.  From the probe's head alone (the ISO descriptor at
 // 32 KiB is inside it), by the classifier ns_open_disk opens with, so a disk
 // claimed here is one it accepts.
+// === One host file and its forks ============================================
+
+// The file's leaf name within its host path (the namespace's ctx).
+static const char *host_forks_leaf(const ns_t *ns) {
+    const char *path = ns->ctx, *slash = strrchr(path, '/');
+    return slash ? slash + 1 : path;
+}
+
+static int host_forks_stat(ns_t *ns, const char *path, ns_dirent_t *out) {
+    memset(out, 0, sizeof(*out));
+    while (*path == '/')
+        path++;
+    if (!*path) {
+        out->is_dir = true;
+        return 0;
+    }
+    if (strcmp(path, host_forks_leaf(ns)) != 0)
+        return -ENOENT;
+    snprintf(out->name, sizeof(out->name), "%s", path);
+    source_t *data = source_open_host_path(ns->ctx, GS_FORK_DATA, NULL);
+    out->data_size = data ? source_size(data) : 0;
+    source_release(data);
+    out->rsrc_size = source_size(ns->src);
+    source_t *finfo = source_open_host_path(ns->ctx, GS_FORK_FINFO, NULL);
+    out->has_finder_info = finfo != NULL;
+    source_release(finfo);
+    return 0;
+}
+
+static int host_forks_list(ns_t *ns, const char *path, ns_dirent_t *out, int cap, int *count) {
+    while (*path == '/')
+        path++;
+    if (*path)
+        return strcmp(path, host_forks_leaf(ns)) == 0 ? -ENOTDIR : -ENOENT;
+    *count = 1;
+    return cap > 0 ? host_forks_stat(ns, host_forks_leaf(ns), out) : 0;
+}
+
+static source_t *host_forks_open(ns_t *ns, const char *path, source_fork_t fork, int *err) {
+    while (*path == '/')
+        path++;
+    if (strcmp(path, host_forks_leaf(ns)) != 0) {
+        *err = -ENOENT;
+        return NULL;
+    }
+    return source_open_host_path(ns->ctx, fork, err);
+}
+
+static void host_forks_close(ns_t *ns) {
+    free(ns->ctx);
+}
+
+static const ns_ops_t host_forks_ops = {"file", host_forks_list, host_forks_stat, host_forks_open, host_forks_close};
+
+ns_t *ns_open_host_forks(const char *path, source_t *rsrc) {
+    char *copy = gs_strdup(path);
+    ns_t *ns = copy ? ns_new(&host_forks_ops, copy, rsrc) : NULL;
+    if (!ns)
+        free(copy);
+    return ns;
+}
+
 static bool disk_detect(const format_probe_t *p) {
     return volume_sniff(p->p.head, p->p.head_len, p->p.size).kind != VOL_NONE;
 }

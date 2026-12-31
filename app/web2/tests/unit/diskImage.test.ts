@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { isExpandable, isInImageSpace, listViaVfs, markExpandable } from '@/lib/diskImage';
+import {
+  isExpandable,
+  isInImageSpace,
+  listViaVfs,
+  markExpandable,
+  markForked,
+} from '@/lib/diskImage';
 
 describe('image/archive path helpers', () => {
   it('know nothing is expandable until the core says so', () => {
@@ -35,6 +41,16 @@ describe('image/archive path helpers', () => {
     expect(isExpandable('/opfs/dl/tools.zip/Disk.img')).toBe(true);
     expect(isInImageSpace('/opfs/dl/tools.zip/Disk.img')).toBe(true);
     expect(listViaVfs('/opfs/dl/tools.zip/Disk.img/partition1')).toBe(true);
+  });
+
+  it("route a stored file's resources through the VFS, and the file itself through OPFS", () => {
+    markForked('/opfs/dl/App', true);
+    expect(listViaVfs('/opfs/dl/App')).toBe(false);
+    expect(isInImageSpace('/opfs/dl/App')).toBe(false);
+    expect(listViaVfs('/opfs/dl/App/rsrc')).toBe(true);
+    expect(isInImageSpace('/opfs/dl/App/rsrc/vers/1')).toBe(true);
+    markForked('/opfs/dl/App', false);
+    expect(listViaVfs('/opfs/dl/App/rsrc')).toBe(false);
   });
 
   it('forget a file the core no longer reports expandable', () => {

@@ -8,6 +8,7 @@
 #include "log.h"
 
 #include "appledouble.h"
+#include "common.h"
 #include "host_file.h"
 #include "resource_fork.h"
 #include "vbuf.h"
@@ -449,6 +450,33 @@ static source_t *sidecar_fork(const char *path, source_fork_t fork) {
             return s;
     }
     return NULL;
+}
+
+uint64_t source_host_sidecar_rsrc_size(const char *path) {
+    char side[PATH_MAX];
+    sidecar_path(path, "._", side, sizeof(side));
+    int err = 0;
+    source_t *s = source_host(side, &err);
+    if (!s)
+        return 0;
+    // The header and its entry table: 26 bytes, then 12 an entry, of which
+    // the type (big-endian, 2: the resource fork), offset and length.
+    uint8_t head[26 + 12 * 16] = {0};
+    uint64_t size = source_size(s), found = 0;
+    size_t n = size < sizeof(head) ? (size_t)size : sizeof(head);
+    bool ok = n >= 26 && source_read(s, 0, head, n) == (int64_t)n && RD_BE32(head) == APPLEDOUBLE_MAGIC &&
+              RD_BE32(head + 4) == APPLE_FORK_VERSION;
+    source_release(s);
+    if (!ok)
+        return 0;
+    unsigned entries = RD_BE16(head + 24);
+    for (unsigned i = 0; i < entries && 26 + 12 * (i + 1) <= n; i++) {
+        const uint8_t *e = head + 26 + 12 * i;
+        uint64_t off = RD_BE32(e + 4), len = RD_BE32(e + 8);
+        if (RD_BE32(e) == 2 && off <= size && len <= size - off)
+            found = len;
+    }
+    return found;
 }
 
 source_t *source_open_host_path(const char *path, source_fork_t fork, int *err) {

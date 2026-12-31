@@ -17,9 +17,10 @@ const roots = new Set<string>();
 // expandable, and probed with files.expandable when the user opens one.
 const maybe = new Set<string>();
 
-// Paths of files inside an image or archive that have a resource fork and are
-// not (known to be) images themselves: opening one lists its resources, which
-// the core serves at <file>/rsrc.
+// Paths of files that have a resource fork (inside an image or archive, or in
+// the browser's storage with an AppleDouble "._" companion) and are not (known
+// to be) images themselves: opening one lists its resources, which the core
+// serves at <file>/rsrc.
 const forked = new Set<string>();
 
 // Record whether the file at `path` can be opened to its resource fork.
@@ -52,14 +53,15 @@ export function isExpandable(path: string): boolean {
   return roots.has(path);
 }
 
-// Index of the first path segment that ends an expandable file, or -1: the
-// boundary between the host filesystem and image/archive space.
+// Index of the first path segment that ends an expandable file, or a forked
+// one with its resources after it, or -1: the boundary between the host
+// filesystem and image/archive space.
 function rootSegmentIndex(fullPath: string): number {
   const segs = fullPath.split('/');
   let prefix = '';
   for (let i = 0; i < segs.length; i++) {
     prefix = i === 0 ? segs[0] : `${prefix}/${segs[i]}`;
-    if (roots.has(prefix)) return i;
+    if (roots.has(prefix) || (forked.has(prefix) && i < segs.length - 1)) return i;
   }
   return -1;
 }

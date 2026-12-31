@@ -72,3 +72,26 @@ void image_vfs_list(image_vfs_list_cb cb, void *user) {
 const struct vfs_backend *vfs_image_backend(void) {
     return NULL;
 }
+
+// No file here has a fork, and no image is attached.
+int image_vfs_acquire_host_forks(const char *host_path, image_mount_t **out_mount) {
+    (void)host_path;
+    *out_mount = NULL;
+    return -ENOTDIR;
+}
+
+bool image_key_is_open_writable(const char *key) {
+    (void)key;
+    return false;
+}
+
+source_t *image_live_source(const char *key, int *err) {
+    (void)key;
+    if (err)
+        *err = -ENOENT;
+    return NULL;
+}
+
+bool job_on_emulator_thread(void) {
+    return true;
+}
