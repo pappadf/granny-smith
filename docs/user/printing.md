@@ -24,6 +24,10 @@ side by side. Whatever the Mac prints arrives in your browser as a PDF.
 2. Select **ImageWriter** and click the port it is connected to (§1.1).
 3. Close the Chooser and print from any application.
 
+Nothing on the Mac tells you when no ImageWriter is connected to that port
+(**ImageWriter** is **None** in the New Machine dialog unless you change it):
+the application prints as usual, and no document appears. Check §1.1 then.
+
 A few seconds after the last data arrives, a notice says **Printed:** and
 the document's name (§3). Text prints in the ImageWriter II's own draft and
 correspondence fonts; colour jobs print in colour.
