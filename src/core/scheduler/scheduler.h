@@ -413,8 +413,8 @@ void scheduler_apply_pacing(struct scheduler *restrict s, const host_pacing_t *p
 // Run the scheduler for a specified number of instructions
 void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n);
 
-// Why a run ended.  A mode (a run started by scheduler_run_with_budget)
-// carries the reason it stopped and whose it was; scheduler_run_frame
+// Why a run ended.  A mode (a run started by scheduler_run_with_budget
+// or scheduler_step) carries the reason it stopped and whose it was; scheduler_run_frame
 // reports both in a mode_ended event (event.h) at the point where
 // `running` drops.
 typedef enum sched_stop_reason {

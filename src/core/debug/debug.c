@@ -3166,8 +3166,8 @@ static const member_t debug_members[] = {
     {.kind = MK_METHOD,
      .name = "step",
      .examples = EXAMPLES("machine.debug.step", "machine.debug.step 100"),
-     .doc = "Run count instructions and stop, through the frame loop exactly as scheduler.run does (VBL and timers "
-            "keep running)", .method = {METHOD_ARGS(debug_step_args), .result = VK_NONE, .fn = debug_method_step}},
+     .doc = "Run exactly count instructions and stop (VBL and timers keep running)",
+     .method = {METHOD_ARGS(debug_step_args), .result = VK_NONE, .fn = debug_method_step}},
     {.kind = MK_METHOD,
      .name = "exceptions",
      .examples = EXAMPLES("machine.debug.exceptions", "machine.debug.exceptions 1"),
