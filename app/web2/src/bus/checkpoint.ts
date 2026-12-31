@@ -61,7 +61,11 @@ export async function maybeOfferBackgroundCheckpoint(): Promise<boolean> {
 
   const running = machine.status === 'running';
   showNotification(
-    running ? 'Resumed from saved checkpoint' : 'Restored checkpoint (paused)',
+    machine.poweredOff
+      ? 'Restored checkpoint (the machine is switched off)'
+      : running
+        ? 'Resumed from saved checkpoint'
+        : 'Restored checkpoint (paused)',
     'info',
   );
   return true;

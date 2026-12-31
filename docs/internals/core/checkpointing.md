@@ -72,9 +72,13 @@ index         one entry per part: name (an object path), offset, size, flags
 - The header is the signature (`GSCHKPT` and one ASCII format digit, 8
   bytes), the build id (20 bytes), the kind (1 byte), a flag byte (bit 0:
   the machine was running when saved, an annotation for the caller of a
-  load) and two reserved bytes, five little-endian u64 (description offset and size, files offset
-  and size, index offset), the index entry count (u32) and four reserved
-  bytes. A new format is a new digit; the web app recognises a checkpoint by
+  load; bit 1: the machine had switched itself off, and its load leaves it
+  off) and two reserved bytes, five little-endian u64 (description offset and size, files offset
+  and size, index offset), the index entry count (u32) and the CRC-32
+  of everything after the header (u32; consolidated only, 0 in a quick one).
+  `checkpoint_validate_records` compares it before the running machine is
+  given up, so a saved file damaged on disk or in transit is refused, not
+  loaded. A new format is a new digit; the web app recognises a checkpoint by
   the magic.
 - **The index is a trailer**, written last, after the blocks. A layout with
   the index ahead of the blocks would have to know every block's offset and

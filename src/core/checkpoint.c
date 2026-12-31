@@ -55,9 +55,11 @@ static const char CHECKPOINT_MAGIC[] = "GSCHKPT";
 #define CP_HDR_KIND_OFF (CHECKPOINT_MAGIC_LEN + BUILD_ID_LEN)
 #define CP_HDR_LEN      (CP_HDR_KIND_OFF + 4 + 5 * 8 + 4 + 4)
 
-// The flag byte: the saver's annotation for whoever loads the file, never
-// machine state.  The machine was running when it was saved.
+// The flag byte.  The machine was running when it was saved: the saver's
+// annotation for whoever loads the file, not machine state.
 #define CP_FLAG_RUNNING 0x01u
+// The machine had switched itself off (system_power_off): its load leaves it off.
+#define CP_FLAG_POWERED_OFF 0x02u
 
 // An index entry: the part's name (NUL-padded), its offset and size in the
 // file, flags (none defined yet; a reader refuses any it does not know).
@@ -134,6 +136,7 @@ struct checkpoint {
     // The caller's annotation, not machine state: whether the machine was
     // running when the checkpoint was saved (the header's flag byte).
     bool was_running;
+    bool powered_off; // the machine was switched off (the same byte)
     // Write side, quick: the accumulation buffer (borrowed from
     // s_quick_write_buf; the header is laid down at its front at close).
     uint8_t *buf;
@@ -1288,15 +1291,17 @@ static bool read_index(checkpoint_t *cp, const char *filename) {
     cp_header_t hd;
     header_decode(h, &hd);
     uint64_t size = (uint64_t)fsize;
-    if (hd.kind > CHECKPOINT_KIND_CONSOLIDATED || (hd.flags & ~CP_FLAG_RUNNING) || hd.desc_off < CP_HDR_LEN ||
-        hd.desc_size > size - hd.desc_off || hd.files_off < hd.desc_off + hd.desc_size || hd.files_off > size ||
-        hd.files_size > size - hd.files_off || hd.index_off < hd.files_off + hd.files_size || hd.index_off > size ||
-        hd.index_count > CP_MAX_PARTS || (uint64_t)hd.index_count * CP_INDEX_ENTRY_LEN != size - hd.index_off) {
+    if (hd.kind > CHECKPOINT_KIND_CONSOLIDATED || (hd.flags & ~(CP_FLAG_RUNNING | CP_FLAG_POWERED_OFF)) ||
+        hd.desc_off < CP_HDR_LEN || hd.desc_size > size - hd.desc_off || hd.files_off < hd.desc_off + hd.desc_size ||
+        hd.files_off > size || hd.files_size > size - hd.files_off || hd.index_off < hd.files_off + hd.files_size ||
+        hd.index_off > size || hd.index_count > CP_MAX_PARTS ||
+        (uint64_t)hd.index_count * CP_INDEX_ENTRY_LEN != size - hd.index_off) {
         LOG(0, "Error: %s has a corrupt checkpoint header (sections out of order or outside the file)", filename);
         return false;
     }
     cp->kind = hd.kind == 0 ? CHECKPOINT_KIND_QUICK : CHECKPOINT_KIND_CONSOLIDATED;
     cp->was_running = (hd.flags & CP_FLAG_RUNNING) != 0;
+    cp->powered_off = (hd.flags & CP_FLAG_POWERED_OFF) != 0;
     cp->desc_off = hd.desc_off;
     cp->desc_size = hd.desc_size;
     cp->files_off = hd.files_off;
@@ -1475,6 +1480,15 @@ bool checkpoint_was_running(const checkpoint_t *checkpoint) {
     return checkpoint && checkpoint->was_running;
 }
 
+void checkpoint_set_powered_off(checkpoint_t *checkpoint, bool off) {
+    if (checkpoint)
+        checkpoint->powered_off = off;
+}
+
+bool checkpoint_powered_off(const checkpoint_t *checkpoint) {
+    return checkpoint && checkpoint->powered_off;
+}
+
 // Get the checkpoint kind (consolidated vs quick)
 checkpoint_kind_t checkpoint_get_kind(checkpoint_t *checkpoint) {
     if (!checkpoint)
@@ -1519,7 +1533,7 @@ static void finish_write(checkpoint_t *cp) {
     cp_part_finish(cp);
     cp_header_t hd = {
         .kind = cp->kind == CHECKPOINT_KIND_QUICK ? 0 : 1,
-        .flags = cp->was_running ? CP_FLAG_RUNNING : 0,
+        .flags = (uint8_t)((cp->was_running ? CP_FLAG_RUNNING : 0) | (cp->powered_off ? CP_FLAG_POWERED_OFF : 0)),
         .desc_off = cp->desc_off,
         .desc_size = cp->desc_size,
         .files_off = cp->files_off,

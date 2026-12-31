@@ -529,6 +529,8 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     scheduler_announce_speed(cfg->scheduler);
     event_emitf(GS_EVENT_STATE, "{\"event\":\"machine_booted\",\"model\":\"%s\",\"restored\":%s}",
                 cfg->machine->id ? cfg->machine->id : "", restored ? "true" : "false");
+    // On, or restored switched off: either way the page may have shown the other
+    event_emitf(GS_EVENT_STATE, "{\"event\":\"power\",\"state\":\"%s\"}", cfg->powered_off ? "off" : "on");
     platform_machine_attached();
     // Host-observed state is pulled now, from the new machine's objects: its
     // devices push only a run-time change, never from a constructor or a
@@ -774,6 +776,7 @@ static status_t checkpoint_save(const char *filename, checkpoint_kind_t kind, co
     // Whether it was running is the caller's annotation, not machine state.
     checkpoint_set_was_running(checkpoint,
                                global_emulator->scheduler && scheduler_is_running(global_emulator->scheduler));
+    checkpoint_set_powered_off(checkpoint, global_emulator->powered_off);
     write_description(global_emulator, checkpoint);
     machine_save_blocks(global_emulator, checkpoint);
 
@@ -1018,6 +1021,7 @@ int system_checkpoint_load(const char *filename) {
         return -EINVAL;
     }
     s_loaded_was_running = checkpoint_was_running(checkpoint);
+    new_config->powered_off = checkpoint_powered_off(checkpoint);
     checkpoint_close(checkpoint);
     LOG_CLASS_OBJ(checkpoint, NULL, 2, "Checkpoint restored from %s", filename);
 
