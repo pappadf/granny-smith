@@ -749,6 +749,7 @@ static value_t storage_bus_value(const hw_profile_t *p, const storage_bus_decl_t
     val_map_put(m, "bays", vl_finish(&bays));
     val_map_put(m, "accepts", vl_finish(&accepts));
     val_map_put(m, "startup", val_bool(b->startup_ok));
+    val_map_put(m, "mac_os_x", val_bool(b->mac_os_x_ok));
     val_map_put(m, "blank_disks", blank_disks_value(b));
     return val_map_finish(m);
 }

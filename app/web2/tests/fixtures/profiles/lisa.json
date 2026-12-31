@@ -102,6 +102,7 @@
         }
       ],
       "startup": true,
+      "mac_os_x": false,
       "blank_disks": [
         {
           "label": "5 MB ProFile (9728 blocks)",

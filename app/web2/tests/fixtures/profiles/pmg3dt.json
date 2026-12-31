@@ -220,6 +220,7 @@
         }
       ],
       "startup": true,
+      "mac_os_x": false,
       "blank_disks": [
         {
           "label": "20 MB (HD20SC)",
@@ -301,6 +302,7 @@
         }
       ],
       "startup": true,
+      "mac_os_x": true,
       "blank_disks": [
         {
           "label": "20 MB (HD20SC)",
@@ -382,6 +384,7 @@
         }
       ],
       "startup": true,
+      "mac_os_x": true,
       "blank_disks": [
         {
           "label": "20 MB (HD20SC)",

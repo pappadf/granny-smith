@@ -70,6 +70,7 @@ export interface StorageBus {
   bays: StorageBay[];
   accepts: Choice[]; // device types: hd, cd
   startup: boolean; // the startup record can name a device here
+  mac_os_x: boolean; // Mac OS X starts from a disk here
   // The blank hard disks its drives take: the files.* method that creates
   // one (with `arg`), and the new file's name stem and extension.
   blank_disks: BlankDisk[];
@@ -263,6 +264,7 @@ function normalise(r: Partial<MachineProfile>): MachineProfile {
       accepts: b.accepts ?? [],
       blank_disks: b.blank_disks ?? [],
       startup: b.startup === true,
+      mac_os_x: b.mac_os_x === true,
       external_connector: b.external_connector === true,
       card_slot: b.card_slot ?? undefined,
     })),

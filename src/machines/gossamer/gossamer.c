@@ -247,7 +247,8 @@ const ppc_family_t gossamer_family = {
 // CD-ROM drives, and every bus can hold the startup device: the ROM's ATA
 // Manager boots an installed ATA disk, and the Mac OS X 10.0 install CD boots
 // and installs from the secondary bus's master (Open Firmware's
-// ide@21000/@0).
+// ide@21000/@0).  Mac OS X starts from ATA only: Open Firmware's SCSI driver
+// cannot read a disk here.
 // The two ATA buses' paths, for the storage table and the bus lookup.
 #define GOS_ATA0_PATH "machine.board.grackle.heathrow.ata.channel[0]"
 #define GOS_ATA1_PATH "machine.board.grackle.heathrow.ata.channel[1]"
@@ -267,13 +268,15 @@ const storage_bus_decl_t gossamer_storage[] = {
      .kind = STORAGE_KIND_ATA,
      .units = 0x3u,
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD,
-     .startup_ok = true},
+     .startup_ok = true,
+     .mac_os_x_ok = true},
     {.path = GOS_ATA1_PATH,
      .label = "Secondary ATA bus",
      .kind = STORAGE_KIND_ATA,
      .units = 0x3u,
      .accepts = STORAGE_DEV_HD | STORAGE_DEV_CD,
-     .startup_ok = true},
+     .startup_ok = true,
+     .mac_os_x_ok = true},
     {0},
 };
 

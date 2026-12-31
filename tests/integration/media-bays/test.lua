@@ -28,6 +28,10 @@ assert(machine.board.pci_bridge[0].scsi[0].bus.device[0].model ~= "", "a CD-ROM 
 assert(catalog.profile("lisa").storage[1].path == "machine.disk", "the Lisa's disk is the ProFile port's one bay")
 assert(catalog.profile("plus").floppies[2].path == "machine.floppy.drive[1]", "a floppy position is its drive's path")
 assert(#catalog.profile("lisa").storage == 1, "no phantom SCSI bus on the Lisa")
+-- Mac OS X starts from the G3's ATA buses, not from its SCSI bus.
+for _, b in ipairs(catalog.profile("pmg3dt").storage) do
+    assert(b.mac_os_x == (b.kind == "ata"), F"pmg3dt ${b.label}: mac_os_x")
+end
 assert(catalog.default_config("plus").storage[2].type == "cd", "the Plus has an external CD-ROM drive")
 
 -- A bus's attach_hd puts a disk at any ID: the second fast/wide channel's

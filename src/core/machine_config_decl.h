@@ -85,6 +85,8 @@ typedef struct storage_bus_decl {
     // The bus can name its devices in the family's startup-device record
     // (validation V9).  False: `startup` cannot point at a device here.
     bool startup_ok;
+    // Mac OS X starts from a disk on this bus.
+    bool mac_os_x_ok;
 } storage_bus_decl_t;
 
 // One default storage device: type at unit `unit` of the profile's storage
