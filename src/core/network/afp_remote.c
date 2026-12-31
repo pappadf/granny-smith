@@ -1177,6 +1177,51 @@ int afp_remote_volume_add(const char *server, const char *name, const char *uri,
     return slot;
 }
 
+// Publish again, with an empty cache, what `v` publishes.
+static int volume_republish(const char *server, const vol_t *v, char *err, size_t err_len) {
+    char name[sizeof v->name], root[sizeof v->root];
+    snprintf(name, sizeof name, "%s", v->name);
+    snprintf(root, sizeof root, "%s", v->root);
+    const remote_node_t *top = rnode_get(v->remote, "");
+    char *uri = gs_strdup(top ? top->uri : "");
+    if (!uri) {
+        snprintf(err, err_len, "out of memory");
+        return -ENOMEM;
+    }
+    // Withdrawn first: its catalog's files close and can be deleted
+    int rc = afp_remote_volume_remove(server, name, err, err_len);
+    if (rc == 0) {
+        rm_tree(root);
+        int slot = afp_remote_volume_add(server, name, uri, root, err, err_len);
+        rc = slot < 0 ? -EIO : 0;
+    }
+    free(uri);
+    return rc;
+}
+
+int afp_remote_cache_clear(char *err, size_t err_len) {
+    int max = atalk_afp_server_max();
+    for (int i = 0; i < max; i++) {
+        const afp_server_t *srv = afp_server_at(i);
+        for (int k = 0; srv && k < AFP_MAX_VOLUMES; k++)
+            if (srv->vols[k].in_use && srv->vols[k].remote && srv->vols[k].open_by.n) {
+                snprintf(err, err_len, "the Mac has '%s' mounted; put it in the Trash first", srv->vols[k].name);
+                return -EBUSY;
+            }
+    }
+    for (int i = 0; i < max; i++) {
+        const afp_server_t *srv = afp_server_at(i);
+        for (int k = 0; srv && k < AFP_MAX_VOLUMES; k++) {
+            if (!srv->vols[k].in_use || !srv->vols[k].remote)
+                continue;
+            int rc = volume_republish(atalk_afp_server_name(i), &srv->vols[k], err, err_len);
+            if (rc != 0)
+                return rc;
+        }
+    }
+    return 0;
+}
+
 uint64_t afp_remote_unpack_limit(void) {
     return s_unpack_limit;
 }

@@ -105,5 +105,7 @@ their resource forks, so an application can be dragged to the Mac's disk
 and run without expanding anything.
 
 What has been opened once stays in the browser's storage, in
-`/opfs/afp-remote`, and opens without the network after that; delete that
-folder in the **Filesystem** panel to free the space.
+`/opfs/afp-remote`, and opens without the network after that. To free the
+space, put the Archive's volumes in the Mac's Trash, then **Delete** that
+folder in the **Filesystem** panel: it is emptied, and what the Mac opens
+next is downloaded again.

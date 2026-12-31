@@ -115,6 +115,13 @@ export async function installRemoteAfp(): Promise<void> {
       if (r && typeof r === 'object') onRemoteRequest(r as Record<string, unknown>);
 }
 
+// Empty AFP_REMOTE_DIR: the core deletes what it cached there and publishes the
+// volumes anew.  Null, or why not (the Mac has one mounted).
+export async function clearRemoteCache(): Promise<string | null> {
+  const r = await gsEval('appletalk.remote.clear_cache');
+  return gsOk(r) ? null : gsErrorText(r);
+}
+
 // The core's `afp_remote_request` event (bus/emulator.ts routes it here).
 export function onRemoteRequest(d: Record<string, unknown>): void {
   const id = typeof d.id === 'number' ? d.id : Number(d.id);

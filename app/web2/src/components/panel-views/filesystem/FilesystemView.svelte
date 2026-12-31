@@ -5,6 +5,7 @@
   import RenameDialog from './RenameDialog.svelte';
   import ConfirmDialog from '@/components/dialogs/ConfirmDialog.svelte';
   import { opfs } from '@/bus/opfs';
+  import { clearRemoteCache } from '@/bus/remoteAfp';
   import { listDir, makeDir, uniquePath } from '@/bus/vfs';
   import { acceptFilesRaw } from '@/bus/upload';
   import {
@@ -46,6 +47,7 @@
     SCRATCH_DIR,
     UPLOAD_DIR,
     VROMS_DIR,
+    AFP_REMOTE_DIR,
   } from '@/lib/opfsPaths';
   import { showNotification } from '@/state/toasts.svelte';
   import { exportActionState, openExportDialog, probeExportSupport } from '@/recorder/mp4Export';
@@ -90,6 +92,8 @@
     UPLOAD_DIR,
     SCRATCH_DIR,
     '/opfs/shared',
+    '/opfs/recordings',
+    AFP_REMOTE_DIR,
   ]);
 
   // Whether `paths` may be renamed, moved or deleted (`verb`); when not, the
@@ -98,10 +102,20 @@
   // writing to that path, so a change under it made every later
   // checkpoint, Save State and Resume fail.
   async function refuseChange(paths: string[], verb: string): Promise<boolean> {
+    // The file server keeps open files in it, and an index of all the rest
+    if (paths.some((p) => p.startsWith(`${AFP_REMOTE_DIR}/`))) {
+      showNotification(
+        `Can't ${verb} what the Internet Archive server keeps. To free the space, delete '${AFP_REMOTE_DIR}' itself.`,
+        'warning',
+      );
+      return true;
+    }
     const folder = paths.find((p) => APP_FOLDERS.has(p));
     if (folder) {
       showNotification(
-        `Can't ${verb} '${folder}': the app keeps its files there. Its contents can be changed.`,
+        folder === AFP_REMOTE_DIR
+          ? `Can't ${verb} '${folder}': the app keeps its files there.`
+          : `Can't ${verb} '${folder}': the app keeps its files there. Its contents can be changed.`,
         'warning',
       );
       return true;
@@ -855,9 +869,22 @@
     else if (filesystem.selected.size === 1) void beginRename(path);
   }
 
+  // Whether `targets` is the Internet Archive server's cache folder, whose
+  // Delete empties it: the core does that, with its files closed.
+  function isRemoteCache(targets: string[][]): boolean {
+    return targets.length === 1 && targets[0][targets[0].length - 1] === AFP_REMOTE_DIR;
+  }
+
   // Open the styled confirmation; the actual delete runs on confirm.
   async function doDelete(targets: string[][]) {
     if (!targets.length) return;
+    if (isRemoteCache(targets)) {
+      confirmMessage =
+        "Empty 'afp-remote'? What the Mac opened from the Internet Archive is downloaded again when it is needed.";
+      pendingDelete = targets;
+      confirmOpen = true;
+      return;
+    }
     if (
       await refuseChange(
         targets.map((t) => t[t.length - 1]),
@@ -877,6 +904,14 @@
   async function performDelete(targets: string[][]) {
     confirmOpen = false;
     if (!targets.length) return;
+    if (isRemoteCache(targets)) {
+      const why = await clearRemoteCache();
+      clearFsSelection();
+      await refresh();
+      if (why) showNotification(`Could not empty 'afp-remote': ${why}`, 'error');
+      else showNotification("Emptied 'afp-remote'", 'info');
+      return;
+    }
     const label =
       targets.length === 1
         ? `'${targets[0][targets[0].length - 1].split('/').pop()}'`

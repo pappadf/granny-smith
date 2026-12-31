@@ -151,8 +151,11 @@ The cache is the volume's directory; remote bookkeeping lives under its
 | `req-<id>`, `unpack-<id>` | a request's result, or an unpacking, in progress |
 
 A folder listed or a file fetched once is served from the cache from then
-on, after a reload too, and with no network.  Removing the cache directory
-forgets it.
+on, after a reload too, and with no network.  `appletalk.remote.clear_cache`
+forgets it: each volume is withdrawn, which closes its catalog's files, its
+directory deleted, and the volume published again.  It is refused while the
+guest has one mounted.  Files deleted under the server instead leave volumes
+that take their folders for listed, and empty.
 
 ### 3.2 Who answers requests
 
@@ -207,6 +210,7 @@ appletalk.remote
   add_server(name), remove_server(name)
   volumes          ro  list    every remote volume: {server, name, uri, path}
   add_volume(server, name, uri, cache), remove_volume(server, name)
+  clear_cache()            empty every remote volume's cache (§3.1.4)
   requests         ro  list    pending requests: {id, op, uri, dest}
   complete(id, status, [message])
   unpack_limit     rw  uint    containers up to this many bytes are folders

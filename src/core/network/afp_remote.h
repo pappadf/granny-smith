@@ -65,6 +65,11 @@ bool afp_remote_request_at(int index, uint32_t *id, const char **op, const char 
 bool afp_remote_volume_at(int server, int slot, const char **name, const char **uri, const char **path);
 int afp_remote_volume_remove(const char *server, const char *name, char *err, size_t err_len);
 
+// Empty every remote volume's cache: each is withdrawn, its cache directory
+// deleted, and published again, to be filled in anew.  A negative errno with
+// `err`, and nothing changed, when the guest has one mounted.
+int afp_remote_cache_clear(char *err, size_t err_len);
+
 // The `appletalk.remote` subtree (afp_remote_object.c), under `appletalk`.
 struct object;
 void afp_remote_install_objects(struct object *parent);

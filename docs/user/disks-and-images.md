@@ -241,7 +241,9 @@ What you can do:
 - **Drop files** from your computer onto a folder to copy them in. Drag
   items within the panel to move them; drag them out of an image to copy.
 - The folders in the table above stay where they are: they cannot be
-  renamed, moved or deleted (what is in them can). Nor can an image the
+  renamed, moved or deleted (what is in them can). **Delete** on
+  `/opfs/afp-remote` empties it; what is in that one goes only together
+  ([Sharing files](sharing-files.md) §4). Nor can an image the
   running machine is using, or a folder holding one: eject it first.
 
 ## 6. Your stored images are never changed
