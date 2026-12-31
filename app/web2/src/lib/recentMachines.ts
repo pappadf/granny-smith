@@ -58,6 +58,44 @@ export function forgetRecent(list: readonly RecentMachine[], key: string): Recen
   return list.filter((e) => recentKey(e.config) !== key);
 }
 
+// `v` with every path that is `from`, or inside it, moved to `to`.
+function moveIn(v: unknown, from: string, to: string): unknown {
+  if (typeof v === 'string')
+    return v === from || v.startsWith(`${from}/`) ? to + v.slice(from.length) : v;
+  if (Array.isArray(v)) return v.map((x) => moveIn(x, from, to));
+  if (v && typeof v === 'object')
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, moveIn(x, from, to)]));
+  return v;
+}
+
+// The list after the file or folder `from` became `to`: the configurations
+// that use it name it there, and their label and detail show its new name.
+export function moveFileInRecent(
+  list: readonly RecentMachine[],
+  from: string,
+  to: string,
+): RecentMachine[] {
+  const [was, now] = [baseName(from), baseName(to)];
+  return list.map((e) => {
+    const config = moveIn(e.config, from, to) as MachineConfig;
+    if (recentKey(config) === recentKey(e.config)) return e;
+    const out: RecentMachine = {
+      ...e,
+      config,
+      label: e.label
+        .split(LABEL_SEPARATOR)
+        .map((p, i) => (i && p === was ? now : p))
+        .join(LABEL_SEPARATOR),
+    };
+    if (e.detail !== undefined)
+      out.detail = e.detail
+        .split('\n')
+        .map((l) => (l.endsWith(`: ${was}`) ? l.slice(0, -was.length) + now : l))
+        .join('\n');
+    return out;
+  });
+}
+
 // Whether every drive the entry names is named by its bay's path, as the
 // core's configuration document does.  An entry saved before that (media by
 // bus and unit, floppies by "fd0") names drives the boot no longer knows.

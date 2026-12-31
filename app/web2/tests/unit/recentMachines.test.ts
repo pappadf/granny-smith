@@ -10,6 +10,7 @@ import {
   recentLabel,
   recentDetail,
   configFromMounts,
+  moveFileInRecent,
   referencedFiles,
   type RecentMachine,
 } from '@/lib/recentMachines';
@@ -219,6 +220,25 @@ describe('recent machines', () => {
     expect(configFromMounts({ model: 'plus', rom: ROM }, {})).toEqual({ model: 'plus', rom: ROM });
     // A stored entry of it passes the format check.
     expect(parseRecent([entry(c)])).toHaveLength(1);
+  });
+
+  it('follows a renamed image and a renamed folder', () => {
+    const path = '/opfs/images/hd/a/old.img';
+    const e: RecentMachine = {
+      config: { model: 'plus', rom: ROM, media: [{ bay: 'machine.b', type: 'hd', path }] },
+      label: 'Macintosh Plus · 4 MB · old.img',
+      detail: 'Macintosh Plus · 4 MB\nHard disk 1: old.img',
+      lastUsed: 1,
+    };
+    const other = entry(iicx());
+    const [moved, same] = moveFileInRecent([e, other], path, '/opfs/images/hd/a/new.img');
+    expect(moved.config.media?.[0].path).toBe('/opfs/images/hd/a/new.img');
+    expect(moved.label).toBe('Macintosh Plus · 4 MB · new.img');
+    expect(moved.detail).toBe('Macintosh Plus · 4 MB\nHard disk 1: new.img');
+    expect(same).toBe(other);
+    const [inside] = moveFileInRecent([e], '/opfs/images/hd/a', '/opfs/images/hd/b');
+    expect(inside.config.media?.[0].path).toBe('/opfs/images/hd/b/old.img');
+    expect(inside.label).toBe(e.label);
   });
 
   it('formats relative times', () => {

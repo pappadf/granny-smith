@@ -2,7 +2,12 @@
 // Loaded from and mirrored to localStorage by state/persist.svelte.ts.
 
 import type { MachineConfig } from '@/bus/types';
-import { forgetRecent, pushRecent, type RecentMachine } from '@/lib/recentMachines';
+import {
+  forgetRecent,
+  moveFileInRecent,
+  pushRecent,
+  type RecentMachine,
+} from '@/lib/recentMachines';
 
 interface RecentState {
   entries: RecentMachine[];
@@ -25,4 +30,10 @@ export function addRecentMachine(config: MachineConfig, label: string, detail?: 
 // Drop one machine (the row's ×).
 export function forgetRecentMachine(key: string): void {
   recent.entries = forgetRecent(recent.entries, key);
+}
+
+// A stored file or folder was renamed or moved: the machines that use it
+// are started with it from where it is now.
+export function moveRecentFile(from: string, to: string): void {
+  recent.entries = moveFileInRecent(recent.entries, from, to);
 }

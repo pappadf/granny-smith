@@ -18,6 +18,7 @@ import {
 } from '@/lib/checkpointMeta';
 import { gsEval, gsErrorText, gsOk, isModuleReady } from './emulator';
 import { getDirAtPath } from '@/lib/opfsDir';
+import { moveRecentFile } from '@/state/recent.svelte';
 
 export interface OpfsBackend {
   list(dir: string): Promise<OpfsEntry[]>;
@@ -71,9 +72,15 @@ export const opfs: OpfsBackend = {
   readJson: (path) => backend.readJson(path),
   writeJson: (path, value) => backend.writeJson(path, value),
   readFile: (path) => backend.readFile(path),
-  move: (src, dst) => backend.move(src, dst),
+  move: async (src, dst) => {
+    await backend.move(src, dst);
+    moveRecentFile(src, dst);
+  },
   delete: (path) => backend.delete(path),
-  rename: (path, newName) => backend.rename(path, newName),
+  rename: async (path, newName) => {
+    await backend.rename(path, newName);
+    moveRecentFile(path, `${path.slice(0, path.lastIndexOf('/'))}/${newName}`);
+  },
   mkdirP: (path) => backend.mkdirP(path),
 };
 
