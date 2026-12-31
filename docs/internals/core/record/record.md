@@ -263,8 +263,8 @@ itself.
 - **Layout.** The EBML header (DocType `matroska`); a Segment whose size
   is written as unknown and patched at close; a 64-byte Void that close
   overwrites with a SeekHead (Info, Tracks, Cues); Info (TimestampScale
-  1 ms, the muxing and writing app, an 11-byte Void that close turns into
-  the Duration); Tracks — video `V_MS/VFW/FOURCC` with a
+  1 ms, the muxing and writing app, an 11-byte Void that the first
+  cluster turns into the Duration, updated with every one after it); Tracks — video `V_MS/VFW/FOURCC` with a
   `BITMAPINFOHEADER` CodecPrivate (FourCC `ZMBV`), `DefaultDuration` the
   frame period, pixel and display size; audio `A_FLAC` with CodecPrivate
   `fLaC` plus the STREAMINFO block, sampling frequency, channels, bit depth
@@ -284,7 +284,8 @@ itself.
   keyframe, is a second or more after the cluster's start, or follows 1 MB
   of cluster, or would need a relative timestamp the block's 16 bits
   cannot hold. Each cluster that opens on a video keyframe gets a cue. The
-  file is flushed after every cluster, so a crash loses at most the last.
+  file is flushed after every cluster, so a crash or a reload of the page
+  loses at most the last, and the file has its length.
 - **The reader** walks front to back and needs neither SeekHead nor Cues;
   a cluster or other element that runs past the end of the file ends the
   walk, and the file counts as cut. It handles the writer's subset, plus

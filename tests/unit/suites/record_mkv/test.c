@@ -379,16 +379,20 @@ TEST(mkv_never_closed) {
     mkv_reader_t *r = mkv_read_open(snap, &err);
     ASSERT_TRUE(r != NULL);
     ASSERT_TRUE(!mkv_read_sized(r));
-    ASSERT_TRUE(mkv_read_duration(r) == 0);
+    double duration = mkv_read_duration(r);
+    int64_t last = 0;
     mkv_packet_t p;
     int got = 0, rc, k = 0;
     while ((rc = mkv_read_packet(r, &p)) == 1) {
         got++;
+        last = p.timestamp > last ? p.timestamp : last;
         if (p.track == 1)
             ASSERT_TRUE(p.timestamp == ms_of((uint64_t)k++ * FRAME_NS));
     }
     ASSERT_EQ_INT(0, rc);
     ASSERT_TRUE(got > 200 && got < s_nsent);
+    // The Duration is that of the clusters written: up to the end of the last packet
+    ASSERT_TRUE(duration >= (double)last && duration < (double)last + 200);
     ASSERT_EQ_INT(0, (int)mkv_read_cues(r, NULL));
     mkv_read_close(r);
     ASSERT_EQ_INT(0, mux_close(m));
