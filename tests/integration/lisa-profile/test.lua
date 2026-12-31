@@ -32,6 +32,10 @@ assert(machine.via1.freq_factor == 10, "via1 not at the 2/5's CPU/10")
 assert(machine.via2.freq_factor == 10, "via2 not at the 2/5's CPU/10")
 assert(machine.cpu.pc == 0x00FE2DC6, "did not reach the boot-menu input wait")
 
+-- The ROM beeped on its way there: a square wave of the speaker's full
+-- amplitude (12,000) times the volume it sets, 2 of 7.
+assert(machine.sound.peak == 3429, F"the boot ROM's beep peaks at ${machine.sound.peak}, not 3429")
+
 -- Attach a blank in-memory ProFile (drives OCD/ low; the ROM now sees it connected).
 machine.disk.insert()
 assert(machine.disk.present == true, "ProFile should be attached")

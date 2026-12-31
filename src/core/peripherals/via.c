@@ -153,7 +153,7 @@ struct via {
     pulse_t sr_out;
 
     // CB2 in SR mode 4: each bit as it is shifted out (0 or 1), to the
-    // device clocked by CB1 (the Lisa's CVSD).
+    // device clocked by CB1 (the Lisa's speaker).
     pulse_t sr_cb2;
 
     // Port A as a strobed parallel port (the Lisa's ProFile): the device on
