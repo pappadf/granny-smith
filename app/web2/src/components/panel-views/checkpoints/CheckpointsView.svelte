@@ -117,14 +117,14 @@
   async function inUseElsewhere(row: CheckpointEntry, what: string): Promise<boolean> {
     if (row.saved || !(await heldByAnotherTab(row.dirName))) return false;
     showNotification(
-      `'${row.label}' is the machine running in another tab of this browser: ${what} it there, or close that tab first`,
+      `'${row.label}' is the machine running in another tab of this browser: ${what} there, or close that tab first`,
       'warning',
     );
     return true;
   }
 
   async function loadCheckpoint(row: CheckpointEntry) {
-    if (await inUseElsewhere(row, 'use')) return;
+    if (await inUseElsewhere(row, 'use it')) return;
     // The debug points belong to the machine a load replaces, so they go
     // with it: count them first, to say so afterwards.
     const dropped = await debugPointCounts();
