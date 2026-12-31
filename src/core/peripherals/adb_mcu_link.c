@@ -30,6 +30,16 @@
 // latency is under 1 ms (IIsi worst 969 us, Q900 435 us), 20x inside it.
 #define ADB_MCU_SEND_ABANDON_NS 20000000.0
 
+// The same bound for a packet nobody asked for, an auto-poll's data or the
+// 1-second tick.  The firmware holds TREQ until the host engages, and the
+// hand-offs above do not apply: only a driver that turned the source on gets
+// one.  Mac OS 8.1's LocalTalk driver sits at IPL 1 for the wire time of each
+// frame it sends (21 ms for 592 bytes); a packet withdrawn from under its
+// pending SR interrupt leaves the CudaMgr a session with TREQ high, and it
+// never serves the chip again.  So: longer than any masked stretch, a safety
+// net for a driver that is gone.
+#define ADB_MCU_UNSOLICITED_ABANDON_NS 1000000000.0
+
 // Delay before re-presenting a reaped or sync-aborted response: long enough
 // to clear the host's driver-install window (the TNT ROM enables its SR
 // interrupt ~5.7 ms after its sync; re-presenting inside that window would
@@ -62,15 +72,20 @@ int adb_mcu_put_seconds(uint8_t *tx, int n, uint32_t secs) {
 
 // === The transport ===========================================================
 
-void adb_mcu_send(adb_mcu_t *m) {
+// Send the packet in tx, giving up after `bound_ns` on a host that never
+// takes the attention byte; any transport progress cancels the watchdog.
+static void send_bounded(adb_mcu_t *m, double bound_ns) {
     m->represented = false; // a fresh presentation (the resend path re-flags)
     m->state = ADB_MCU_SENDING;
     m->tx_idx = 0;
     m->ops->present(m->chip);
-    // See ADB_MCU_SEND_ABANDON_NS; any transport progress cancels this.
     m->send_timeout_pending = true;
     remove_event(m->sched, m->ev_sendto);
-    scheduler_new_cpu_event(m->sched, m->ev_sendto, 0, 0, (uint64_t)ADB_MCU_SEND_ABANDON_NS);
+    scheduler_new_cpu_event(m->sched, m->ev_sendto, 0, 0, (uint64_t)bound_ns);
+}
+
+void adb_mcu_send(adb_mcu_t *m) {
+    send_bounded(m, ADB_MCU_SEND_ABANDON_NS);
 }
 
 void adb_mcu_send_progress(adb_mcu_t *m) {
@@ -316,7 +331,7 @@ bool adb_mcu_present_parked(adb_mcu_t *m) {
         return false;
     m->tx_len = adb_mcu_autopoll_take(&m->ap, m->tx);
     LOG_WITH_OBJ(m->log, m->object, 3, "sending the auto-poll packet (%d bytes)", m->tx_len);
-    adb_mcu_send(m);
+    send_bounded(m, ADB_MCU_UNSOLICITED_ABANDON_NS);
     return true;
 }
 
@@ -334,7 +349,7 @@ static void tick_event(void *source, uint64_t data) {
             m->tx[1] = ADB_MCU_PKT_TICK;
             m->tx_len = 2;
         }
-        adb_mcu_send(m);
+        send_bounded(m, ADB_MCU_UNSOLICITED_ABANDON_NS);
     }
     scheduler_new_cpu_event(m->sched, m->ev_tick, 0, 0, (uint64_t)ADB_MCU_TICK_NS);
 }

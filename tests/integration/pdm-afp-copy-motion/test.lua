@@ -12,8 +12,10 @@
 --      warps do not produce) every 2.5 M instructions, and Ticks must move
 --      between rounds.  A 6100 retires ~1 M instructions per tick, so a
 --      5 M round that gains fewer than 2 ticks is the Ticks freeze.
+--   5. Drag the copy back to the volume, replacing the original, with the
+--      same motion.
 --
--- Only the copy's completion is asserted, not a golden: the icon layout
+-- Only each copy's completion is asserted, not a golden: the icon layout
 -- of the copied file is the Finder's business, and the Extensions window
 -- the image leaves open makes the desktop a poor golden.
 
@@ -125,25 +127,49 @@ machine.input.mouse.click(false)
 machine.scheduler.run(5000000)
 
 -- --- 4. The copy, under real ADB mouse motion --------------------------------
--- Until every byte has been read, then 20 rounds more; Ticks must gain at
--- least 2 per 5 M-instruction round throughout.
-local round = 0
-local tail = 0
-while tail < 20 do
-    assert(round < 400, F"the copy did not complete within 400 motion rounds (${appletalk.afp.stats.bytes_read - bytes0} of ${payload_size} bytes read)")
-    local tb = machine.debug.mac.globals.read("Ticks")
-    machine.input.mouse.move(330, 360)
-    machine.scheduler.run(2500000)
-    machine.input.mouse.move(360, 380)
-    machine.scheduler.run(2500000)
-    local ta = machine.debug.mac.globals.read("Ticks")
-    assert(ta >= tb + 2, F"Ticks stalled at round ${round} (${tb:x} -> ${ta:x}) with ${appletalk.afp.stats.bytes_read - bytes0} of ${payload_size} bytes read -- the #124 freeze")
-    if appletalk.afp.stats.bytes_read - bytes0 >= payload_size then tail = tail + 1 end
-    round = round + 1
+-- Until every byte has been moved (`done` counts them), then 20 rounds more;
+-- Ticks must gain at least 2 per 5 M-instruction round throughout.
+local function under_motion(what, done)
+    local round, tail = 0, 0
+    while tail < 20 do
+        assert(round < 400, F"the ${what} did not complete within 400 motion rounds (${done()} of ${payload_size} bytes)")
+        local tb = machine.debug.mac.globals.read("Ticks")
+        machine.input.mouse.move(330, 360)
+        machine.scheduler.run(2500000)
+        machine.input.mouse.move(360, 380)
+        machine.scheduler.run(2500000)
+        local ta = machine.debug.mac.globals.read("Ticks")
+        assert(ta >= tb + 2, F"Ticks stalled at round ${round} of the ${what} (${tb:x} -> ${ta:x}) with ${done()} of ${payload_size} bytes moved")
+        if done() >= payload_size then tail = tail + 1 end
+        round = round + 1
+    end
+    echo(F"pdm-afp-copy-motion: ${what}, ${done()} bytes in ${round} motion rounds")
+    assert(appletalk.afp.stats.open_forks == 0, "the copy left a fork open")
+    assert(machine.debug.mac.globals.read("DSErrCode") == 0, "system error during the copy")
 end
-echo(F"pdm-afp-copy-motion: ${appletalk.afp.stats.bytes_read - bytes0} bytes read over ${appletalk.afp.stats.ok_by_command[\"FPRead\"]} FPReads in ${round} motion rounds")
-assert(appletalk.afp.stats.open_forks == 0, "the copy left a fork open")
-assert(machine.debug.mac.globals.read("DSErrCode") == 0, "system error during the copy")
+under_motion("copy from the share", function() return appletalk.afp.stats.bytes_read - bytes0 end)
+
+-- --- 5. The other way: the copy goes back to the share -----------------------
+-- Drag it from the desktop into the open Shared window and replace the
+-- original.  The driver masks VIA1 for the wire time of every frame it
+-- sends, so the mouse's packets wait for the host again and again.
+machine.scheduler.run(100000000)
+local wrote0 = appletalk.afp.stats.bytes_written
+machine.input.mouse.move(588, 172, "global")
+machine.scheduler.run(20000000)
+machine.input.mouse.click(true)
+machine.scheduler.run(5000000)
+machine.input.mouse.move(450, 190, "global")
+machine.scheduler.run(5000000)
+machine.input.mouse.move(300, 200, "global")
+machine.scheduler.run(5000000)
+machine.input.mouse.move(250, 190, "global")
+machine.scheduler.run(20000000)
+machine.input.mouse.click(false)
+machine.scheduler.run(150000000)
+machine.input.keyboard.press(0x24)
+machine.scheduler.run(5000000)
+under_motion("copy to the share", function() return appletalk.afp.stats.bytes_written - wrote0 end)
 mac.report_row("8.1", "ariel", "afp-copy adb-motion")
 mac.report_perf("pdm-afp-copy-motion/copy", machine.scheduler.instr_count)
 

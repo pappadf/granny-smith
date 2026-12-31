@@ -104,6 +104,13 @@ static const uint8_t cuda_rejected_cmds[] = {0x04, 0x05, 0x06, 0x0F, 0x15, 0x17,
 // CudaInit waits for TREQ HIGH here with a 10 ms timeout, so a few
 // microseconds of latency is invisible to it.
 #define CUDA_SYNC_TREQ_NS 8000.0
+// How long Cuda leaves the link alone after an idle acknowledge before it
+// presents a waiting packet.  The CudaMgr spins for that byte's SR interrupt
+// at the end of its handler; an attention byte clocked on its heels lands in
+// the same interrupt, is read as the acknowledge, and both sides then wait
+// for each other.  A packet waits like that when the host was masked for
+// longer than a poll period: Mac OS 8.1 sending a LocalTalk frame.
+#define CUDA_IDLE_GAP_NS 500000.0
 // How long after a RESET SYSTEM command the reset line is asserted.  A real
 // Cuda takes milliseconds; what matters here is only that it is not zero,
 // so the guest instruction that asked for it has retired first (see
@@ -128,13 +135,14 @@ struct cuda {
     uint8_t onesec_mode; // Wr1SecMode value; 3 = Mode3Clock (tick carries RTC)
     // TREQ negation owed at the end of a sync cycle (see CUDA_SYNC_TREQ_NS).
     bool treq_release_pending;
+    bool idle_gap; // an idle acknowledge just went out (see CUDA_IDLE_GAP_NS)
 
     // --- connections and pointers (not checkpointed) ---
     // To the host's VIA1: TREQ on PB3 (a computed line: treq_high) and each
     // byte clocked into its shift register.
     line_t treq;
     pulse_t sr_out;
-    sched_event_t ev_push, ev_reset, ev_treqrel; // its own event types (scheduler handles)
+    sched_event_t ev_push, ev_reset, ev_treqrel, ev_gap; // its own event types (scheduler handles)
     // The I2C bus behind $22/$25 (cuda_connect_i2c): a slave it does not
     // answer for gets the error packet a real Cuda returns for a NAK.
     cuda_i2c_ops_t i2c;
@@ -216,9 +224,21 @@ static void cuda_push_event(void *source, uint64_t data) {
         cuda_set_treq(cuda, true); // the last response byte carries TREQ negated
     cuda->push_last = false;
     pulse_fire(&cuda->sr_out, cuda->push_byte);
-    // The idle acknowledge has gone out: the link to the host is free.
-    if (cuda->mcu.state == ADB_MCU_IDLE)
-        adb_mcu_service(&cuda->mcu);
+    // The idle acknowledge has gone out: the link to the host is free once
+    // the host has had time to read it.
+    if (cuda->mcu.state == ADB_MCU_IDLE) {
+        cuda->idle_gap = true;
+        remove_event(cuda->mcu.sched, cuda->ev_gap);
+        scheduler_new_cpu_event(cuda->mcu.sched, cuda->ev_gap, 0, 0, (uint64_t)CUDA_IDLE_GAP_NS);
+    }
+}
+
+// The gap after an idle acknowledge is over: a waiting packet goes out.
+static void cuda_gap_event(void *source, uint64_t data) {
+    (void)data;
+    cuda_t *cuda = (cuda_t *)source;
+    cuda->idle_gap = false;
+    adb_mcu_service(&cuda->mcu);
 }
 
 // Push the tx_buf byte at `idx`, raising TREQ with the last byte (the
@@ -668,9 +688,9 @@ void cuda_via1_pb_input(cuda_t *cuda, uint8_t port_b) {
 static bool cuda_bus_idle(cuda_t *cuda) {
     // Only initiate unsolicited traffic when both we and the host are idle
     // AND the previous transaction's idle acknowledge has actually been
-    // clocked out.  A pending push means CudaMgr's @waitIdleAck is still
-    // spinning on that byte; cuda_begin_send() cancels it, so the host would
-    // consume our attention byte as the acknowledge, finish the old
+    // clocked out and read (CUDA_IDLE_GAP_NS).  A pending push means CudaMgr's
+    // @waitIdleAck is still spinning on that byte; cuda_present() cancels it,
+    // so the host would consume our attention byte as the acknowledge, finish the old
     // transaction and go idle — while we sit in ADB_MCU_SENDING with TREQ
     // asserted, waiting for a TIP that never comes.  Both sides then wait
     // for each other forever.
@@ -684,7 +704,7 @@ static bool cuda_bus_idle(cuda_t *cuda) {
     // Reaps that pile up are a symptom of something starving VIA1 service
     // (a DMA charging a frame's wire time twice, say); the 8.1 AFP copy runs
     // with zero packets reaped.
-    return cuda->mcu.state == ADB_MCU_IDLE && !cuda->push_pending && (cuda->last_pb & PB_TIP) != 0;
+    return cuda->mcu.state == ADB_MCU_IDLE && !cuda->push_pending && !cuda->idle_gap && (cuda->last_pb & PB_TIP) != 0;
 }
 
 // The deferred half of CMD_RESET (see there): assert the system reset line
@@ -729,6 +749,7 @@ cuda_t *cuda_init(struct adb *adb, struct scheduler *sched, bool mode3_clock) {
         cuda->ev_push = scheduler_new_event_type(sched, cuda, "push", &cuda_push_event);
         cuda->ev_reset = scheduler_new_event_type(sched, cuda, "reset", &cuda_reset_event);
         cuda->ev_treqrel = scheduler_new_event_type(sched, cuda, "treqrel", &cuda_treq_release_event);
+        cuda->ev_gap = scheduler_new_event_type(sched, cuda, "gap", &cuda_gap_event);
     }
 
     LOG(2, "Cuda init (firmware 2.37 unless cuda_set_firmware_240 follows)");
@@ -751,8 +772,10 @@ void cuda_host_power_cycle(cuda_t *cuda) {
     remove_event(cuda->mcu.sched, cuda->ev_push);
     remove_event(cuda->mcu.sched, cuda->ev_reset);
     remove_event(cuda->mcu.sched, cuda->ev_treqrel);
+    remove_event(cuda->mcu.sched, cuda->ev_gap);
     adb_mcu_host_power_cycle(&cuda->mcu);
     cuda->push_pending = false;
+    cuda->idle_gap = false;
     cuda->treq_release_pending = false;
     cuda->onesec_mode = 0;
     cuda->last_pb = PB_TIP | PB_BYTEACK; // host idle state
@@ -820,6 +843,7 @@ OBJECT_LIFE_SAVE_LOAD(cuda_life, cuda_t, cuda_checkpoint, cuda_load, .power_on =
 // are the engine's, adb_mcu_link.h)
 static const event_decl_t cuda_events[] = {
     {"adb_talk", true },
+    {"gap",      true },
     {"push",     true },
     {"resend",   true },
     {"reset",    true },
