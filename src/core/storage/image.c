@@ -1560,6 +1560,44 @@ static bool export_prepare_dc42(image_export_t *e, const image_t *image, char *e
     return true;
 }
 
+// Whether `name` ends in one of `exts` (NULL-terminated).
+static bool name_has_ext(const char *name, const char *const *exts) {
+    for (; *exts; exts++)
+        if (path_has_ext(name, *exts))
+            return true;
+    return false;
+}
+
+void image_export_name(const image_t *image, char *out, size_t cap) {
+    static const char *const flat[] = {".img", ".dsk", ".hda", ".hfv", ".iso", ".toast", ".cdr", ".raw", ".dmg", NULL};
+    static const char *const diskcopy[] = {".dc42", ".diskcopy", ".image", NULL};
+    static const char *const wrappers[] = {".gz",  ".bin",   ".hqx",  ".sit",      ".sea",  ".zip",
+                                           ".smi", ".qcow2", ".dc42", ".diskcopy", ".moof", NULL};
+    out[0] = '\0';
+    if (!image)
+        return;
+    const char *path = image->filename ? image->filename : "";
+    const char *slash = strrchr(path, '/');
+    snprintf(out, cap, "%s", slash ? slash + 1 : path);
+    if (!*out)
+        snprintf(out, cap, "disk");
+    image_layout_t layout = image->units_in_file ? IMAGE_LAYOUT_NONE : image_layout_of_size(image->raw_size);
+    bool gcr = layout == IMAGE_LAYOUT_GCR400 || layout == IMAGE_LAYOUT_GCR800;
+    if (layout != IMAGE_LAYOUT_NONE && (name_has_ext(out, diskcopy) || (gcr && path_has_ext(out, ".moof"))))
+        return;
+    bool tagged = layout != IMAGE_LAYOUT_NONE && image->file_tag_bytes;
+    while (name_has_ext(out, wrappers) && strrchr(out, '.') != out)
+        *strrchr(out, '.') = '\0';
+    bool named = name_has_ext(out, flat) || path_has_ext(out, ".image");
+    if (named && !tagged && !(image->units_in_file && path_has_ext(out, ".dmg")))
+        return;
+    if (named && strrchr(out, '.') != out)
+        *strrchr(out, '.') = '\0';
+    const char *ext = tagged ? ".dc42" : layout != IMAGE_LAYOUT_NONE || image->units_in_file ? ".img" : ".dmg";
+    size_t len = strlen(out);
+    snprintf(out + len, cap - len, "%s", ext);
+}
+
 image_export_t *image_export_begin(image_t *image, const char *dest_path, char *err, size_t err_cap) {
     if (err && err_cap)
         err[0] = '\0';

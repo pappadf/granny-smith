@@ -217,6 +217,7 @@ images: an image exists only as the child of a bay.
 |---|---|---|
 | `kind` | enum | `floppy` · `hd` · `cd` · `profile` |
 | `source` | string | the path the image was opened from; `""` for a blank one |
+| `export_name` | string | the file name for an export: the source's, its ending changed where the export would not write what it says (`image_export_name`) |
 | `encoding` | string | wrapper layers: `raw`, `dc42`, `bin+ndif`, `moof+dc42`… |
 | `size` | uint | data bytes = `sectors × 512` (tags excluded) |
 | `sectors` | uint | 512-byte sectors |

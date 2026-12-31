@@ -21,7 +21,7 @@ vi.mock('@/bus/xfer', async (importOriginal) => ({
   },
 }));
 
-const { saveFiles, saveRawImage, liveFileName } = await import('@/bus/saveAttached');
+const { saveFiles, saveRawImage } = await import('@/bus/saveAttached');
 const { setOpfsBackend } = await import('@/bus/opfs');
 const { images } = await import('@/state/images.svelte');
 const { SCRATCH_DIR } = await import('@/lib/opfsPaths');
@@ -45,15 +45,14 @@ beforeEach(() => {
   images.mounted = { [HD]: { kind: 'hd', bay: BAY, drive: 0 } };
   bridge
     .reply('find', findReply({}))
-    .reply(`${BAY}.image.kind`, 'hd')
-    .reply(`${BAY}.image.encoding`, 'udif')
+    .reply(`${BAY}.image.export_name`, 'My Disk.dmg')
     .reply(`${BAY}.image.export`, true)
     .reply('files.udif_info', { bytes: 1024 })
     .reply('files.rm', true);
 });
 
 describe('saving a disk that is in a drive', () => {
-  it('saves its export under its own name, and any other file as stored', async () => {
+  it('saves its export under the name the core gives it, and any other file as stored', async () => {
     const r = await saveFiles([HD, '/opfs/images/hd/hd1.img']);
     expect(r).toMatchObject({ failures: [], live: ['My Disk.dmg'] });
     expect(exports()).toHaveLength(1);
@@ -84,21 +83,5 @@ describe('saving a disk that is in a drive', () => {
     expect((await saveRawImage(HD)).live).toBeUndefined();
     expect(new Set(rawReads)).toEqual(new Set([HD]));
     expect(exports()).toEqual([]);
-  });
-});
-
-describe('the name a disk is saved under', () => {
-  it.each([
-    ['HD.dmg', 'hd', 'udif', 'HD.dmg'],
-    ['HD.hda', 'hd', 'raw', 'HD.hda'],
-    ['HD', 'hd', 'raw', 'HD.dmg'],
-    ['SDK.img.bin', 'hd', 'bin+ndif', 'SDK.img'],
-    ['Tools.dsk', 'floppy', 'raw', 'Tools.dsk'],
-    ['Tools.dsk', 'floppy', 'dc42', 'Tools.dc42'], // keeps its tags
-    ['Tools.image', 'floppy', 'dc42', 'Tools.image'],
-    ['Game.moof', 'floppy', 'moof+dc42', 'Game.moof'],
-    ['Office.dc42', 'profile', 'dc42', 'Office.img'],
-  ])('%s (%s, %s): %s', (name, kind, encoding, want) => {
-    expect(liveFileName(name, { kind, encoding })).toBe(want);
   });
 });

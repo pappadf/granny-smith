@@ -14,6 +14,7 @@ local b = machine.attach_hd(F"${vars.WORK_DIR}/pro.img")
 assert(tostring(b) == "machine.disk", F"attach_hd on a Lisa uses the ProFile: ${b}")
 assert(machine.disk.present, "and it is attached")
 assert(machine.disk.image.source == F"${vars.WORK_DIR}/pro.img", "and the image in it")
+assert(machine.disk.image.export_name == "pro.img", "a ProFile exports as its raw blocks")
 
 -- An eject hands the image back: it is closed and leaves its bay.  The
 -- diskette's does the same (the Lisa FDC does not keep it open for a

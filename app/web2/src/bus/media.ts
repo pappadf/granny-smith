@@ -505,12 +505,9 @@ export async function writableBays(): Promise<Map<string, string>> {
   );
 }
 
-// What the disk image at object path `target` is: the kind of drive it is in
-// and its wrapper layers ("dc42", "bin+ndif", ...).
-export async function imageForm(target: string): Promise<{ kind: string; encoding: string }> {
-  const text = (r: unknown) => (typeof r === 'string' ? r : '');
-  return {
-    kind: text(await gsEval(`${target}.kind`)),
-    encoding: text(await gsEval(`${target}.encoding`)),
-  };
+// The file name for an export of the image at object path `target`, which
+// says what the export writes (`<image>.export_name`).
+export async function imageExportName(target: string): Promise<string> {
+  const r = await gsEval(`${target}.export_name`);
+  return typeof r === 'string' ? r : '';
 }

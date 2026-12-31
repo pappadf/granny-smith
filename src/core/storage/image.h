@@ -355,6 +355,12 @@ int image_create_zeros(const char *filename, uint64_t bytes);
 // failure.
 int image_export_to(image_t *image, const char *dest_path);
 
+// The file name for an export of `image` that says what the export writes:
+// its source file's own, unless that names a wrapper the export does not
+// write (BinHex, gzip), a format this medium cannot have, or one that would
+// lose the tags a DiskCopy floppy carries.  "" without an image.
+void image_export_name(const image_t *image, char *out, size_t cap);
+
 // image_export_to with a codec for a .dmg destination: "zlib" (UDZO, the
 // default; NULL or "" mean it too) or "xz" (ULMO, 14-16% smaller, slower to
 // read; udif_writer.h).  A codec other than zlib for any other destination

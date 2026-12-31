@@ -22,7 +22,7 @@ import { askText } from '@/state/dialogs.svelte';
 import { showNotification } from '@/state/toasts.svelte';
 import { gsErrorText, isGsError } from './emulator';
 import { downloadFiles, downloadRawImage, type ProgressFn } from './fsOps';
-import { exportImage, imageFileName, imageForm, writableBays } from './media';
+import { exportImage, imageExportName, imageFileName, writableBays } from './media';
 import { opfs } from './opfs';
 import { rmPath } from './vfs';
 import { saveBlob } from '@/lib/saveBlob';
@@ -68,24 +68,6 @@ export async function saveAttachedImage(target: string): Promise<void> {
   showNotification(`Exported ${name} (also kept at ${dest})`, 'info');
 }
 
-// The names an export writes as what they say (image.c, image_export_begin).
-const EXPORT_NAME = /\.(dmg|img|image|dsk|hda|hfv|iso|toast|cdr|raw|dc42|diskcopy|moof)$/i;
-const DISKCOPY_NAME = /\.(dc42|diskcopy|image)$/i;
-
-// The file name for the disk stored as `name`, saved with its changes: its
-// own, unless the export cannot write what that name says (a BinHex or gzip
-// wrapper), or would lose a DiskCopy floppy's tags, which a Lisa needs.
-export function liveFileName(name: string, form: { kind: string; encoding: string }): string {
-  const stem = name.replace(/(\.(gz|bin|hqx|sit|sea|zip|smi|qcow2|dc42|diskcopy|moof))+$/i, '');
-  const floppy = form.kind === 'floppy';
-  // A ProFile is written as its raw blocks
-  if (form.kind === 'profile') return `${stem.replace(EXPORT_NAME, '')}.img`;
-  if (floppy && form.encoding.split('+').at(-1) === 'dc42' && !form.encoding.includes('moof'))
-    return DISKCOPY_NAME.test(name) ? name : `${stem.replace(EXPORT_NAME, '')}.dc42`;
-  if (EXPORT_NAME.test(name)) return name;
-  return EXPORT_NAME.test(stem) ? stem : `${stem}${floppy ? '.img' : '.dmg'}`;
-}
-
 // How long the exported copy stays for the browser to read after the click.
 const KEEP_EXPORT_MS = 5 * 60_000;
 
@@ -102,13 +84,14 @@ async function exportToScratch(
   throw new Error(isGsError(ok) ? gsErrorText(ok) : 'the disk could not be exported');
 }
 
-// Save the disk in `bay`, stored as `name`, as it is now.
+// Save the disk in `bay`, stored as `name`, as it is now, under the name the
+// core gives its export.
 async function saveLive(
   bay: string,
   name: string,
   onProgress?: (done: number, total: number) => void,
 ): Promise<void> {
-  const as = liveFileName(name, await imageForm(`${bay}.image`));
+  const as = (await imageExportName(`${bay}.image`)) || name;
   const from = await exportToScratch(bay, as, onProgress);
   setTimeout(() => void rmPath(from), KEEP_EXPORT_MS);
   if (!saveBlob(await opfs.readFile(from), as)) throw new Error(`cannot save ${as}`);
