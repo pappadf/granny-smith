@@ -122,13 +122,17 @@ would.
 | Macintosh IIci | `iici` | 8 MB; 1–128 MB | built-in (13″ RGB or 15″ Portrait) | internal + optional external | NuBus 4–6 |
 | Macintosh IIsi | `iisi` | 9 MB; 1, 2, 3, 5, 9, 17, 65 MB | built-in (13″, 15″ Portrait, 12″ RGB) | internal + optional external | — |
 | Macintosh IIfx | `iifx` | 8 MB; 4–128 MB | Display Card 8•24 in slot 1 | two internal 1.4 MB | NuBus 1–6 |
-| Macintosh LC III (Performa 450) | `lciii` | 8 MB; 4, 5, 6, 8, 12, 20, 36 MB | built-in (13″ RGB 640×480 or 12″ RGB 512×384, up to 256 colours) | one internal 1.4 MB | — (PDS empty) |
-| Macintosh LC III+ (Performa 460–467) | `lciiip` | 8 MB; 4, 5, 6, 8, 12, 20, 36 MB | built-in (13″ RGB 640×480 or 12″ RGB 512×384, up to 256 colours) | one internal 1.4 MB | — (PDS empty) |
+| Macintosh LC III (Performa 450) | `lciii` | 8 MB; 4, 5, 6, 8, 12, 20, 36 MB | built-in, 512 or 768 KB VRAM (13″ RGB or VGA 640×480, 12″ RGB 512×384, 15″ Portrait 640×870, 16″ Color 832×624) | one internal 1.4 MB | — (PDS empty) |
+| Macintosh LC III+ (Performa 460–467) | `lciiip` | 8 MB; 4, 5, 6, 8, 12, 20, 36 MB | built-in, 512 or 768 KB VRAM (13″ RGB or VGA 640×480, 12″ RGB 512×384, 15″ Portrait 640×870, 16″ Color 832×624) | one internal 1.4 MB | — (PDS empty) |
 | Macintosh LC | `lc` | 10 MB; 2, 4, 6, 10 MB | built-in (13″ RGB 640×480 up to 16 colours, or 12″ RGB 512×384 up to 256) | one internal 1.4 MB | — (PDS empty) |
 | Macintosh LC II (Performa 400–430) | `lcii` | 10 MB; 4, 6, 8, 10 MB | built-in (13″ RGB 640×480 up to 16 colours, or 12″ RGB 512×384 up to 256) | one internal 1.4 MB | — (PDS empty) |
 
 All have SCSI with a hard disk at ID 0 and a CD-ROM drive at ID 3 by
 default. The NuBus cards you can add are listed in §8.
+
+The LC III and LC III+ have a **VRAM** option: 512 KB, as they shipped, or
+768 KB, which 640×480 in thousands of colours and the 15″ Portrait in 256
+colours need.
 
 The 7500, 7600, 8500 and 8600 have an extra option, **vram**: the built-in
 video's memory, 4 MB (millions of colours on a 21″ monitor, the default) or
