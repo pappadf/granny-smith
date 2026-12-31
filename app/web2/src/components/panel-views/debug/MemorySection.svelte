@@ -110,7 +110,7 @@
   });
 
   function rowLogicalLabel(rowIndex: number): string {
-    const a = ((debug.memoryAddress + rowIndex * 16) >>> 0) & 0xffffffff;
+    const a = (debug.memoryAddress + rowIndex * 16) >>> 0;
     if (machine.mmuEnabled && debug.memoryMode === 'logical') return addrLabel(a, xl[a]);
     return `$${fmtHex32(a)}`;
   }
