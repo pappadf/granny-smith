@@ -310,6 +310,42 @@
     });
   });
 
+  // Folders also change without this view being told: the Mac writes to Shared,
+  // a recording or an MP4 is finished, another tab adds a file.  While the
+  // view is up, the open folders are looked at every so often and one whose
+  // names changed is listed again.
+  const WATCH_MS = 2000;
+  // The names last seen in each folder, by its pathKey
+  const seenNames: Record<string, string> = {};
+  const namesOf = (names: string[]) => names.sort().join('/');
+  async function watchFolders(): Promise<void> {
+    if (document.hidden || draggedPaths) return;
+    let changed = false;
+    for (const [k, listed] of Object.entries(childrenCache)) {
+      const dir = pathKeyToArray(k).pop() ?? '';
+      if (!filesystem.expanded[k] || listViaVfs(dir)) continue;
+      const names = namesOf(entriesToNodes(await opfs.list(dir)).map((n) => n.label));
+      const before = seenNames[k] ?? namesOf(listed.map((n) => n.label));
+      seenNames[k] = names;
+      // Listed anew by someone else meanwhile: nothing left to do
+      if (names === before || childrenCache[k] !== listed) continue;
+      delete childrenCache[k];
+      changed = true;
+    }
+    if (changed) treeKey++;
+  }
+  onMount(() => {
+    let timer = 0;
+    const next = () => {
+      timer = window.setTimeout(() => void watchFolders().finally(() => timer && next()), WATCH_MS);
+    };
+    next();
+    return () => {
+      clearTimeout(timer);
+      timer = 0;
+    };
+  });
+
   // An upload elsewhere (the Welcome page, the New Machine dialog, the Images
   // tab) changes /opfs/images/ behind this tree's cache and bumps
   // images.revision.  Drop the cached listings under /opfs/images and remount,

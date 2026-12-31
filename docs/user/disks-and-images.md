@@ -205,6 +205,8 @@ What you can do:
   changing the disk, a folder can briefly fail to open; try again a moment
   later. Replacing the disk's file itself (copying another file over it) is
   refused until the machine lets go of it.
+- An open folder follows what is added or removed elsewhere (the Mac writing
+  to Shared, a finished recording, another browser tab) within a few seconds.
 - **Right-click** an item: **Rename**, **Save to computer…** (several
   selected: **Save files…**), **Export as raw image…**, **Unpack** (extract
   an archive or a disk's files into a folder next to it), **Delete**. The

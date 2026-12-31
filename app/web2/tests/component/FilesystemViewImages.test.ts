@@ -39,6 +39,7 @@ import { setOpfsBackend } from '@/bus/opfs';
 import { MockOpfs } from '../helpers/mockOpfs';
 import type { OpfsEntry } from '@/bus/types';
 import { filesystem, setFsExpanded, clearFsSelection } from '@/state/filesystem.svelte';
+import { pathKey } from '@/lib/treePath';
 import { tick } from 'svelte';
 import { closeContextMenu } from '@/components/common/ContextMenu.svelte';
 import { images } from '@/state/images.svelte';
@@ -483,6 +484,22 @@ describe('FilesystemView — disk-image descent', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(document.body.textContent).not.toContain("This can't be undone");
     expect(backend.deleteCalls).toEqual([]);
+  });
+});
+
+describe('FilesystemView — files added elsewhere', () => {
+  it('shows a file another writer put in an open folder', async () => {
+    let added = false;
+    const list = backend.list.bind(backend);
+    backend.list = async (dir) =>
+      added && dir === '/opfs/extracted'
+        ? [{ name: 'New.txt', path: '/opfs/extracted/New.txt', kind: 'file' }]
+        : list(dir);
+    filesystem.expanded = { '/opfs': true, [pathKey(['/opfs', '/opfs/extracted'])]: true };
+    const { container } = render(FilesystemView);
+    await waitFor(() => expect(labels(container)).toContain('extracted'));
+    added = true;
+    await waitFor(() => expect(labels(container)).toContain('New.txt'), { timeout: 5000 });
   });
 });
 
