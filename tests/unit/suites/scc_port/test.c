@@ -489,6 +489,7 @@ TEST(test_line_send_follows_brg_rate) {
 // ============================================================
 
 #define CH_B_DATA  4
+#define RR0_ABORT  0x80
 #define RR0_TX_EOM 0x40
 #define RR1_EOF    0x80
 #define RR3_B_EXT  0x01
@@ -586,6 +587,40 @@ TEST(test_end_of_frame_survives_the_crc_reads) {
     scc_wr(scc, CH_B_CTL, 0x30); // Error Reset
     ASSERT_TRUE(!g_irq);
     ASSERT_TRUE(!(rd(scc, CH_A_CTL, 3) & RR3_B_RX));
+    scc_delete(scc);
+}
+
+// The sender's abort sequence follows a frame's end: the receiver is back in
+// hunt (the line is free) though the driver left the last CRC byte unread,
+// and Break/Abort interrupts at its begin and end when WR15 enables it.  The
+// System 7 .MPP waits for this before it transmits.
+TEST(test_abort_after_a_frame_frees_the_line) {
+    static int fake_scheduler;
+    scc_t *scc = make_sdlc((struct scheduler *)&fake_scheduler);
+    wr(scc, CH_B_CTL, 6, 0x01); // node 1
+    wr(scc, CH_B_CTL, 15, 0x88); // Break/Abort and DCD IE
+    wr(scc, CH_B_CTL, 1, 0x09); // Rx on first character or special condition, External/Status
+    wr(scc, CH_B_CTL, 3, 0xDD); // 8 bits, hunt, Rx CRC, address search, Rx enable
+    uint8_t cts[] = {0x01, 0x02, 0x85};
+    ASSERT_EQ_INT(scc_sdlc_send(scc, cts, sizeof cts), 0);
+    int before = g_ev.count;
+    for (int i = 0; i < 4; i++)
+        scc_rd(scc, CH_B_DATA); // the frame and its end-of-frame character
+    ASSERT_EQ_INT(g_ev.count, before + 1);
+    scc_wr(scc, CH_B_CTL, 0x30); // Error Reset
+    ASSERT_TRUE(!(rd(scc, CH_B_CTL, 0) & (RR0_ABORT | RR0_SYNC)));
+    ASSERT_TRUE(!g_irq);
+
+    g_ev.cb(g_ev.src, g_ev.data); // seven ones on the line
+    ASSERT_EQ_INT((int)(rd(scc, CH_B_CTL, 0) & (RR0_ABORT | RR0_SYNC)), RR0_ABORT | RR0_SYNC);
+    ASSERT_TRUE(rd(scc, CH_A_CTL, 3) & RR3_B_EXT);
+    ASSERT_TRUE(g_irq);
+    scc_wr(scc, CH_B_CTL, 0x10); // Reset Ext/Status Interrupts
+    ASSERT_TRUE(!g_irq);
+    g_ev.cb(g_ev.src, g_ev.data); // the abort is over
+    ASSERT_EQ_INT((int)(rd(scc, CH_B_CTL, 0) & (RR0_ABORT | RR0_SYNC)), RR0_SYNC);
+    ASSERT_TRUE(g_irq);
+    ASSERT_EQ_INT(g_ev.count, before + 2);
     scc_delete(scc);
 }
 
@@ -750,6 +785,7 @@ TEST(test_register_images_and_status_high) {
 int main(void) {
     RUN(test_register_images_and_status_high);
     RUN(test_rx_mode2_ip_follows_fifo);
+    RUN(test_abort_after_a_frame_frees_the_line);
     RUN(test_sdlc_mode1_next_frame_interrupts_after_trailer);
     RUN(test_rx_mode2_one_char_per_interrupt);
     RUN(test_rx_mode3_plain_char_no_ip);
