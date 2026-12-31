@@ -197,7 +197,7 @@ describe('ConsoleView', () => {
       expect(e).not.toBeNull();
       return e as HTMLElement;
     });
-    expect(entry.querySelector(':scope > div')?.textContent).toBe(table);
+    expect(entry.querySelector('.table > div')?.textContent).toBe(table);
     expect(entry.querySelector('summary')?.textContent?.trim()).toBe('2 items');
   });
 
