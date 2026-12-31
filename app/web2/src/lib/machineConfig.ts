@@ -285,6 +285,23 @@ export function defaultStartupPartition(parts: DiskPartition[]): number | undefi
   return (parts.find((p) => p.powerpc_booter) ?? parts[0])?.partition;
 }
 
+// What keeps the chosen startup volume from starting, or null.  Open
+// Firmware's SCSI driver cannot read a disk here, so on a model with ATA
+// buses a volume with PowerPC boot code (Mac OS X) starts from those only.
+export function startupWarning(
+  profile: MachineProfile,
+  doc: ConfigDocument,
+  partitions: Record<string, DiskPartition[]>,
+): string | null {
+  const s = doc.startup;
+  const bus = s && locateBay(profile, s.bay)?.bus;
+  if (!s?.partition || !bus || bus.kind === 'ata') return null;
+  if (!profile.storage.some((b) => b.kind === 'ata')) return null;
+  const volume = partitions[positionKey(s)]?.find((p) => p.partition === s.partition);
+  if (!volume?.powerpc_booter) return null;
+  return 'Mac OS X starts from an ATA disk only. Add a hard disk on an ATA bus and choose this image there.';
+}
+
 // Keep the startup device's partition one its disk has: with the disk's
 // volumes known, a missing or stale partition becomes the disk's default;
 // a disk known to have none names none; a disk not looked at yet keeps what

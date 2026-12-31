@@ -435,6 +435,9 @@
     profile && doc ? mc.dropImagelessDisks(profile, doc, mediaImages, volumes).doc : null,
   );
   let startups = $derived(profile && booting ? mc.startupChoices(profile, booting, volumes) : []);
+  let startupProblem = $derived(
+    profile && booting ? mc.startupWarning(profile, booting, volumes) : null,
+  );
   let warnings = $derived(
     profile && booting ? mc.configWarnings(profile, booting, currentRomId) : [],
   );
@@ -1194,6 +1197,9 @@
                 <option value="">No default (search all drives)</option>
               </Select>
             </Field>
+            {#if startupProblem}
+              <p class="item-note warning" role="status">{startupProblem}</p>
+            {/if}
           {/if}
         {/if}
       {/if}

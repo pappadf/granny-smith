@@ -1,7 +1,7 @@
 // lib/machineConfig.ts: editing a configuration document against a tree.
 import { describe, it, expect } from 'vitest';
 import * as mc from '@/lib/machineConfig';
-import type { MachineProfile } from '@/bus/profile';
+import type { ConfigDocument, MachineProfile } from '@/bus/profile';
 import { tree } from '../helpers/configTree';
 import { decodeConfigParam, encodeConfigParam } from '@/lib/mediaUrl';
 import { urlConfig } from '@/bus/urlMedia';
@@ -126,6 +126,24 @@ describe('storage', () => {
     expect(mc.settleStartupPartition(doc, { [bay(ATA0, 0)]: [] }).startup).toEqual({
       bay: bay(ATA0, 0),
     });
+  });
+
+  it('a Mac OS X volume on a SCSI disk is said not to start', () => {
+    const p = profile('pmg3dt');
+    const volumes = (at: string) => ({
+      [at]: [
+        { partition: 3, name: 'X', filesystem: 'HFS+', powerpc_booter: true },
+        { partition: 4, name: 'Nine', filesystem: 'HFS', powerpc_booter: false },
+      ],
+    });
+    const scsi = mc.defaultDocument(p);
+    const disk = scsi.storage.find((d) => d.type === 'hd')!.bay;
+    const from = (doc: ConfigDocument, at: string, partition: number) =>
+      mc.startupWarning(p, mc.setStartup(doc, { bay: at, partition }), volumes(at));
+    expect(from(scsi, disk, 3)).toMatch(/ATA disk only/);
+    expect(from(scsi, disk, 4)).toBeNull();
+    const ata = mc.addDevice(p, scsi, ATA0, 'hd');
+    expect(from(ata, bay(ATA0, 0), 3)).toBeNull();
   });
 
   it('the startup device that moves off a dropped disk names a volume Start up from offers', () => {

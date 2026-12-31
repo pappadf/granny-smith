@@ -164,7 +164,9 @@ on the Plus).
    starts, so this is how a Mac OS X disk boots: choose its volume (a
    Mac OS X volume is chosen for you when the disk has one). Every new G3
    carries Apple's Mac OS X patch in its NVRAM, as one that has run
-   Mac OS X does, and still starts Mac OS 8 and 9 from SCSI or ATA.
+   Mac OS X does, and still starts Mac OS 8 and 9 from SCSI or ATA. Mac
+   OS X starts from an ATA disk only; the form says so when its volume is
+   on a SCSI disk.
    The Plus has no **Start up from**: its ROM always starts from the disk
    with the highest SCSI ID.
 
