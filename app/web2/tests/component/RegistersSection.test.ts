@@ -52,6 +52,20 @@ describe('RegistersSection', () => {
     await waitFor(() => expect(input(container, 'PC')?.value).toBe('0040028E'));
   });
 
+  it('leaving a field without Enter shows the register again', async () => {
+    const { container } = render(RegistersSection);
+    const d3 = await waitFor(() => {
+      const el = input(container, 'D3');
+      if (!el) throw new Error('D3 input not rendered yet');
+      return el;
+    });
+    d3.focus();
+    await fireEvent.input(d3, { target: { value: '4444' } });
+    await fireEvent.blur(d3);
+    expect(d3.value).toBe('00000003');
+    expect(writes).toEqual([]);
+  });
+
   it('Enter on a register input commits via writeRegister', async () => {
     const { container } = render(RegistersSection);
     const pcInput = await waitFor(() => {
