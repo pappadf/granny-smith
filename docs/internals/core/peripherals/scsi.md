@@ -1013,8 +1013,8 @@ top of the direct-access set:
 * `CMD_READ_HEADER` (`0x44`)
 * Audio commands (`0x45`, `0x47`, `0x4B`) — rejected with ILLEGAL
   REQUEST for data-only discs
-* Sony vendor commands (`0xC1`..`0xC9`) — the CDU-541 family's set, which
-  the AppleCD SC Plus's CDU-8002 speaks; `0xC1`
+* Sony vendor commands (`0xC0`..`0xC9`) — the CDU-541 family's set, which
+  the AppleCD SC Plus's CDU-8002 speaks; `0xC0` ejects the disc, `0xC1`
   maps to `READ TOC`, rest are rejected
 
 CD-ROM INQUIRY returns type `0x05` with the RMB bit set.  The MODE

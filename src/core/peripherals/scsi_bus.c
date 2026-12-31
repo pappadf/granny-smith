@@ -1770,6 +1770,9 @@ static const scsi_cmd_t s_cmds[256] = {
     [CMD_PLAY_AUDIO_10] = {.run = cmd_audio},
     [CMD_PLAY_AUDIO_MSF] = {.run = cmd_audio},
     [CMD_PAUSE_RESUME] = {.run = cmd_audio},
+    // Vendor EJECT DISC (C0h): how Apple's CD-ROM driver ejects the disc of an
+    // AppleCD SC, where the later drives get a STOP UNIT with LoEj set.
+    [CMD_SONY_EJECT] = {.cd_run = scsi_cdrom_eject_sony},
     // Vendor READ TOC (C1h): the AppleCD SC's CDU-8002 vendor command, used
     // by the early Apple CD-ROM driver (System 7.x).  Its answers are 4-byte
     // BCD records chosen by the control byte's bits 7-6, NOT the SCSI-2 (43h)
@@ -1836,13 +1839,15 @@ void scsi_run_cmd(scsi_t *scsi) {
     // Three commands are exempt, per the CDU-541 manual 4.1.3: INQUIRY and
     // REQUEST SENSE (also ANSI X3.131-1986 6.1.3), plus STOP UNIT with LoEj
     // set -- "the controller will perform the command and will not clear the
-    // unit attention condition".  That third one is a Sony extension; the ANSI
+    // unit attention condition".  That third one is a Sony extension (the
+    // vendor EJECT DISC is the same operation); the ANSI
     // text has no such carve-out.  Without it, ejecting a disc that was only
     // just inserted fails, because the insert's own UNIT ATTENTION is still
     // pending and swallows the eject.
-    bool stop_unit_eject = scsi->cmd.opcode == CMD_START_STOP_UNIT && (scsi->buf.data[4] & 0x03) == 0x02;
+    bool eject = scsi->cmd.opcode == CMD_SONY_EJECT ||
+                 (scsi->cmd.opcode == CMD_START_STOP_UNIT && (scsi->buf.data[4] & 0x03) == 0x02);
     if (scsi->devices[target].unit_attention && scsi->cmd.opcode != CMD_INQUIRY &&
-        scsi->cmd.opcode != CMD_REQUEST_SENSE && !stop_unit_eject) {
+        scsi->cmd.opcode != CMD_REQUEST_SENSE && !eject) {
         scsi->devices[target].unit_attention = false;
         // Report the condition that was staged when the attention was raised,
         // rather than inventing one here.  The CDU-541 recognises exactly three

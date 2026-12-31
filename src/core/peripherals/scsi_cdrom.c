@@ -828,34 +828,47 @@ void scsi_cdrom_read_header(scsi_t *scsi) {
 // START/STOP UNIT Handler
 // ============================================================================
 
+// Eject the disc for a guest command.  False: refused, the CHECK CONDITION
+// raised.
+//
+// Whether the medium may leave the drive is not the command's decision -- the
+// same lock stops the eject button -- so ask the one function that owns it and
+// translate the refusal into SCSI.
+//
+// CDU-541 manual S5.2.33: "a request to eject the disc will be terminated with
+// a CHECK CONDITION status.  The sense key will be set to ILLEGAL REQUEST, and
+// the additional sense code set to PREVENT BIT SET".  0x3A MEDIUM NOT PRESENT
+// would tell the driver the drive is empty -- the opposite of the truth, and a
+// reason to stop retrying.
+//
+// That is the Sony vocabulary; a SCSI-2 tray drive reports 53h/02h MEDIUM
+// REMOVAL PREVENTED instead, so the code is the drive family's.
+static bool guest_eject(scsi_t *scsi) {
+    int target = scsi->bus.target & 7;
+    if (scsi_eject_device(scsi, target) != -EBUSY)
+        return true;
+    const scsi_cd_family_t *fam = scsi_cd_family_at(scsi, target);
+    scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, fam->removal_prevented_asc, fam->removal_prevented_ascq);
+    return false;
+}
+
 // Handle START/STOP UNIT command for CD-ROM
 void scsi_cdrom_start_stop_unit(scsi_t *scsi) {
-    int target = scsi->bus.target & 7;
     uint8_t flags = scsi->buf.data[4];
     bool start = (flags & 0x01) != 0;
     bool loej = (flags & 0x02) != 0;
 
-    if (!start && loej) {
-        // Whether the medium may leave the drive is not this command's
-        // decision -- the same lock stops the eject button -- so ask the one
-        // function that owns it and translate the refusal into SCSI.
-        //
-        // CDU-541 manual S5.2.33: "a request to eject the disc will be
-        // terminated with a CHECK CONDITION status.  The sense key will be set
-        // to ILLEGAL REQUEST, and the additional sense code set to PREVENT BIT
-        // SET".  0x3A MEDIUM NOT PRESENT would tell the driver the drive is
-        // empty -- the opposite of the truth, and a reason to stop retrying.
-        //
-        // That is the Sony vocabulary; a SCSI-2 tray drive reports 53h/02h
-        // MEDIUM REMOVAL PREVENTED instead, so the code is the drive family's.
-        if (scsi_eject_device(scsi, target) == -EBUSY) {
-            const scsi_cd_family_t *fam = scsi_cd_family_at(scsi, target);
-            scsi_check_condition(scsi, SENSE_ILLEGAL_REQUEST, fam->removal_prevented_asc, fam->removal_prevented_ascq);
-            return;
-        }
-    }
+    if (!start && loej && !guest_eject(scsi))
+        return;
     // Start=1 (spin up) or Start=0,LoEj=0 (spin down): no-op
     scsi_phase_status(scsi, STATUS_GOOD);
+}
+
+// Handle the vendor EJECT DISC (C0h) of the AppleCD SC's CDU-8002: the disc
+// out, whatever the CDB's other bytes say.
+void scsi_cdrom_eject_sony(scsi_t *scsi) {
+    if (guest_eject(scsi))
+        scsi_phase_status(scsi, STATUS_GOOD);
 }
 
 // ============================================================================

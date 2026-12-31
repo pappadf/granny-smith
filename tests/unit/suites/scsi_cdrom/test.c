@@ -100,11 +100,11 @@ static void make_disc(void) {
     close(fd);
 }
 
-// Issue a 6-byte CDB and return the phase the target moved to.  Used for the
+// Issue an n-byte CDB and return the phase the target moved to.  Used for the
 // commands whose payload does not matter.
-static int issue_cdb6(scsi_t *scsi, const uint8_t cdb[6]) {
+static int issue_cdb(scsi_t *scsi, const uint8_t *cdb, int n) {
     ASSERT_TRUE(scsi_external_select(scsi, TARGET));
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < n; i++)
         scsi_push_data_out_byte(scsi, cdb[i]);
     int phase = scsi_get_bus_phase(scsi);
     if (phase == scsi_status) {
@@ -113,6 +113,9 @@ static int issue_cdb6(scsi_t *scsi, const uint8_t cdb[6]) {
     }
     scsi_external_release(scsi);
     return phase;
+}
+static int issue_cdb6(scsi_t *scsi, const uint8_t cdb[6]) {
+    return issue_cdb(scsi, cdb, 6);
 }
 
 static scsi_t *attach_disc(void) {
@@ -357,6 +360,26 @@ TEST(eject_reports_not_ready_not_media_arrived) {
     request_sense(scsi, sense);
     ASSERT_EQ_INT(sense[2] & 0x0F, SENSE_NOT_READY);
     ASSERT_EQ_INT(sense[12], ASC_SONY_CADDY_NOT_INSERTED); // 0xB0, not 0x3A
+    scsi_delete(scsi);
+}
+
+// Apple's driver ejects an AppleCD SC's disc with the vendor EJECT DISC (C0h):
+// refused while removal is prevented, done after an ALLOW.
+TEST(vendor_eject_disc) {
+    scsi_t *scsi = attach_disc();
+    const uint8_t prevent[6] = {0x1E, 0, 0, 0, 1, 0};
+    const uint8_t allow[6] = {0x1E, 0, 0, 0, 0, 0};
+    const uint8_t eject[10] = {0xC0};
+    issue_cdb6(scsi, prevent);
+    issue_cdb(scsi, eject, 10);
+    ASSERT_TRUE(scsi_device_medium_present(scsi, TARGET));
+    uint8_t sense[18] = {0};
+    request_sense(scsi, sense);
+    ASSERT_EQ_INT(sense[2] & 0x0F, SENSE_ILLEGAL_REQUEST);
+    ASSERT_EQ_INT(sense[12], ASC_SONY_PREVENT_BIT_SET);
+    issue_cdb6(scsi, allow);
+    issue_cdb(scsi, eject, 10);
+    ASSERT_TRUE(!scsi_device_medium_present(scsi, TARGET));
     scsi_delete(scsi);
 }
 
@@ -1490,6 +1513,7 @@ int main(void) {
     RUN(read6_past_end_still_refused);
     RUN(unit_attention_on_insert_reports_caddy_inserted);
     RUN(eject_reports_not_ready_not_media_arrived);
+    RUN(vendor_eject_disc);
     RUN(empty_bay_keeps_failing_not_just_once);
     RUN(eject_is_exempt_from_pending_unit_attention);
     RUN(inquiry_does_not_clear_unit_attention);
