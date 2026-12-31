@@ -18,7 +18,8 @@
 // the staged-raw flow, through the caller's `onSmall`: a stream of unknown
 // length is gathered in memory up to that size, and only goes to the writer
 // once it is bigger.  Mac archives (StuffIt, Compact Pro, BinHex, MacBinary)
-// are not unpacked here; the caller stages them as it always has.
+// and tar files are not unpacked here; they are staged and handed to the
+// caller (ImportOutcome.archive), whose extracting flow reads them in place.
 //
 // A QEMU QCOW2 image, whatever its size, cannot go through the writer as it
 // arrives: its cluster tables say where each guest cluster lives, and the
@@ -44,6 +45,7 @@ import {
   zipEntries,
   sniffContainer,
   sniffDisk,
+  isTarHead,
   decompressor,
   ZipStreamError,
 } from '@/lib/zipStream';
@@ -87,7 +89,7 @@ export interface ImportOptions {
   // later URL boot looks for to use the stored image instead of downloading
   // it again (bus/urlMedia.ts).
   origin?: string;
-  // A Mac archive this pipeline leaves to the caller is handed back staged
+  // An archive this pipeline leaves to the caller is handed back staged
   // (ImportOutcome.archive) instead of being removed, so a download is not
   // fetched a second time to be unpacked.
   keepArchive?: boolean;
@@ -99,7 +101,7 @@ export interface ImportOptions {
 
 export interface ImportOutcome {
   // false: the source is a container this pipeline leaves to the caller (a
-  // Mac archive), and nothing was done.
+  // Mac archive, a tar), and nothing was stored.
   handled: boolean;
   // Where the image went (persisted path, or what onSmall answered); null
   // when nothing was stored (the user has been told why).
@@ -522,6 +524,19 @@ async function importDecoded(
   if (first) pump.pending.push(first);
   const isQcow2 = !!first && isQcow2Head(first);
 
+  // A tar, as uploaded or out of a gzip: staged whole, for the caller.
+  if (first && isTarHead(first)) {
+    if (!opts.keepArchive) return { handled: false, path: null };
+    const staged = scratchPath(base);
+    try {
+      await writeExact(staged, pump, opts, cancelled);
+    } catch (e) {
+      await rmPath(staged);
+      throw e;
+    }
+    return { handled: false, path: null, archive: staged };
+  }
+
   // Small: everything fits under the threshold.  A known length decides at
   // once; an unknown one is gathered until it is past it.
   const known = reader.total;
@@ -762,6 +777,7 @@ export async function importImage(
         }
         const memberOpts: ImportOptions = {
           ...opts,
+          keepArchive: true,
           onProgress: (_r, _t, stored) => opts.onProgress?.(zipRead, total, stored),
         };
         const base = e.name.split('/').pop() || e.name;
@@ -777,13 +793,22 @@ export async function importImage(
             continue;
           }
         }
-        const out = await importDecoded(
+        let out = await importDecoded(
           { kind: 'stream', stream, total: e.size },
           base,
           memberOpts,
           cancelled,
           (w) => (live.reader = w),
         );
+        // A tar in the zip: probed like a small file.
+        if (out.archive) {
+          const staged = out.archive;
+          try {
+            out = { handled: true, path: (await opts.onSmall?.(staged, base)) ?? null };
+          } finally {
+            await rmPath(staged);
+          }
+        }
         // A named member is the answer whatever it came to; for a bare
         // archive, the first member that stored is (one that did not was
         // removed, and the next is tried from the same stream) -- or each of

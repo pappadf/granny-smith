@@ -333,6 +333,19 @@ export async function* zipEntries(
   }
 }
 
+// Whether `head` (its first 512 bytes) opens with a tar member's header: the
+// header's checksum, its bytes summed with the checksum field as spaces,
+// verifies -- true of every tar, the ustar magic only of most.
+export function isTarHead(head: Uint8Array): boolean {
+  if (head.length < 512 || head[0] === 0) return false;
+  const field = String.fromCharCode(...head.subarray(148, 156));
+  const m = /^[ \0]*([0-7]+)[ \0]*$/.exec(field);
+  if (!m) return false;
+  let sum = 8 * 0x20;
+  for (let i = 0; i < 512; i++) if (i < 148 || i >= 156) sum += head[i];
+  return sum === parseInt(m[1], 8);
+}
+
 // The kind of container the first bytes of a file show it to be, for the
 // streamed import's choice of unpacker ('' when it is none of these).
 export function sniffContainer(head: Uint8Array): 'zip' | 'gzip' | 'mac' | '' {

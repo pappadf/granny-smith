@@ -78,6 +78,7 @@ import {
   storedAsSuffix,
   storedDmgName,
   type DiskCategory,
+  type ImportOutcome,
 } from './importImage';
 import { formatSize } from '@/lib/format';
 
@@ -342,9 +343,10 @@ export async function acceptFiles(
 // drop that ends with a summary.
 async function acceptOne(file: File, quiet: boolean, admit?: Admit): Promise<FileOutcome> {
   // A large file is a disk image (or an archive holding one): streamed into
-  // a compact UDIF, never staged expanded.  A Mac archive is not unpacked
-  // there; it falls through to the staged flow below.  A QCOW2 image of any
+  // a compact UDIF, never staged expanded.  A Mac archive or a tar is not
+  // unpacked there; it comes back staged, for the staged flow below.  A QCOW2 image of any
   // size is converted there too, and a gzip of any size unpacked.
+  let archive: string | undefined;
   if (file.size > LARGE_IMPORT_BYTES || (await isQcow2File(file)) || (await isGzipFile(file))) {
     // What was stored or refused, in order: the file itself, or the media of
     // a zip that holds several.
@@ -352,6 +354,7 @@ async function acceptOne(file: File, quiet: boolean, admit?: Admit): Promise<Fil
     const out = await importImage({ kind: 'blob', blob: file }, file.name, {
       categories: ['cdrom', 'hd'],
       unstated: true,
+      keepArchive: true,
       admit,
       onSmall: async (path, name) => {
         const first = !parts.some((p) => p.outcome.stored);
@@ -379,8 +382,9 @@ async function acceptOne(file: File, quiet: boolean, admit?: Admit): Promise<Fil
       // The import has said why.
       return { stored: false, reason: 'was not stored', severity: 'error', told: true };
     }
+    archive = out.archive;
   }
-  const staging = await stageUpload(file);
+  const staging = archive ?? (await stageUpload(file));
   if (!staging) return { stored: false, reason: 'could not be loaded', severity: 'error' };
   try {
     return await probeStaged(staging, file.name, quiet, admit);
@@ -468,33 +472,43 @@ export async function acceptFilesAsCategory(
     await Promise.all(chips.map((c) => rmPath(c.path)));
   }
   startActivity(file.name);
+  let archive: string | undefined; // the archive an import left, staged
   try {
     if (
       (category === 'hd' || category === 'cdrom') &&
       (file.size > LARGE_IMPORT_BYTES || (await isQcow2File(file)))
     ) {
       const out = await importDiskFile(file, category, autoMount);
-      if (out !== undefined) return out;
+      if (out.handled) return out.path;
+      archive = out.archive;
     }
     // A gzip is unpacked and what it holds stored, as a drop and Load ROM do.
-    if (await isGzipFile(file)) {
+    if (!archive && (await isGzipFile(file))) {
       const out = await importGzipAs(file, category);
-      if (out !== undefined) {
-        if (out && autoMount) await autoMountIfEmpty(out, category);
-        return out;
+      if (out.handled) {
+        if (out.path && autoMount) await autoMountIfEmpty(out.path, category);
+        return out.path;
       }
+      archive = out.archive;
     }
-    const staging = await stageUpload(file);
+    const staging = archive ?? (await stageUpload(file));
     if (!staging) {
       showNotification(`Could not load ${file.name}`, 'error');
       return null;
     }
     let stored: PersistOutcome;
     try {
-      stored = await persistAs(staging, file.name, category);
-      // An archive (StuffIt, BinHex, zip ...) holding a medium of this kind:
-      // that member is stored, as a drop and Load ROM take one out.
-      if (!stored.ok && (await stagedArchiveFormat(staging))) {
+      // An archive (StuffIt, BinHex, zip, tar ...) holding a medium of this
+      // kind: that member is stored, as a drop and Load ROM take one out.
+      // Its own bytes would pass for a hard disk's, so it is asked first
+      // there; for the other kinds a file that is one is no archive.
+      const id = await identifyFile(gsEval, staging).catch(() => null);
+      const isArchive = !!id?.archive && !isWrappedDisk(id);
+      stored =
+        isArchive && category === 'hd'
+          ? { ok: false, reason: 'holds no hard-disk image' }
+          : await persistAs(staging, file.name, category);
+      if (!stored.ok && isArchive) {
         const inner = await probeArchive(staging, false, [category], true);
         if (inner?.stored) stored = { ok: true, path: inner.path };
         if (inner) tellArchive(file.name, inner);
@@ -535,7 +549,9 @@ export async function acceptFilesRaw(files: File[], targetDir: string): Promise<
       startActivity(file.name, 'Importing');
       try {
         const out = await importDiskFile(file, category);
-        if (out !== undefined) continue;
+        if (out.handled) continue;
+        // An archive: the user gets the file as it is.
+        if (out.archive) await rmPath(out.archive);
       } finally {
         endActivity();
       }
@@ -561,29 +577,28 @@ export async function acceptFilesRaw(files: File[], targetDir: string): Promise<
 }
 
 // A large file dropped or picked as `category`: streamed into a compact
-// UDIF.  The persisted path, null when nothing was stored (the user has been
-// told), or undefined when the file is a Mac archive the staged flow unpacks.
+// UDIF.  Its path null: nothing was stored (the user has been told); not
+// handled: it is an archive the staged flow unpacks.
 async function importDiskFile(
   file: File,
   category: DiskCategory,
   autoMount = true,
-): Promise<string | null | undefined> {
+): Promise<ImportOutcome> {
   const out = await importImage({ kind: 'blob', blob: file }, file.name, {
     categories: [category],
     // Every disk of a zip that holds several: each says so as it is stored.
     onStored: () => undefined,
+    keepArchive: true,
   });
-  if (!out.handled) return undefined;
   if (out.path && autoMount) await autoMountIfEmpty(out.path, category);
-  return out.path;
+  return out;
 }
 
 // A gzip added to a section as `category`: unpacked on the way, and what it
 // holds stored as that category (a hard disk or CD over LARGE_IMPORT_BYTES
-// straight into a UDIF, anything smaller staged and validated).  The
-// persisted path, null when nothing was stored (the user has been told), or
-// undefined when the import left it to the staged flow.
-async function importGzipAs(file: File, category: MediaTypeId): Promise<string | null | undefined> {
+// straight into a UDIF, anything smaller staged and validated).  The outcome
+// as importDiskFile's.
+async function importGzipAs(file: File, category: MediaTypeId): Promise<ImportOutcome> {
   let small: PersistOutcome | null = null;
   const out = await importImage({ kind: 'blob', blob: file }, file.name, {
     categories: category === 'hd' || category === 'cdrom' ? [category] : [],
@@ -591,11 +606,11 @@ async function importGzipAs(file: File, category: MediaTypeId): Promise<string |
       small = await persistAs(path, name, category);
       return small.ok ? small.path : null;
     },
+    keepArchive: true,
   });
-  if (!out.handled) return undefined;
   const s = small as PersistOutcome | null;
   if (s && !s.ok) showNotification(`'${file.name}' ${s.reason}`, 'error');
-  return out.path;
+  return out;
 }
 
 // After a floppy / CD image lands in /opfs/images/{fd,cd}/, try to

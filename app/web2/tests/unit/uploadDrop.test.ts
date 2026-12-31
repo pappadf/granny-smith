@@ -682,3 +682,59 @@ describe('an archive of several ROMs', () => {
     );
   });
 });
+
+// A tar file's bytes are a whole number of sectors, which a hard-disk drive
+// would take as they are.
+describe('a disk in a tar', () => {
+  const MB = 1024 * 1024;
+  // A tar header for `name`, then `size` bytes of data it declares.
+  const tar = (name: string, size: number) => {
+    const out = new Uint8Array(512 + size);
+    const put = (at: number, t: string) => out.set(new TextEncoder().encode(t), at);
+    put(0, name);
+    put(124, size.toString(8).padStart(11, '0'));
+    out[156] = 0x30;
+    out.fill(0x20, 148, 156);
+    const sum = out.subarray(0, 512).reduce((a, b) => a + b, 0);
+    put(148, sum.toString(8).padStart(6, '0') + '\0 ');
+    return out;
+  };
+  // The core sees the staged tar as an archive with one 20 MB HFS disk.
+  const serveTar = () => {
+    const isTar = (p: string) => files.has(p) && /\.tar$/.test(p);
+    bridge.reply('files.identify', (a: unknown) => {
+      const p = (a as [string])[0];
+      if (isTar(p)) return { ...fakeIdentify(p), opens: true, archive: 'tar', fits: ['hd'] };
+      if (/\.tar\/big\.img$/.test(p))
+        return { ...fakeIdentify(p), opens: true, fits: ['hd', 'cd'], kind: 'hd', size: 20 * MB };
+      return { ...fakeIdentify(p), opens: true };
+    });
+    bridge.reply('files.list', (a: unknown) => {
+      const dir = (a as [string])[0];
+      return isTar(dir) ? [{ name: 'big.img', kind: 'file' }] : [];
+    });
+    bridge.reply('files.convert', (a: unknown) => {
+      const [, to] = a as [string, string];
+      files.set(to, new TextEncoder().encode('koly-udif'));
+      return { bytes_in: 20 * MB, stored_bytes: MB };
+    });
+  };
+  const images = () => [...files.keys()].filter((p) => p.startsWith('/opfs/images/')).sort();
+  const bytes = tar('big.img', 4096);
+  // A file of `bytes` that says it is over the streamed import's size.
+  const big = () =>
+    Object.defineProperty(new File([bytes], 'Disk.tar'), 'size', { value: 17 * MB });
+
+  it('is what is stored, whether the tar is dropped, gzipped or added to a section', async () => {
+    serveTar();
+    await acceptFiles([big()]);
+    expect(images()).toEqual(['/opfs/images/hd/big.dmg']);
+    files.clear();
+    await acceptFiles([new File([gzipSync(bytes)], 'Disk.tar.gz')]);
+    expect(images()).toEqual(['/opfs/images/hd/big.dmg']);
+    files.clear();
+    await acceptFilesIntoCategory([big()], 'hd');
+    expect(images()).toEqual(['/opfs/images/hd/big.dmg']);
+    expect(scratchLeft()).toEqual([]);
+  });
+});
