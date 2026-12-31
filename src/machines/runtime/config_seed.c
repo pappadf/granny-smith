@@ -119,17 +119,19 @@ int mac_seed_startup_scsi_id(const hw_profile_t *profile, const machine_desc_t *
 // the PDM Power Macs' poll cannot succeed (rtc.md, "PRAM at construction"), and the Open
 // Firmware machines keep the startup device in NVRAM.  After the machine
 // has run, the store is the guest's.
-void machine_startup_medium_inserted(config_t *cfg, const char *bay) {
+void machine_startup_medium_inserted(config_t *cfg, const char *bay, struct image *img) {
     machine_startup_t s;
-    if (!cfg || !cfg->machine || !cfg->desc || !cfg->cpu || !cfg->scheduler || !bay)
+    if (!cfg || !cfg->machine || !cfg->desc || !cfg->scheduler || !bay)
         return;
     if (scheduler_cpu_cycles(cfg->scheduler) != 0)
         return; // the machine has run: PRAM is the guest's
     if (!machine_desc_startup(cfg->desc, &s) || s.none || strcmp(s.bay, bay) != 0)
         return; // not the startup device's bay
+    if (cfg->machine->startup_medium)
+        cfg->machine->startup_medium(cfg, img, s.partition);
     const pram_defaults_t *pd = cfg->machine->pram;
-    if (!pd || !pd->startmgr || mac_seed_startup_scsi_id(cfg->machine, cfg->desc) < 0)
-        return; // no Start Manager record naming a SCSI ID
+    if (!cfg->cpu || !pd || !pd->startmgr || mac_seed_startup_scsi_id(cfg->machine, cfg->desc) < 0)
+        return; // not a 68k machine, or no Start Manager record naming a SCSI ID
     struct object *node = machine_find_role_node("rtc", 0);
     rtc_t *rtc = node && object_class(node) == &rtc_class ? machine_find_role("rtc", 0) : NULL;
     if (!rtc)

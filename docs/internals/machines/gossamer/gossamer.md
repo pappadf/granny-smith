@@ -86,9 +86,11 @@ bus with a `partition` the `boot-device` that names it
 (`/pci@80000000/mac-io@10/ide@20000/@0:3`).  A G3 that has run Mac OS X
 carries the same store.  With `boot-device /AAPL,ROM` (no ATA partition,
 or a SCSI startup disk) the patch's `bootr` hands straight to the ROM's
-Mac OS boot, so Mac OS 8 and 9 start as from a factory store; a partition
-Open Firmware cannot boot falls back to that boot too.  The document's
-own `nvram` variables are applied last and win.  The Rev A ROM gets no
+Mac OS boot, so Mac OS 8 and 9 start as from a factory store.  Open
+Firmware keeps retrying a `boot-device` it cannot boot, so when the startup
+disk goes in before the first instruction and its partition holds no
+PowerPC boot code (BootX), `gos_startup_medium` puts `/AAPL,ROM` back.  The
+document's own `nvram` variables are applied last and win.  The Rev A ROM gets no
 patch: its offsets are the Rev C firmware's.
 
 ### 3.5 What the guest depends on

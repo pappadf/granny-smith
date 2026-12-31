@@ -331,6 +331,9 @@ extern const struct ppc_family gossamer_family;
 // over the factory store `nv` (config_seed.h).
 struct machine_build_params;
 void gos_nvram_seed(uint8_t *nv, const struct machine_build_params *p);
+// hw_profile_t.startup_medium: a partition with no PowerPC boot code is the
+// ROM's to start, so the seeded boot-device goes back to /AAPL,ROM.
+void gos_startup_medium(struct config *cfg, struct image *img, int partition);
 extern const storage_bus_decl_t gossamer_storage[];
 extern const storage_device_decl_t gossamer_default_storage[];
 extern const builtin_video_desc_t gossamer_builtin_video;
@@ -440,6 +443,6 @@ uint32_t gos_ata_peek32(gos_ata_t *a, uint32_t off);
     .cdrom_drive = &scsi_cd_drive_applecd_sc_plus, .floppy_slots = mac_floppy_slots_1hd,                               \
     .floppy_path = "machine.board.grackle.heathrow.floppy", .pci_slots = gossamer_pci_slots,                           \
     .pci_bus_places = gossamer_pci_bus_places, .family = &gossamer_family.ops, .of_nvram_check = of_nvram_check_g3,    \
-    .interrupt_switch = macio_interrupt_switch
+    .startup_medium = gos_startup_medium, .interrupt_switch = macio_interrupt_switch
 
 #endif // GS_MACHINES_GOSSAMER_H

@@ -515,5 +515,21 @@ gos_send(".properties")
 p = gos_go()
 assert(gs.contains(p, "reg                     00000000  04000000"), "G6: /memory reg != 64 MB at 0")
 
+-- --- The startup record of an ATA disk Open Firmware cannot boot -----------
+-- A Mac OS 9 volume has no PowerPC boot code: its partition as the
+-- configuration's startup device leaves the ROM to start it (the partition
+-- with BootX is row g3-osx-10-0-finder's).
+local disk = "../../data/systems/mac_os_9_2_1_516mb_g3.img"
+if mac.have_media(disk) then
+    local bay = "machine.board.grackle.heathrow.ata.channel[0].device[0]"
+    local volume = nil
+    for _, v in ipairs(files.identify(disk).volumes) do volume = volume or v.partition end
+    machine.boot{model = "pmg3dt", rom = vars.ROM,
+        config = F'{"model":"pmg3dt","options":{"memory":"65536"},"storage":[{"bay":"${bay}","type":"hd"}],"startup":{"bay":"${bay}","partition":${volume}}}'}
+    machine.board.grackle.heathrow.ata.channel[0].device[0].insert(disk)
+    local boot_device = machine.board.grackle.heathrow.nvram.getenv("boot-device")
+    assert(boot_device == "/AAPL,ROM", "boot-device is " .. gs.str(boot_device))
+end
+
 echo("gossamer-device-tree: G6 — the tree matches the real machine's dump")
 quit()

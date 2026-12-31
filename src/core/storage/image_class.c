@@ -180,8 +180,8 @@ static bool image_build_mount(struct object *bay, struct image *img) {
         return false;
     }
     // The startup device's medium, before the first instruction: the
-    // parameter memory's startup-drive wait follows it
-    machine_startup_medium_inserted(cfg, path);
+    // parameter memory's startup records follow it
+    machine_startup_medium_inserted(cfg, path, img);
     return true;
 }
 

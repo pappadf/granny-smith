@@ -690,9 +690,7 @@ static value_t identify_volumes(image_t *img) {
         val_map_put(b, "partition", val_uint(4, p->index));
         val_map_put(b, "name", val_str(vname && vname[0] ? vname : p->name));
         val_map_put(b, "filesystem", val_str(fs));
-        // Boot code for a PowerPC in the partition's boot fields: the
-        // XCOFF BootX Mac OS X installs on an Old World Mac.
-        val_map_put(b, "powerpc_booter", val_bool(p->boot_size > 0 && strcasecmp(p->processor, "powerpc") == 0));
+        val_map_put(b, "powerpc_booter", val_bool(apm_partition_boots_powerpc(p)));
         if (vol)
             hfs_close(vol);
         val_list_push(&items, &len, &cap, val_map_finish(b));
