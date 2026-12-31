@@ -165,7 +165,7 @@
       value: 'turbo',
       label: 'Max',
       title:
-        'Max — runs everything as fast as possible to skip ahead; games and sound run fast too',
+        'Max — runs everything as fast as possible to skip ahead; games run fast too, and there is no sound',
     },
   ];
 
