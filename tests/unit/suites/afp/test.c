@@ -2648,6 +2648,27 @@ TEST(get_srvr_info_is_not_a_command) {
     fixture_down();
 }
 
+// The service status block carries a volume icon and mask, whole, at the
+// offset it names: System 7.0.1's client corrupts its heap without one.
+TEST(the_status_block_has_a_volume_icon) {
+    uint8_t *block = NULL;
+    size_t len = 0;
+    ASSERT_EQ_INT(0, atalk_build_status_block("Shared Folders", "Macintosh", &block, &len));
+    size_t icon = (size_t)(block[6] << 8 | block[7]);
+    ASSERT_TRUE(icon > 10 && icon + 256 == len);
+    // It ends the block, after the user authentication methods
+    size_t uams = (size_t)(block[4] << 8 | block[5]);
+    ASSERT_EQ_INT((int)icon, (int)(uams + 2 + block[uams + 1]));
+    // Nothing is drawn outside the mask
+    bool drawn = false;
+    for (size_t i = 0; i < 128; i++) {
+        ASSERT_EQ_INT(0, block[icon + i] & ~block[icon + 128 + i]);
+        drawn |= block[icon + i] != 0;
+    }
+    ASSERT_TRUE(drawn);
+    free(block);
+}
+
 // A disabled server takes no new sessions (ASP answers ServerBusy).
 TEST(a_disabled_server_takes_no_sessions) {
     char err[192];
@@ -4802,6 +4823,7 @@ int main(void) {
     RUN(fork_refnums_are_never_reused_while_held);
     RUN(commands_need_an_open_logged_in_session);
     RUN(get_srvr_info_is_not_a_command);
+    RUN(the_status_block_has_a_volume_icon);
     RUN(a_disabled_server_takes_no_sessions);
     RUN(new_names_cannot_leave_the_share);
     RUN(pathnames_separate_elements_with_nuls);

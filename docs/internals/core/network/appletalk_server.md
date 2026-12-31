@@ -61,6 +61,15 @@ word is read out of band via ASP `GetStatus`, before any version has been
 negotiated, so it cannot be gated on the session's version — which is why only
 bits a 2.0 client already understands or safely ignores are set.
 
+The reply carries a volume icon and mask of the server's own
+(`k_server_icon`), which the Finder draws the mounted volume with. The
+protocol allows an offset of 0 for none, but the AppleShare client of System
+7.0.1 mishandles that: it copies its default icon into the volume record, goes
+on with the icon's address in place of the record's, and writes a string over
+its own code and the block after it. The system heap then grows without end,
+and the Finder reports too little memory for everything
+(`tests/integration/appletalk-afp-701`).
+
 ### 3.4 FPGetVolParms ([afp.md](../../../reference/protocols/afp.md) §4.15)
 
 Bytes Free and Bytes Total come from the host filesystem (`statvfs`), clamped
