@@ -97,7 +97,12 @@ export function isWrappedDisk(id: FileIdentity | null): boolean {
   if (id.kind !== 'hd' && id.kind !== 'cd') return false;
   // Filed as a disc only when it holds ISO 9660 (files.identify).
   if (id.kind === 'cd' || id.volumes.length > 0) return true;
-  // A disk container (NDIF, UDIF, DiskCopy, ...) under the wrapper layers.
+  return hasDiskContainer(id);
+}
+
+// Whether the file is a disk container (NDIF, UDIF, DiskCopy, ...), under
+// whatever wrapper layers.
+export function hasDiskContainer(id: FileIdentity): boolean {
   return id.encoding
     .split('+')
     .some((layer) => layer && layer !== 'raw' && !WRAPPER_LAYERS.has(layer));

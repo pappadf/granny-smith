@@ -62,6 +62,7 @@ import {
   LARGE_IMPORT_BYTES,
   identifyFile,
   identifyRom,
+  hasDiskContainer,
   isWrappedDisk,
   validateUnstated,
   type MediaTypeId,
@@ -175,8 +176,15 @@ type Admit = (category: MediaTypeId, path: string) => Promise<string | null>;
 // stored -- `reason` completes "'<name>' …", and `told` is set when the user
 // has already been told why (a streamed import, a failed store say so).
 // `already`: the same file was stored before (nothing new was stored).
-// `more`: the other ROMs of an archive that held several (each stored too),
-// and `member` the archive's member that `path` is.
+// Of an archive that held several media, `path` is the first, `member` its
+// name in the archive, `more` the others stored, and `refused` those that
+// were not, each as a sentence.
+export interface StoredMember {
+  name: string;
+  path: string;
+  category: MediaTypeId;
+  already?: boolean;
+}
 export type FileOutcome =
   | {
       stored: true;
@@ -184,7 +192,8 @@ export type FileOutcome =
       path: string;
       already?: boolean;
       member?: string;
-      more?: Array<{ name: string; path: string; already?: boolean }>;
+      more?: StoredMember[];
+      refused?: string[];
     }
   | { stored: false; reason: string; severity: 'error' | 'warning'; told?: boolean };
 
@@ -198,6 +207,35 @@ const STORED_NOUN: Record<MediaTypeId, [string, string]> = {
   cdrom: ['CD-ROM', 'CD-ROMs'],
 };
 
+// `media` counted by kind: ["2 floppies", "1 ROM"].
+function kindCounts(media: Array<{ category: MediaTypeId }>): string[] {
+  const counts = new Map<MediaTypeId, number>();
+  for (const { category } of media) counts.set(category, (counts.get(category) ?? 0) + 1);
+  return [...counts].map(([c, n]) => `${n} ${STORED_NOUN[c][n === 1 ? 0 : 1]}`);
+}
+
+// What came of the media of an archive named `name` that held more than the
+// one its own message names: what was stored, and what was not and why.
+// Null when there is nothing to add.
+function archiveNote(name: string, o: FileOutcome): string | null {
+  if (!o.stored || (!o.more?.length && !o.refused?.length)) return null;
+  const media = [{ name: o.member ?? o.path.split('/').pop() ?? '', category: o.category }];
+  media.push(...(o.more ?? []));
+  const names = media.map((m) => m.name).join(', ');
+  const kinds = kindCounts(media);
+  if (!o.refused?.length)
+    return `'${name}' holds ${kinds.length === 1 ? kinds[0] : `${media.length} media (${kinds.join(', ')})`}, all stored: ${names}`;
+  return `'${name}': ${media.length} stored (${kinds.join(', ')}): ${names}; not stored: ${o.refused.join('; ')}`;
+}
+
+// Say it, and put what was not stored in the terminal too, where it stays.
+function tellArchive(name: string, o: FileOutcome): void {
+  const note = archiveNote(name, o);
+  if (!note || !o.stored) return;
+  showNotification(note, o.refused?.length ? 'warning' : 'info', undefined, { wrap: true });
+  for (const r of o.refused ?? []) routePrintLine(`upload: '${name}': ${r}`);
+}
+
 // The one message a drop of several files ends with: how many were stored,
 // as what, how many were stored already, and each one that was not with its
 // reason -- e.g. "3 stored (2 floppies, 1 ROM), 1 already stored,
@@ -206,16 +244,16 @@ export function dropSummary(
   names: string[],
   outcomes: FileOutcome[],
 ): { msg: string; severity: 'info' | 'warning' | 'error' } {
-  const counts = new Map<MediaTypeId, number>();
   const rejected: string[] = [];
-  let already = 0;
+  const media: Array<{ category: MediaTypeId; already?: boolean }> = [];
   outcomes.forEach((o, i) => {
-    if (o.stored && o.already) already++;
-    else if (o.stored) counts.set(o.category, (counts.get(o.category) ?? 0) + 1);
+    if (o.stored) media.push(o, ...(o.more ?? []));
     else rejected.push(`'${names[i]}' ${o.reason}`);
   });
-  const stored = outcomes.length - rejected.length - already;
-  const kinds = [...counts].map(([c, n]) => `${n} ${STORED_NOUN[c][n === 1 ? 0 : 1]}`);
+  const fresh = media.filter((m) => !m.already);
+  const stored = fresh.length;
+  const already = media.length - stored;
+  const kinds = kindCounts(fresh);
   const parts: string[] = [];
   // "0 stored" only when nothing at all was had (a drop of files all refused).
   if (stored || !already)
@@ -278,19 +316,8 @@ export async function acceptFiles(
     }
   }
 
-  // An archive of several ROMs: every one was stored, and is listed.
-  outcomes.forEach((o, i) => {
-    if (!o.stored || !o.more?.length) return;
-    const all = [o.member ?? o.path.split('/').pop(), ...o.more.map((m) => m.name)];
-    showNotification(
-      `'${names[i]}' holds ${all.length} ROMs, all stored: ${all.join(', ')}`,
-      'info',
-      undefined,
-      {
-        wrap: true,
-      },
-    );
-  });
+  // An archive of several media: each was stored or refused, and is listed.
+  outcomes.forEach((o, i) => tellArchive(names[i], o));
   if (!single) {
     const { msg, severity } = dropSummary(names, outcomes);
     // Wrapped, so every reason shows; each file that was not
@@ -303,9 +330,7 @@ export async function acceptFiles(
     showNotification(`'${names[0]}' ${outcomes[0].reason}`, outcomes[0].severity);
   }
   await actOnStored(
-    outcomes.flatMap((o) =>
-      o.stored ? [o, ...(o.more ?? []).map((m) => ({ category: o.category, path: m.path }))] : [],
-    ),
+    outcomes.flatMap((o) => (o.stored ? [o, ...(o.more ?? [])] : [])),
     opts.autoBootOnRom ?? true,
   );
   return outcomes;
@@ -321,18 +346,29 @@ async function acceptOne(file: File, quiet: boolean, admit?: Admit): Promise<Fil
   // there; it falls through to the staged flow below.  A QCOW2 image of any
   // size is converted there too, and a gzip of any size unpacked.
   if (file.size > LARGE_IMPORT_BYTES || (await isQcow2File(file)) || (await isGzipFile(file))) {
-    let small = null as FileOutcome | null;
+    // What was stored or refused, in order: the file itself, or the media of
+    // a zip that holds several.
+    const parts: ArchivePart[] = [];
     const out = await importImage({ kind: 'blob', blob: file }, file.name, {
       categories: ['cdrom', 'hd'],
       unstated: true,
       admit,
       onSmall: async (path, name) => {
-        small = await probeStaged(path, name, quiet, admit);
+        const first = !parts.some((p) => p.outcome.stored);
+        const small = await probeStaged(path, name, quiet || !first, admit, !first);
+        parts.push({ name, outcome: small });
         return small.stored ? small.path : null;
       },
+      onStored: (name, { path, category, already }) =>
+        parts.push({
+          name,
+          outcome: { stored: true, category, path, ...(already ? { already: true } : {}) },
+        }),
     });
     if (out.handled) {
-      if (small) return small;
+      if (parts.length === 1) return parts[0].outcome;
+      const all = joinParts(parts);
+      if (all) return all;
       if (out.path && out.category)
         return {
           stored: true,
@@ -461,13 +497,7 @@ export async function acceptFilesAsCategory(
       if (!stored.ok && (await stagedArchiveFormat(staging))) {
         const inner = await probeArchive(staging, false, [category], true);
         if (inner?.stored) stored = { ok: true, path: inner.path };
-        if (inner?.stored && inner.more?.length) {
-          const all = [inner.member ?? '', ...inner.more.map((m) => m.name)];
-          showNotification(
-            `'${file.name}' holds ${all.length} ROMs, all stored: ${all.join(', ')}`,
-            'info',
-          );
-        }
+        if (inner) tellArchive(file.name, inner);
       }
     } finally {
       await rmPath(staging);
@@ -540,6 +570,8 @@ async function importDiskFile(
 ): Promise<string | null | undefined> {
   const out = await importImage({ kind: 'blob', blob: file }, file.name, {
     categories: [category],
+    // Every disk of a zip that holds several: each says so as it is stored.
+    onStored: () => undefined,
   });
   if (!out.handled) return undefined;
   if (out.path && autoMount) await autoMountIfEmpty(out.path, category);
@@ -657,7 +689,14 @@ async function probeAs(
   order: MediaTypeId[],
   // stated: validated as the kind strictly (MEDIA_TYPES[id].validate), as a
   // section's own Add does, not as an upload of no stated kind.
-  opts: { quiet: boolean; inArchive?: boolean; stated?: boolean; admit?: Admit },
+  // evident: the permissive hd probe takes only what shows itself a disk.
+  opts: {
+    quiet: boolean;
+    inArchive?: boolean;
+    stated?: boolean;
+    admit?: Admit;
+    evident?: boolean;
+  },
 ): Promise<FileOutcome | null> {
   for (const id of order) {
     // Half a Lisa ROM is never a disk, though the permissive hd probe would
@@ -674,6 +713,7 @@ async function probeAs(
     // letting the permissive hd probe store it as a disk image.
     if (result.reject) return { stored: false, reason: result.reject, severity: 'error' };
     if (!result.valid) continue;
+    if (id === 'hd' && opts.evident && !(await looksLikeDisk(path, name))) continue;
     // A drop onto a running machine with no drive for it: not stored.
     const refused = opts.admit ? await opts.admit(id, path) : null;
     if (refused) return { stored: false, reason: refused, severity: 'error' };
@@ -691,13 +731,71 @@ async function probeAs(
   return null;
 }
 
+// The names disk images go by, for one whose content shows nothing (a blank
+// disk).
+const DISK_NAME = /\.(img|image|dsk|hda|hfv|iso|toast|cdr|dmg|smi)$/i;
+
+// Whether the file at `path`, which a hard-disk drive would take, shows itself
+// to be a disk -- by a volume or partition map, a disk container, a ProFile's
+// layout or its name -- and is not just any file of a disk's size.  Among
+// several members of an archive the permissive hd probe needs more than size.
+async function looksLikeDisk(path: string, name: string): Promise<boolean> {
+  if (DISK_NAME.test(name)) return true;
+  const id = await identifyFile(gsEval, path).catch(() => null);
+  if (!id) return false;
+  return (
+    id.volumes.length > 0 ||
+    id.fits.includes('cd') ||
+    id.fits.includes('profile') ||
+    hasDiskContainer(id)
+  );
+}
+
+// What one medium of an archive (or file of a zip) came to, under its name.
+interface ArchivePart {
+  name: string;
+  outcome: FileOutcome;
+}
+
+// The media of one archive as one outcome: the first stored, with the others
+// and the refusals beside it; when none was stored, the first refusal, which
+// names its member.  Files that are simply no medium are left out.  Null when
+// that leaves nothing.
+function joinParts(parts: ArchivePart[]): FileOutcome | null {
+  const stored: StoredMember[] = [];
+  const refused: string[] = [];
+  let refusal: FileOutcome | null = null;
+  for (const { name, outcome: o } of parts) {
+    if (o.stored) {
+      const { category, path, already } = o;
+      stored.push({ name: o.member ?? name, category, path, ...(already ? { already } : {}) });
+      stored.push(...(o.more ?? []));
+      refused.push(...(o.refused ?? []));
+    } else if (o.severity === 'error') {
+      refused.push(`'${name}' ${o.reason}`);
+      refusal ??= { ...o, reason: `holds '${name}', which ${o.reason}` };
+    }
+  }
+  if (!stored.length) return refusal;
+  const [{ name: member, ...first }, ...more] = stored;
+  return {
+    stored: true,
+    ...first,
+    member,
+    ...(more.length ? { more } : {}),
+    ...(refused.length ? { refused } : {}),
+  };
+}
+
 // Probe a staged upload to figure out what kind of media it is, and store
-// it as that.  The staged file is the caller's to discard.
+// it as that.  The staged file is the caller's to discard.  `evident`: see
+// probeAs.
 async function probeStaged(
   path: string,
   name: string,
   quiet: boolean,
   admit?: Admit,
+  evident = false,
 ): Promise<FileOutcome> {
   // The strict types first: a ROM dump named .bin is a ROM, not MacBinary.
   const strict = await probeAs(path, name, STRICT_ORDER, { quiet, admit });
@@ -707,8 +805,7 @@ async function probeStaged(
   // file is one -- zip, StuffIt, Compact Pro, BinHex, MacBinary, gzip -- is
   // the core's format registry's call, from its content, not its name.  The
   // archive is a VFS namespace, so its members are probed where they are
-  // and only the first medium that validates is copied out: nothing else is
-  // unpacked.  A disk image in a single-file wrapper (a MacBinary NDIF) is
+  // and only the media among them are copied out: nothing else is unpacked.  A disk image in a single-file wrapper (a MacBinary NDIF) is
   // no archive of media but the disk itself, which the core reads through
   // the wrapper: it is stored as it is, as a hard disk, as the hard-disk
   // section's Load image stores it.  Searching its volume for media
@@ -724,7 +821,7 @@ async function probeStaged(
     );
 
   return (
-    (await probeAs(path, name, ['hd'], { quiet, admit })) ?? {
+    (await probeAs(path, name, ['hd'], { quiet, admit, evident })) ?? {
       stored: false,
       reason: "doesn't look like a ROM, floppy, HD, CD, or archive",
       severity: 'warning',
@@ -733,10 +830,12 @@ async function probeStaged(
 }
 
 // Probe the members of the archive staged at `stagingPath` through its VFS
-// path: every file, in listing order, as the kinds of `order`, until one
-// validates (`stated`: as that kind strictly, for a section's own Add).
-// Dot files (AppleDouble "._" sidecars, which some zips carry) are never
-// media.  Null when no member is a medium.
+// path: every file, in listing order, as the kinds of `order`, each medium
+// stored (`stated`: as that kind strictly, for a section's own Add).  A file
+// that only might be a disk by its size (looksLikeDisk) is taken when nothing
+// else in the archive is a medium: the first such.  Dot files (AppleDouble
+// "._" sidecars, which some zips carry) are never media.  Null when no member
+// is a medium.
 async function probeArchive(
   stagingPath: string,
   quiet: boolean,
@@ -753,49 +852,28 @@ async function probeArchive(
     showNotification(msg.charAt(0).toUpperCase() + msg.slice(1), 'error');
     return null;
   }
-  for (const [i, inner] of members.entries()) {
-    const base = inner.split('/').pop() ?? '';
-    if (!base || base.startsWith('.')) continue;
-    // Stored under its member name, made safe for OPFS (an HFS-derived
-    // name can carry ':').
-    const outcome = await probeAs(inner, opfsSafeName(base), order, {
-      quiet,
-      inArchive: true,
-      stated,
-      admit,
-    });
-    if (!outcome) continue;
-    // A refusal names the member it is about.
-    if (!outcome.stored) return { ...outcome, reason: `holds '${base}', which ${outcome.reason}` };
-    // A ROM set is commonly one archive: every ROM in it is stored, not the
-    // first alone.
-    if (outcome.category === 'rom') {
-      const more = await moreRoms(members.slice(i + 1), stated);
-      if (more.length) return { ...outcome, member: base, more };
+  const parts: ArchivePart[] = [];
+  for (const evident of [true, false]) {
+    for (const inner of members) {
+      const base = inner.split('/').pop() ?? '';
+      if (!base || base.startsWith('.')) continue;
+      // The first one stored says so itself; the caller lists the others.
+      // Stored under its member name, made safe for OPFS (an HFS-derived
+      // name can carry ':').
+      const first = !parts.some((p) => p.outcome.stored);
+      const outcome = await probeAs(inner, opfsSafeName(base), order, {
+        quiet: quiet || !first,
+        inArchive: true,
+        stated,
+        admit,
+        evident,
+      });
+      if (outcome) parts.push({ name: base, outcome });
+      if (outcome && !evident) break;
     }
-    return outcome;
+    if (parts.length) break;
   }
-  return null;
-}
-
-// The ROMs among an archive's `members` after the first one stored: each
-// stored, quietly (the caller lists them), and named by its member name.
-async function moreRoms(
-  members: string[],
-  stated: boolean,
-): Promise<Array<{ name: string; path: string; already?: boolean }>> {
-  const out: Array<{ name: string; path: string; already?: boolean }> = [];
-  for (const inner of members) {
-    const base = inner.split('/').pop() ?? '';
-    if (!base || base.startsWith('.')) continue;
-    const o = await probeAs(inner, opfsSafeName(base), ['rom'], {
-      quiet: true,
-      inArchive: true,
-      stated,
-    });
-    if (o?.stored) out.push({ name: base, path: o.path, ...(o.already ? { already: true } : {}) });
-  }
-  return out;
+  return joinParts(parts);
 }
 
 // The archive format of the file at `path` ("zip", "sit", "cpt", "hqx",

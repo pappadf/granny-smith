@@ -625,4 +625,60 @@ describe('an archive of several ROMs', () => {
     ).toBe(true);
     expect(bridge.paths()).not.toContain('machine.boot');
   });
+
+  // The members of a fake zip at `kit.zip`: its media in the zip's own order.
+  const serveZip = (members: Record<string, Uint8Array>) => {
+    const isArchive = (p: string) => /kit\.zip$/.test(p);
+    bridge.reply('files.identify', (a: unknown) => {
+      const p = (a as [string])[0];
+      if (isArchive(p)) return { ...fakeIdentify(p), opens: false, archive: 'zip' };
+      // A file of a disk's size, with nothing in it a disk has.
+      if (/\.mov$/.test(p)) return { ...fakeIdentify(p), fits: ['hd'], kind: 'hd' };
+      return fakeIdentify(p);
+    });
+    bridge.reply('files.list', (a: unknown) => {
+      const dir = (a as [string])[0];
+      if (!isArchive(dir)) return [];
+      for (const [name, bytes] of Object.entries(members)) files.set(`${dir}/${name}`, bytes);
+      return Object.keys(members).map((name) => ({ name, kind: 'file' }));
+    });
+    return new File([new TextEncoder().encode('PK not really')], 'kit.zip');
+  };
+  const romBytes = (id: number) => new Uint8Array(64 * 1024).fill(0x52).fill(id, 1, 2);
+  const images = () => [...files.keys()].filter((p) => p.startsWith('/opfs/images/')).sort();
+
+  it('stores a ROM and disks from one zip, and no other file, and lists them', async () => {
+    const zip = serveZip({
+      'intro.mov': new Uint8Array(500 * 1024),
+      'mac.rom': romBytes(1),
+      'disk 1.img': new Uint8Array(819200).fill(0xa1),
+      'disk 2.img': new Uint8Array(819200).fill(0xa2),
+    });
+    await acceptFiles([zip], { autoBootOnRom: false });
+    expect(images()).toEqual([
+      '/opfs/images/fd/disk 1.img',
+      '/opfs/images/fd/disk 2.img',
+      '/opfs/images/rom/ROM1',
+    ]);
+    expect(toastText()).toContain(
+      "'kit.zip' holds 3 media (1 ROM, 2 floppies), all stored: mac.rom, disk 1.img, disk 2.img",
+    );
+  });
+
+  it('names what it did not store, with the reason', async () => {
+    bridge.reply('catalog.proms.identify', (a: unknown) =>
+      /x86/.test((a as [string])[0])
+        ? { recognised: false, reason: 'an expansion ROM for a PC' }
+        : { recognised: false },
+    );
+    const zip = serveZip({
+      'x86.bin': new Uint8Array(32768),
+      'disk 1.img': new Uint8Array(819200).fill(0xa1),
+    });
+    await acceptFiles([zip], { autoBootOnRom: false });
+    expect(images()).toEqual(['/opfs/images/fd/disk 1.img']);
+    expect(toastText()).toContain(
+      "'kit.zip': 1 stored (1 floppy): disk 1.img; not stored: 'x86.bin' is an expansion ROM for a PC",
+    );
+  });
 });

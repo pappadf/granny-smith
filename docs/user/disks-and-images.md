@@ -18,9 +18,10 @@ them, and how to manage the ones you have stored.
 
 Wrappers and archives are opened for you: **zip**, **gzip** (`.gz`),
 **StuffIt** (`.sit`, `.sea`), **Compact Pro** (`.cpt`), **BinHex**
-(`.hqx`), **MacBinary** (`.bin`) and **tar**. A disk inside one of them is
-found and taken out automatically; every ROM in one is stored (a ROM set
-is often one zip), and the message lists them. A disk image that is only wrapped
+(`.hqx`), **MacBinary** (`.bin`) and **tar**. The ROMs, video ROMs and disks
+inside one of them are found and taken out automatically; when there are
+several, all are stored, and the message lists them, with the reason for
+any that was not. A disk image that is only wrapped
 (a MacBinary or BinHex Disk Copy 6 image, such as `name.img.bin`) is
 the disk itself: it is stored and used as a hard disk as it is, wrapper
 and all. (7-Zip archives are not supported: extract them on your

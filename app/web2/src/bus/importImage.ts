@@ -40,7 +40,13 @@ import { sanitizeName } from '@/lib/fileName';
 import { scratchPath } from '@/lib/opfsPaths';
 import { MEDIA_TYPES, LARGE_IMPORT_BYTES, validateUnstated, type MediaTypeId } from '@/lib/media';
 import { findMember } from '@/lib/mediaUrl';
-import { zipEntries, sniffContainer, decompressor, ZipStreamError } from '@/lib/zipStream';
+import {
+  zipEntries,
+  sniffContainer,
+  sniffDisk,
+  decompressor,
+  ZipStreamError,
+} from '@/lib/zipStream';
 
 export type DiskCategory = Extract<MediaTypeId, 'hd' | 'cdrom'>;
 
@@ -63,6 +69,12 @@ export interface ImportOptions {
   // nothing is used from the scratch area.  Absent: small files are imported
   // as disks too.
   onSmall?: (path: string, name: string) => Promise<string | null>;
+  // Given, every medium of a zip is taken, not the first alone: this hears
+  // each disk stored from it (small files go to onSmall instead).
+  onStored?: (
+    name: string,
+    placed: { path: string; category: DiskCategory; already?: boolean },
+  ) => void;
   // Progress (bytes of the source read; its length when known; bytes stored).
   onProgress?: (read: number, total: number | null, stored: number) => void;
   // The name to store the image under, and to report it as, instead of its
@@ -734,6 +746,7 @@ export async function importImage(
       zipCancel = () => entries.return(undefined).catch(() => undefined);
       const member = opts.member ?? null;
       const tried: string[] = [];
+      let first: ImportOutcome | null = null; // the first medium stored
       for await (const e of entries) {
         if (cancel) throw new ImportCancelled();
         if (member !== null) {
@@ -751,18 +764,36 @@ export async function importImage(
           ...opts,
           onProgress: (_r, _t, stored) => opts.onProgress?.(zipRead, total, stored),
         };
+        const base = e.name.split('/').pop() || e.name;
+        let stream = e.open();
+        // Beside a medium already stored, a file imported as a disk must
+        // show itself to be one, by its name or its first sectors: any bytes would do.
+        const asDisk = !opts.onSmall || (e.size !== null && e.size > LARGE_IMPORT_BYTES);
+        if (first && asDisk && !RAW_EXT.test(base)) {
+          const peek = await headOf({ kind: 'stream', stream, total: e.size }, 32774);
+          stream = (peek.src as { stream: ReadableStream<Uint8Array> }).stream;
+          if (!sniffDisk(peek.head)) {
+            await stream.pipeTo(new WritableStream()); // on to the next member
+            continue;
+          }
+        }
         const out = await importDecoded(
-          { kind: 'stream', stream: e.open(), total: e.size },
-          e.name.split('/').pop() || e.name,
+          { kind: 'stream', stream, total: e.size },
+          base,
           memberOpts,
           cancelled,
           (w) => (live.reader = w),
         );
         // A named member is the answer whatever it came to; for a bare
         // archive, the first member that stored is (one that did not was
-        // removed, and the next is tried from the same stream).
-        if (member !== null || out.path) return out;
+        // removed, and the next is tried from the same stream) -- or each of
+        // them, for a caller that hears them all.
+        if (member !== null || (out.path && !opts.onStored)) return out;
+        if (!out.path) continue;
+        first ??= out;
+        if (out.category) opts.onStored?.(base, { ...out, path: out.path, category: out.category });
       }
+      if (first) return first;
       if (member !== null) {
         const shown = tried.slice(0, 5).join(', ');
         showNotification(
