@@ -487,6 +487,7 @@ static void v8_children(const void *params, struct object_emit *e) {
         .companion = b->cuda ? RBV_BOARD_CUDA : RBV_BOARD_EGRET,
         .asc_version = b->asc_version,
         .asc_fifo_only = true,
+        .asc_mono = !b->asc_stereo,
     };
     int drives = p->floppies;
     uint8_t sense = b->crt_width ? b->crt_sense : (uint8_t)(p->slots->builtin_sense & 7u);

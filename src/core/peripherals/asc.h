@@ -76,12 +76,14 @@ void asc_set_mix(asc_t *asc, asc_mix_t mix);
 // The sound block as the build engine makes it (machine_build.h): `sound`,
 // a node of the shared `asc` sound class, with these parameters -- the
 // board's speaker fold, and the variant a board carries (0: the ASC's own
-// version byte; fifo_only: no wavetable, always draining, the V8's; easc:
+// version byte; fifo_only: no wavetable, always draining, the V8's; mono:
+// that block with FIFO A alone, as all but the LC 520's kin; easc:
 // the Enhanced ASC, which sets its own version byte).
 typedef struct asc_params {
     asc_mix_t mix;
     uint8_t version;
     bool fifo_only;
+    bool mono;
     bool easc;
 } asc_params_t;
 
@@ -95,8 +97,9 @@ void asc_set_version(asc_t *asc, uint8_t version);
 // mode, the FIFOs draining at the sample rate from power-on (the V8 family's
 // "subset of the Apple Sound Chip", which "does not support wavetable mode";
 // the Color Classic's ROM plays its boot sound without ever writing the mode
-// register).  Call right after asc_init.
-void asc_set_fifo_only(asc_t *asc);
+// register).  A `mono` block plays FIFO A alone, and its interrupt follows that
+// FIFO's level only.  Call right after asc_init.
+void asc_set_fifo_only(asc_t *asc, bool mono);
 
 // Makes this the Enhanced ASC (343S1036): VERSION $B0, no wavetable mode, a
 // fixed 44.1 kHz output with per-channel sample-rate conversion, CD-XA

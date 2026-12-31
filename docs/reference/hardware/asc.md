@@ -646,13 +646,21 @@ the FIFO contains fewer than 512 bytes — acting as a plain threshold
 comparator.
 
 On the FIFO-only block of the V8 family the **interrupt output follows the
-level too**: it is asserted while either FIFO holds fewer than 512 bytes,
+level too**: it is asserted while a FIFO it plays holds fewer than 512 bytes,
 whether or not the FIFO was ever filled past half. The System 7.1 Sound
 Manager on an LC II depends on it: it starts a sound by writing the mode and
 clock rate, reading `ascFifoInt` once, and then waiting for the interrupt
 on an empty FIFO — with a transition-only interrupt every SysBeep stays
 silent. A status read clears only the latched bits; the output stays
 asserted while the level holds.
+
+Most of these blocks are monaural: the V8 has one 1 KB FIFO and "produce[s]
+one channel of PWM sound" (Apple, *Macintosh Hardware Overview*, rev. 2,
+1991, §8, p. 45). There **the interrupt follows FIFO A alone**. Sound Manager
+3 (System 7.5 and later) relies on it: for a version byte of `$E0` its
+interrupt routine tests only bit 0 and refills only FIFO A, so an interrupt
+that also waited for FIFO B would never be released. The LC 520, LC 550 and
+Color Classic II have stereo sound, and the Sound Manager fills both FIFOs.
 
 ### 6.5 Interrupt Acknowledgment Lifecycle
 

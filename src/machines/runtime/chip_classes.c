@@ -268,7 +268,7 @@ static void *asc_build_construct(struct object *self, const void *params, struct
     if (p->version)
         asc_set_version(asc, p->version);
     if (p->fifo_only)
-        asc_set_fifo_only(asc); // no wavetable, always draining
+        asc_set_fifo_only(asc, p->mono); // no wavetable, always draining
     if (p->easc)
         asc_set_easc(asc); // the Enhanced ASC
     asc_set_mix(asc, p->mix); // the board's speaker fold (not checkpointed)
@@ -288,6 +288,7 @@ static const param_field_t asc_fields[] = {
     PARAM_FIELD(asc_params_t, mix, PARAM_INT, "mix"),
     PARAM_FIELD(asc_params_t, version, PARAM_UINT, "version"),
     PARAM_FIELD(asc_params_t, fifo_only, PARAM_BOOL, "fifo_only"),
+    PARAM_FIELD(asc_params_t, mono, PARAM_BOOL, "mono"),
     PARAM_FIELD(asc_params_t, easc, PARAM_BOOL, "easc"),
 };
 const object_build_ops_t machine_asc_build_ops = {PARAM_FIELDS(asc_fields), .construct = asc_build_construct,

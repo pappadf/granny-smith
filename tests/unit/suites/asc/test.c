@@ -858,7 +858,7 @@ TEST(test_restore_running_chip_schedules_no_drain) {
 // waiting for it on a never-filled FIFO is woken.
 TEST(test_fifo_only_level_interrupt) {
     fresh();
-    asc_set_fifo_only(g_asc);
+    asc_set_fifo_only(g_asc, false);
     asc_power_on(g_asc); // running from power-on
     ASSERT_TRUE(!s_cb1); // asserted (CB1 low) at once: both FIFOs empty
     for (int i = 0; i < 600; i++) {
@@ -868,6 +868,20 @@ TEST(test_fifo_only_level_interrupt) {
     ASSERT_TRUE(s_cb1); // both above half: released
     tick(100);
     ASSERT_TRUE(!s_cb1); // drained below half again
+}
+
+// A mono FIFO-only block plays channel A alone: the empty FIFO B does not hold
+// the interrupt, so filling A releases it.
+TEST(test_fifo_only_mono_interrupt) {
+    fresh();
+    asc_set_fifo_only(g_asc, true);
+    asc_power_on(g_asc);
+    ASSERT_TRUE(!s_cb1); // asserted: FIFO A is empty
+    for (int i = 0; i < 600; i++)
+        wr(0x000, 0x80);
+    ASSERT_TRUE(s_cb1); // released with B still empty
+    tick(100);
+    ASSERT_TRUE(!s_cb1); // A drained below half again
 }
 
 // ============================================================================
@@ -1017,6 +1031,7 @@ int main(void) {
     RUN(test_idle_batch_ignores_the_host_batch_after_restore);
     RUN(test_restore_running_chip_schedules_no_drain);
     RUN(test_fifo_only_level_interrupt);
+    RUN(test_fifo_only_mono_interrupt);
     RUN(test_easc_registers);
     RUN(test_easc_level_interrupt);
     RUN(test_easc_playback_scale);

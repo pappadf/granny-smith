@@ -222,15 +222,15 @@ static const v8_board_t lciiip_board = SONORA_BOARD(0xA55A0003u, .vram_simm = tr
 
 // The LC 520 and 550: CPU ID $A55A0100 / $A55A0101; the display cabled as
 // the 13" RGB, sense 110, 640 x 480 (LC 520 Developer Note Table 2-1, p. 25:
-// the AppleColor High-Resolution RGB timing); Cuda.
-#define LC520_CRT .crt_width = 640, .crt_height = 480, .crt_sense = 6, .cuda = true
+// the AppleColor High-Resolution RGB timing); stereo sound; Cuda.
+#define LC520_CRT .crt_width = 640, .crt_height = 480, .crt_sense = 6, .asc_stereo = true, .cuda = true
 static const v8_board_t lc520_board = SONORA_BOARD(0xA55A0100u, LC520_CRT);
 static const v8_board_t lc550_board = SONORA_BOARD(0xA55A0101u, LC520_CRT);
 
 // The Color Classic II: the LC 550's CPU ID; the CRT cabled as the 12" RGB
-// (sense 010); Cuda.
+// (sense 010); stereo sound; Cuda.
 static const v8_board_t colorclassicii_board =
-    SONORA_BOARD(0xA55A0101u, .crt_width = 512, .crt_height = 384, .crt_sense = 2, .cuda = true);
+    SONORA_BOARD(0xA55A0101u, .crt_width = 512, .crt_height = 384, .crt_sense = 2, .asc_stereo = true, .cuda = true);
 
 // ============================================================
 // Profiles

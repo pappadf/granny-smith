@@ -19,6 +19,8 @@
 #                   checkpoint round-trip through a Classic II boot
 #   lcii-71-sysbeep LC II, 7.1 HD: a Sound Manager beep (click outside the
 #                   Finder's Find dialog) is not silent
+#   lcii-753-sysbeep  LC II, 7.5.3 HD: the same beep under Sound Manager 3,
+#                   and the Mac runs on after it
 #
 #   make integration-test-suite-v8
 #   make integration-test-suite-v8 TEST_VARS="ROW=lcii-71-hd"   one row only
