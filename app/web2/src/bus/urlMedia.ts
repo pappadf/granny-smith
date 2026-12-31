@@ -84,6 +84,7 @@ import { floppyDriveType, identifyRom, MEDIA_TYPES, type MediaTypeId } from '@/l
 import {
   addUrlConfigParam,
   applyUrlConfig,
+  busNamedDrive,
   emptyUrlConfigParams,
   isUrlConfigParam,
   type UrlConfigParams,
@@ -344,6 +345,18 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   bootAbort = new AbortController();
   userCancelled = false;
   stalledUrls.clear();
+
+  // A Mac started without the drives its link means shows a black screen or a
+  // "?": the link stops here, before anything is downloaded.
+  const outdated = params.rom ? busNamedDrive(params.settings, params.config) : null;
+  if (outdated) {
+    const why =
+      `it names its disk drives in an old way (${outdated}) that no longer works. ` +
+      'Ask for a new link, or start the Mac from New Machine';
+    showNotification(`The link was not started: ${why}`, 'error');
+    setUrlBootStage('failed', `The link is out of date: ${why}.`);
+    return false;
+  }
 
   // Slot -> the path to attach it from: its persisted path, or undefined
   // when the fetch failed or the file was rejected.  One download at a time:

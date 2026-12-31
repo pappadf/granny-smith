@@ -107,7 +107,9 @@ spaces.
 | `config=` | `config=<…>` | A complete configuration, as the dialog holds it (base64url-encoded JSON). The other parameters then edit it. Everything but the expansion cards can be said with the readable parameters above, so links rarely need it. |
 
 A value the model does not offer is shown in a notice and left out — the
-machine boots without that change. An option the model does not have at
+machine boots without that change. A link that names its drives by bus and
+number, as older ones did (`storage=ata0:0:hd`), is not started at all: a
+message says so, and nothing is downloaded. An option the model does not have at
 all (`addressing=` on a Plus) is ignored.
 
 Example — a Macintosh IIfx with 16 MB, in 32-bit mode from the first

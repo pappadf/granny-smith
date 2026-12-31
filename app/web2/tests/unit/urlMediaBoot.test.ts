@@ -208,6 +208,27 @@ describe('URL media: an unvalidated download is rejected, never attached from sc
     });
   });
 
+  // Drives named by a bus id, as links once did: the boot would come up
+  // without them.
+  it.each([
+    ['storage=ata0:0:hd,scsi:3:cd', 'storage=ata0:0:hd'],
+    ['startup=ata0:0:3', 'startup=ata0:0:3'],
+    [`config=${btoa('{"storage":[{"bus":"scsi","unit":0,"type":"hd"}]}')}`, 'config='],
+  ])('a link with %s stops before it downloads', async (param, named) => {
+    served['plus.rom'] = PLUS_ROM;
+    const { beginUrlBoot, urlBoot, _resetUrlBootForTests } = await import('@/state/urlBoot.svelte');
+    beginUrlBoot(null);
+    try {
+      expect(await processUrlMedia(new URLSearchParams(`rom=plus.rom&${param}`))).toBe(false);
+      expect(urlBoot.stage).toBe('failed');
+    } finally {
+      _resetUrlBootForTests();
+    }
+    expect(toastText()).toContain(`names its disk drives in an old way (${named})`);
+    expect(bridge.paths()).not.toContain('machine.boot');
+    expect(files.size).toBe(0);
+  });
+
   // A file that is not a zip, named as one with a member path.
   it('a member of a file that is not a zip says so', async () => {
     served['plus.rom'] = PLUS_ROM;

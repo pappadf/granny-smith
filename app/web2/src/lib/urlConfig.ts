@@ -177,6 +177,24 @@ function parseStorage(profile: MachineProfile, s: string): StorageDevice[] | str
   return out;
 }
 
+// The part of a link that names a drive by a bus id and a unit
+// ("ata0:0:hd", startup "ata0:0", a config= document's `bus`), or null.
+// Links have to name it by its bay's path, which always has a dot, and such a
+// link cannot put its disks where it means to.
+export function busNamedDrive(
+  params: UrlConfigParams,
+  config: Record<string, unknown> | null,
+): string | null {
+  const entry = (params.storage ?? '').split(/[,;]/).find((e) => /^\s*[^:\s.]+:\d+:/.test(e));
+  if (entry) return `storage=${entry.trim()}`;
+  if (/^\s*[^:\s.]+:\d+/.test(params.startup ?? '')) return `startup=${params.startup!.trim()}`;
+  const storage = Array.isArray(config?.storage) ? config.storage : [];
+  const named = [...storage, config?.startup].some(
+    (d) => d !== null && typeof d === 'object' && 'bus' in d,
+  );
+  return named ? 'config=' : null;
+}
+
 // startup=: "<bay>[:<partition>]", a bay of the tree, or "none" for no
 // startup device; undefined when it is neither.
 function parseStartup(profile: MachineProfile, s: string): StartupDevice | null | undefined {
