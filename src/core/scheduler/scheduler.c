@@ -23,6 +23,7 @@
 #include "media.h" // system_drive_io_counts
 #include "memory.h"
 #include "object.h"
+#include "out.h"
 #include "platform.h"
 #include "platform_hooks.h"
 #include "shell.h"
@@ -604,6 +605,12 @@ static void close_mode_if_stopped(struct scheduler *s) {
 // Returns false on overflow / zero-count / scheduler not initialised.
 bool scheduler_run_with_budget(scheduler_t *s, uint64_t instructions) {
     GS_ASSERT(s != NULL);
+    // Switched off: the run ends at once.  Without a CPU to run, emulated
+    // time would rush on.
+    if (system_powered_off()) {
+        out_printf("the machine is switched off (machine.restart switches it on)\n");
+        return true;
+    }
     uint32_t eff_x256 = s->cpi_eff_x256;
 
     // Cancel any pending stop events from previous limited runs

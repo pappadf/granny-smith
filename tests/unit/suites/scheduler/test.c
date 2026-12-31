@@ -182,6 +182,11 @@ void system_drive_io_counts(uint64_t reads[DRIVE_KIND_COUNT], uint64_t writes[DR
     reads[0] = g_host.disk_reads;
 }
 
+// The machine's supply: always on
+bool system_powered_off(void) {
+    return false;
+}
+
 // The screen's frame event: nothing to count here
 void screen_frame_done(void) {}
 const struct cpu_debug_if *system_cpu_debug_if(void) {
