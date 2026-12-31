@@ -157,6 +157,24 @@ describe('ImageCategorySection — rename and delete', () => {
     }
   });
 
+  // Another tab's machine holds the image's lock (lib/fileLocks).
+  it.each(['Rename', 'Delete'])('refuses %s of an image another tab uses', async (label) => {
+    const held = [{ name: 'gs-file:/opfs/images/fd/Disk_Tools.dsk' }];
+    Object.defineProperty(navigator, 'locks', {
+      value: { query: async () => ({ held }) },
+      configurable: true,
+    });
+    try {
+      const item = (await menuFor('Disk_Tools.dsk')).find((e) => e.textContent?.trim() === label)!;
+      expect(item.getAttribute('aria-disabled')).toBe('true');
+      expect(item.getAttribute('title')).toMatch(/another tab/);
+    } finally {
+      closeContextMenu();
+      // @ts-expect-error test cleanup of the stub
+      delete navigator.locks;
+    }
+  });
+
   // A name another image has is refused under the field.
   it('refuses a name another image already has', async () => {
     await click(await menuFor('Disk_Tools.dsk'), 'Rename');

@@ -24,6 +24,8 @@
     mountImage,
     insertFloppy,
     imageInUseUnder,
+    usedByOtherTab,
+    OTHER_TAB_REFUSAL,
     romInUseUnder,
     ROM_IN_USE_REFUSAL,
     pathsInUse,
@@ -107,6 +109,14 @@
     if (rom) {
       showNotification(
         `Can't ${verb} '${rom.split('/').pop()}'. ${ROM_IN_USE_REFUSAL}.`,
+        'warning',
+      );
+      return true;
+    }
+    const elsewhere = await usedByOtherTab(paths);
+    if (elsewhere) {
+      showNotification(
+        `Can't ${verb} '${elsewhere.split('/').pop()}'. ${OTHER_TAB_REFUSAL}.`,
         'warning',
       );
       return true;

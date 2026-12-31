@@ -162,7 +162,7 @@ Right-click an image:
 | **Export as raw image…** | Download a `.dmg` as a plain, uncompressed image. |
 | **Compact (store as .dmg)** | Convert a large raw hard-disk or CD image to compact storage and remove the raw file. Saved machines that use the raw file will no longer find it. |
 | **Rename** | Rename the stored file. Not while it is inserted or mounted (the item is greyed): eject or unmount it first. |
-| **Delete** | Remove it (asks first). Not while it is inserted or mounted. Not the ROM of the running machine either (greyed, as is **Rename**): its saved state needs the file to resume. Shut the machine down first. |
+| **Delete** | Remove it (asks first). Not while it is inserted or mounted. Not the ROM of the running machine either (greyed, as is **Rename**): its saved state needs the file to resume. Shut the machine down first. Both are greyed too while a machine in another tab of the browser uses the file. |
 
 ## 5. The Filesystem panel
 

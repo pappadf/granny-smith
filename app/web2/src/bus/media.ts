@@ -23,6 +23,7 @@ import {
 import { images, type MountInfo } from '@/state/images.svelte';
 import { showNotification } from '@/state/toasts.svelte';
 import { findRole } from '@/lib/objectFind';
+import { holdFiles, filesHeldElsewhere } from '@/lib/fileLocks';
 import { getActiveProfile } from './profile';
 import { isTaggedEnum, isTaggedObject } from '@/lib/taggedValue';
 
@@ -334,12 +335,35 @@ export async function pathsInUse(): Promise<Set<string>> {
   return out;
 }
 
-// The first image in use that is one of `paths` or lies under one of them (a
+// The first of `used` that is one of `paths` or lies under one of them (a
 // folder, an archive holding the medium), or null.
-export async function imageInUseUnder(paths: string[]): Promise<string | null> {
-  const used = await pathsInUse();
-  for (const p of paths) for (const u of used) if (u === p || u.startsWith(`${p}/`)) return u;
+function usedUnder(used: Iterable<string>, paths: string[]): string | null {
+  for (const u of used) if (paths.some((p) => u === p || u.startsWith(`${p}/`))) return u;
   return null;
+}
+
+// The first image the running machine uses that is, or lies under, one of
+// `paths`, or null.
+export async function imageInUseUnder(paths: string[]): Promise<string | null> {
+  return usedUnder(await pathsInUse(), paths);
+}
+
+// The same for the images and ROMs the machines of other tabs use.
+export async function usedByOtherTab(paths: string[]): Promise<string | null> {
+  return usedUnder(await filesHeldElsewhere(), paths);
+}
+
+// Why a file another tab's machine uses is not deleted, moved or renamed.
+export const OTHER_TAB_REFUSAL =
+  'The machine in another tab of this browser is using it: shut it down there, or close that tab, first';
+
+// Tell the other tabs which images and ROMs this tab's machine uses (none
+// when `live` is false).  A later call supersedes one still asking the core.
+let claimGen = 0;
+export async function claimFilesInUse(live: boolean): Promise<void> {
+  const gen = ++claimGen;
+  const files = live ? [...(await pathsInUse()), ...(await machineRomPaths().catch(() => []))] : [];
+  if (gen === claimGen) holdFiles(files);
 }
 
 // The files the running machine's ROM was loaded from (one, or both chips

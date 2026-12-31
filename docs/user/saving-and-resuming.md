@@ -56,7 +56,9 @@ tab's machine: it does not offer to resume it, and nothing it does (Start
 fresh included) changes the other tab's saved state. The new tab keeps an
 automatic checkpoint of its own, which a reload of that tab resumes. The
 Checkpoints panel (§4) lists the other tab's autosave too, but will not
-load or delete it while that tab runs it.
+load or delete it while that tab runs it. In the same way, an image or a
+ROM that a machine in another tab is using can't be renamed, moved or
+deleted until you shut that machine down or close its tab.
 
 **Shared folder.** A resumed machine is not connected to the shared
 folder any more, even though the **Shared** icon is still on its desktop:

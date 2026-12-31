@@ -13,6 +13,8 @@
     detectFdDriveCount,
     ejectMedia,
     imageInUseUnder,
+    usedByOtherTab,
+    OTHER_TAB_REFUSAL,
     romInUseUnder,
     HD_UNMOUNT_REFUSAL,
     ROM_IN_USE_REFUSAL,
@@ -208,6 +210,7 @@
       );
       return;
     }
+    const elsewhere = (await usedByOtherTab([entry.path])) !== null;
     const items: ContextMenuItem[] = [];
     if (cat === 'fd' || cat === 'hd' || cat === 'cd') {
       const verb = isRemovable ? (mounted ? 'Eject' : 'Insert') : mounted ? 'Unmount' : 'Mount';
@@ -248,18 +251,24 @@
     if ((cat === 'hd' || cat === 'cd') && /\.dmg$/i.test(entry.name))
       items.push({ label: 'Export as raw image…', action: () => doDownloadRaw(entry) });
     if ((cat === 'hd' || cat === 'cd') && !/\.dmg$/i.test(entry.name) && !mounted)
-      items.push({ label: 'Compact (store as .dmg)', action: () => doCompact(entry) });
-    // The running ROM, or an image the machine has inserted or mounted, is
-    // not renamed or deleted: greyed, with the reason (refuseInUse says the
+      items.push({
+        label: 'Compact (store as .dmg)',
+        action: () => doCompact(entry),
+        ...(elsewhere ? { disabled: true, title: OTHER_TAB_REFUSAL } : {}),
+      });
+    // The running ROM, or an image a machine (this tab's or another's) has
+    // inserted or mounted, is not renamed or deleted: greyed, with the reason (refuseInUse says the
     // same when it is reached another way).
     const romPin = pinnedRom
       ? { disabled: true, title: ROM_IN_USE_REFUSAL }
-      : mounted
-        ? {
-            disabled: true,
-            title: `In use by the machine: ${isRemovable ? 'eject' : 'unmount'} it first`,
-          }
-        : {};
+      : elsewhere
+        ? { disabled: true, title: OTHER_TAB_REFUSAL }
+        : mounted
+          ? {
+              disabled: true,
+              title: `In use by the machine: ${isRemovable ? 'eject' : 'unmount'} it first`,
+            }
+          : {};
     items.push({ label: 'Rename', action: () => doRename(entry), ...romPin });
     items.push({ label: 'Delete', action: () => doDelete(entry), danger: true, ...romPin });
     openContextMenu(items, ev.clientX, ev.clientY);
@@ -405,6 +414,10 @@
   async function refuseInUse(entry: OpfsEntry, what: string): Promise<boolean> {
     if (await romInUseUnder([entry.path])) {
       showNotification(`Can't ${what} '${entry.name}'. ${ROM_IN_USE_REFUSAL}.`, 'warning');
+      return true;
+    }
+    if (await usedByOtherTab([entry.path])) {
+      showNotification(`Can't ${what} '${entry.name}'. ${OTHER_TAB_REFUSAL}.`, 'warning');
       return true;
     }
     if (!(await imageInUseUnder([entry.path]))) return false;

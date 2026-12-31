@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Workbench from './components/workbench/Workbench.svelte';
   import StatusBar from './components/status-bar/StatusBar.svelte';
   import CheckpointResumePrompt from './components/dialogs/CheckpointResumePrompt.svelte';
@@ -10,6 +11,9 @@
   import EmulatorHealthBanner from './components/common/EmulatorHealthBanner.svelte';
   import { applyAppearance } from '@/state/appearance.svelte';
   import { layout, chromeHidden } from '@/state/layout.svelte';
+  import { machine } from '@/state/machine.svelte';
+  import { images } from '@/state/images.svelte';
+  import { claimFilesInUse } from '@/bus/media';
   import { startPersistEffects } from '@/state/persist.svelte';
   import { startCapsLockSync } from '@/lib/capslock';
   import { startScreenKeyGuard } from '@/lib/screenKeys';
@@ -29,6 +33,15 @@
     };
     document.addEventListener('fullscreenchange', handler);
     return () => document.removeEventListener('fullscreenchange', handler);
+  });
+
+  // The other tabs see which images and ROMs this tab's machine is using.
+  const live = $derived(machine.status !== 'no-machine');
+  $effect(() => {
+    void machine.model;
+    void Object.keys(images.mounted);
+    const inUse = live;
+    untrack(() => void claimFilesInUse(inUse));
   });
 
   startPersistEffects();
