@@ -54,6 +54,8 @@ export interface FileIdentity {
   // The disk's data bytes, decoded (0 when it does not open).
   size: number;
   floppy: string;
+  // It opens with Mac boot blocks, without which no Mac starts from a floppy.
+  bootBlocks: boolean;
   fits: string[];
   kind: string;
   volumes: unknown[];
@@ -74,6 +76,7 @@ export async function identifyFile(gsEval: GsEval, path: string): Promise<FileId
     encoding: typeof o.encoding === 'string' ? o.encoding : '',
     size: typeof o.size === 'number' ? o.size : 0,
     floppy: typeof o.floppy === 'string' ? o.floppy : '',
+    bootBlocks: o.boot_blocks === true,
     fits: Array.isArray(o.fits) ? o.fits.filter((k): k is string => typeof k === 'string') : [],
     kind: typeof o.kind === 'string' ? o.kind : '',
     volumes: Array.isArray(o.volumes) ? o.volumes : [],

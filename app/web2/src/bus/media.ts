@@ -390,6 +390,14 @@ export async function identifyFloppy(path: string): Promise<string> {
   return (await identifyFile(gsEval, path))?.floppy ?? '';
 }
 
+// Whether the image at `path` is a floppy no Mac starts from (a data disk, a
+// PC disk, a blank one).  False for anything the core cannot say.
+export async function isDataFloppy(path: string): Promise<boolean> {
+  const id = await identifyFile(gsEval, path).catch(() => null);
+  // A MOOF's tracks may be copy-protected: what its sectors say is no proof.
+  return !!id?.floppy && !id.bootBlocks && !id.encoding.includes('moof');
+}
+
 // The kinds of drive that take the image at `path` (files.identify's
 // `fits`: floppy, hd, cd, profile), or null when the core cannot say.
 export async function diskFits(path: string): Promise<string[] | null> {

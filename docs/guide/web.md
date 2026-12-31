@@ -705,7 +705,7 @@ typed-dispatch and introspection surface.
   the card a video ROM / PCI expansion ROM belongs to, or `null`.
 - **`files.identify(path)`** → what a file is, for any drive, before a
   machine exists: `{opens, refusal, archive, encoding, file_size, size,
-  sectors, tags, floppy, map, hybrid, fits, kind, volumes}`.  `fits` lists
+  sectors, tags, floppy, boot_blocks, map, hybrid, fits, kind, volumes}`.  `fits` lists
   the kinds of drive that take it (`floppy`, `hd`, `cd`, `profile`) — what
   each Images-panel section validates by (`lib/media.ts`); `kind` is the one
   a drop of no stated kind is filed as (a CD-ROM only when it holds ISO

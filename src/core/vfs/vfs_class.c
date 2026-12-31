@@ -781,6 +781,10 @@ static DEF_METHOD(files_method_identify) {
     val_map_put(b, "sectors", val_uint(8, size / 512));
     val_map_put(b, "tags", val_uint(4, img ? img->file_tag_bytes : 0));
     val_map_put(b, "floppy", val_str(f.opens ? identify_floppy_name(image_layout(img)) : ""));
+    // The Mac ROMs' own test of a floppy to start from: boot blocks open with 'LK'.
+    uint8_t boot[2] = {0};
+    bool boots = f.opens && image_read_bytes(img, 0, boot, sizeof boot) == 0 && boot[0] == 'L' && boot[1] == 'K';
+    val_map_put(b, "boot_blocks", val_bool(boots));
     bool apm = false, hybrid = false;
     if (f.opens) {
         // The classifier the VFS mounts with, so a disc reported as a hybrid
@@ -1382,8 +1386,8 @@ static const member_t files_members[] = {
      .examples = EXAMPLES("files.identify \"/opfs/upload/disk.img\""),
      .doc = "What a file is: whether it opens as a disk image (and why not), its archive, wrapper layers, size, "
             "tags, floppy layout, partition map, Mac OS volumes, and which kinds of drive take it", .method = {.result_doc =
-                    "{opens, refusal, archive, encoding, file_size, size, sectors, tags, floppy, map, hybrid, "
-                    "fits, kind, rom, volumes}",
+                    "{opens, refusal, archive, encoding, file_size, size, sectors, tags, floppy, boot_blocks, "
+                    "map, hybrid, fits, kind, rom, volumes}",
                 .args = files_path_arg,
                 .nargs = 1,
                 .result = VK_MAP,

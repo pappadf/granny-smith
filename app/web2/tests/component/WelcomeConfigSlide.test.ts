@@ -20,6 +20,7 @@ const fake = vi.hoisted(() => ({
   calls: [] as Array<{ path: string; args: unknown }>,
   patch: null as null | ((id: string, t: Record<string, unknown>) => void),
   families: null as null | Array<{ label: string; models: string[] }>,
+  bootBlocks: true, // files.identify's boot_blocks of every floppy
   refuse: '', // machine.boot's error, when it refuses
 }));
 
@@ -45,6 +46,10 @@ vi.mock('@/bus/emulator', async (importOriginal) => {
         if (t && fake.patch) fake.patch(id, t);
         return t ?? null;
       }
+      if (path === 'files.identify')
+        return String(a[0]).includes('/fd/')
+          ? { opens: true, floppy: 'gcr800', fits: ['floppy'], boot_blocks: fake.bootBlocks }
+          : null;
       if (path === 'catalog.families' && fake.families) return fake.families;
       if (path === 'machine.boot') return fake.refuse ? { error: fake.refuse } : true;
       // The booted Plus: one floppy drive and its SCSI CD-ROM drive's bay at
@@ -91,6 +96,7 @@ beforeEach(() => {
   fake.patch = null;
   fake.families = null;
   fake.refuse = '';
+  fake.bootBlocks = true;
   setWelcomeSlide('configuration');
 });
 
@@ -396,6 +402,22 @@ describe('WelcomeConfigSlide: storage', () => {
       expect(attach?.args).toEqual(['/opfs/images/cd/system7.iso']);
     });
     expect(fake.calls.some((x) => x.path === 'machine.floppy.drive[0].insert')).toBe(true);
+  });
+});
+
+describe('WelcomeConfigSlide: a floppy without a System', () => {
+  it.each([
+    [false, true],
+    [true, false],
+  ])('boot blocks %s: warned %s', async (boots, warned) => {
+    fake.bootBlocks = boots;
+    const c = await open('plus');
+    choose($(c, '#cfg-fd0')!, 'Disk_Tools.dsk');
+    await new Promise((r) => setTimeout(r, 0));
+    await start(c);
+    await waitFor(() => expect(layout.welcomeSlide).toBe('home'));
+    const said = [...toasts.active, ...toasts.queued].map((t) => t.msg);
+    expect(said.some((m) => m.startsWith("'Disk_Tools.dsk' is not a startup disk"))).toBe(warned);
   });
 });
 

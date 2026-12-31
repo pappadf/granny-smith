@@ -9,7 +9,7 @@
   import { layout, requestConfigRom, setWelcomeSlide } from '@/state/layout.svelte';
   import { showNotification } from '@/state/toasts.svelte';
   import { initEmulator, opfs, whenModuleReady } from '@/bus';
-  import { diskFits, identifyFloppy, romIdentity } from '@/bus/media';
+  import { diskFits, identifyFloppy, isDataFloppy, romIdentity } from '@/bus/media';
   import { diskPartitions } from '@/bus/vfs';
   import { pickAndUploadAs } from '@/bus/upload';
   import {
@@ -775,7 +775,21 @@
           `Started with no disk in the hard disk at ${mc.storageLabel(profile, d)}: mount one from the Images tab`,
           'info',
         );
+    else await warnOfDataFloppies(media, Object.values(floppies));
     setWelcomeSlide('home');
+  }
+
+  // A Mac given nothing but floppies it cannot start from ejects them and
+  // waits at the blinking "?": say why.  (A Lisa's diskettes start without
+  // Mac boot blocks.)
+  async function warnOfDataFloppies(media: MediaImage[], floppies: string[]): Promise<void> {
+    if (media.length || profile?.capabilities.mmu?.kind === 'lisa_segment') return;
+    for (const f of floppies) if (!(await isDataFloppy(f))) return;
+    const names = floppies.map((f) => `'${f.split('/').pop()}'`).join(' and ');
+    showNotification(
+      `${names} ${floppies.length > 1 ? 'are not startup disks' : 'is not a startup disk'}: the Mac ejects it and waits for one that holds a System`,
+      'warning',
+    );
   }
 
   let loadingFile = $derived(Object.values(loadingImages)[0]);

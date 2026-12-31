@@ -284,6 +284,7 @@ error.
 | `file_size`, `size`, `sectors` | uint | host bytes; disk data bytes; 512-byte sectors |
 | `tags` | uint | tag bytes per sector the file *carries* (DiskCopy tag section, 532-byte layout), else 0 |
 | `floppy` | string | `gcr400`/`gcr800`/`mfm720`/`mfm1440` when floppy-sized, else `""` |
+| `boot_blocks` | bool | the disk opens with Mac boot blocks (`LK`), which a Mac ROM requires of a floppy it starts from |
 | `map` | string | `apm` or `""` |
 | `hybrid` | bool | ISO 9660 plus an HFS side |
 | `rom` | string | the ROM table's name for the file when it is a known CPU ROM (`rom_identify_data` over at most 4 MB), else `""`; such a file fits no drive |
