@@ -96,7 +96,7 @@
 // it whole, so no test inherits another's host.
 
 // The stub CPU's behaviours (see cpu_run_sprint below).
-enum { FAKE_RUN_ALL, FAKE_FAULT, FAKE_STOP, FAKE_STALL };
+enum { FAKE_RUN_ALL, FAKE_FAULT, FAKE_STOP, FAKE_STALL, FAKE_POST_DECREMENT };
 
 typedef struct {
     double now; // seconds; host_time_ms() returns it in milliseconds
@@ -208,7 +208,9 @@ static void test_frame(void *rx, uint32_t word) {
 //                 (memory_end_sprint, as a page fault or bus error does);
 //   FAKE_STOP  -- run cpu_k instructions, then STOP until an event fires;
 //   FAKE_STALL -- the first sprint opens with an I/O access stalling for
-//                 cpu_stall_cycles, then everything runs normally.
+//                 cpu_stall_cycles, then everything runs normally;
+//   FAKE_POST_DECREMENT -- every instruction stalls for cpu_stall_cycles and
+//                 takes its slot afterwards, as the PowerPC cores do.
 
 // A mid-sprint read of the instruction count, as the exception ring and the
 // log records take one: it must say what has run, not what has been burned
@@ -237,6 +239,15 @@ void cpu_run_sprint(cpu_t *restrict cpu, uint32_t *instructions) {
         }
         memory_end_sprint(instructions);
         mid_sprint_read(); // the exception entry, after the fault ended the sprint
+        return;
+    }
+    if (g_host.cpu_mode == FAKE_POST_DECREMENT) {
+        while (*instructions > 0) {
+            memory_io_penalty(g_host.cpu_stall_cycles);
+            g_host.cpu_executed++;
+            if (*instructions > 0)
+                (*instructions)--;
+        }
         return;
     }
     g_host.cpu_executed += *instructions;
@@ -2219,7 +2230,7 @@ TEST(test_a_step_is_exact_at_every_speed) {
         scheduler_apply_pacing(s, platform_pacing());
         for (size_t j = 0; j < sizeof counts / sizeof *counts; j++) {
             uint64_t ran = g_host.cpu_executed, i0 = cpu_instr_count();
-            ASSERT_TRUE(scheduler_step(s, counts[j], platform_pacing()));
+            ASSERT_EQ_INT(scheduler_step(s, counts[j], platform_pacing()), SCHED_STOP_BUDGET);
             ASSERT_EQ_INT((long long)(g_host.cpu_executed - ran), (long long)counts[j]);
             ASSERT_EQ_INT((long long)(cpu_instr_count() - i0), (long long)counts[j]);
             ASSERT_TRUE(!scheduler_is_running(s));
@@ -2238,11 +2249,45 @@ TEST(test_a_step_is_exact_across_a_stall) {
     g_host.cpu_stall_cycles = 200000;
     uint64_t c0 = scheduler_cpu_cycles(s), i0 = cpu_instr_count();
     g_host.count_base = i0;
-    ASSERT_TRUE(scheduler_step(s, 10, platform_pacing()));
+    ASSERT_EQ_INT(scheduler_step(s, 10, platform_pacing()), SCHED_STOP_BUDGET);
     ASSERT_EQ_INT((long long)(cpu_instr_count() - i0), 10);
-    ASSERT_TRUE(scheduler_step(s, 1, platform_pacing()));
+    ASSERT_EQ_INT(scheduler_step(s, 1, platform_pacing()), SCHED_STOP_BUDGET);
     ASSERT_EQ_INT((long long)(cpu_instr_count() - i0), 11);
     ASSERT_EQ_INT((long long)(scheduler_cpu_cycles(s) - c0), 200000 + 11 * 4); // the stall was paid once
+    teardown(s);
+}
+
+// A core that takes an instruction's slot after running it finds none left
+// when the instruction stalled: it still counts, once, and its time is the
+// stall and its own slot.
+TEST(test_a_step_counts_an_instruction_whose_stall_took_its_slot) {
+    scheduler_t *s = fresh_scheduler(true);
+    scheduler_set_cpi(s, 4);
+    g_host.cpu_mode = FAKE_POST_DECREMENT;
+    g_host.cpu_stall_cycles = 12;
+    uint64_t c0 = scheduler_cpu_cycles(s), i0 = cpu_instr_count();
+    for (int i = 1; i <= 50; i++) {
+        ASSERT_EQ_INT(scheduler_step(s, 1, platform_pacing()), SCHED_STOP_BUDGET);
+        ASSERT_EQ_INT((long long)g_host.cpu_executed, i);
+        ASSERT_EQ_INT((long long)(cpu_instr_count() - i0), i);
+    }
+    ASSERT_EQ_INT(scheduler_step(s, 1000, platform_pacing()), SCHED_STOP_BUDGET);
+    ASSERT_EQ_INT((long long)g_host.cpu_executed, 1050);
+    // The last instruction's stall is still owed
+    ASSERT_EQ_INT((long long)(scheduler_cpu_cycles(s) - c0), 1050 * 16 - 12);
+    teardown(s);
+}
+
+// A CPU that only faults retires nothing; a step still ends.
+TEST(test_a_step_ends_when_nothing_retires) {
+    scheduler_t *s = fresh_scheduler(true);
+    scheduler_set_cpi(s, 4);
+    g_host.cpu_mode = FAKE_FAULT;
+    g_host.cpu_k = 0;
+    uint64_t i0 = cpu_instr_count();
+    ASSERT_EQ_INT(scheduler_step(s, 1, platform_pacing()), SCHED_STOP_BUDGET);
+    ASSERT_EQ_INT(scheduler_step(s, 100, platform_pacing()), SCHED_STOP_BUDGET);
+    ASSERT_EQ_INT((long long)(cpu_instr_count() - i0), 0);
     teardown(s);
 }
 
@@ -2253,22 +2298,22 @@ TEST(test_a_step_wakes_from_a_stop_or_gives_up) {
     scheduler_set_cpi(s, 4);
     g_host.cpu_mode = FAKE_STOP;
     g_host.cpu_k = 10;
-    ASSERT_TRUE(scheduler_step(s, 25, platform_pacing()));
-    ASSERT_EQ_INT((long long)g_host.cpu_executed, 25); // two sleeps on the way
+    ASSERT_EQ_INT(scheduler_step(s, 25, platform_pacing()), SCHED_STOP_BUDGET);
+    ASSERT_EQ_INT((long long)g_host.cpu_executed, 25); // asleep after each
     teardown(s);
 
     s = fresh_scheduler(false); // no events at all
     scheduler_set_cpi(s, 4);
     g_host.cpu_mode = FAKE_STOP;
     g_host.cpu_k = 10;
-    ASSERT_TRUE(scheduler_step(s, 25, platform_pacing()));
-    ASSERT_EQ_INT((long long)g_host.cpu_executed, 10);
+    ASSERT_EQ_INT(scheduler_step(s, 25, platform_pacing()), SCHED_STOP_ASLEEP);
+    ASSERT_EQ_INT((long long)g_host.cpu_executed, 1);
     ASSERT_TRUE(!scheduler_is_running(s));
     // The abandoned step limits nothing that runs after it
     g_host.cpu_mode = FAKE_RUN_ALL;
     g_host.cpu_stopped = false;
     scheduler_run_instructions(s, 1000);
-    ASSERT_EQ_INT((long long)g_host.cpu_executed, 1010);
+    ASSERT_EQ_INT((long long)g_host.cpu_executed, 1001);
     teardown(s);
 }
 
@@ -2376,6 +2421,8 @@ int main(void) {
     RUN(test_a_stall_past_an_event_is_carried_not_dropped);
     RUN(test_a_step_is_exact_at_every_speed);
     RUN(test_a_step_is_exact_across_a_stall);
+    RUN(test_a_step_counts_an_instruction_whose_stall_took_its_slot);
+    RUN(test_a_step_ends_when_nothing_retires);
     RUN(test_a_step_wakes_from_a_stop_or_gives_up);
     RUN(test_a_breakpoint_stop_leaves_no_overdue_event);
     fprintf(stderr, "[OK  ] scheduler suite passed\n");

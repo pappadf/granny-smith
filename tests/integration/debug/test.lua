@@ -175,8 +175,8 @@ machine.debug.disasm(0x400090, 3)
 
 -- === machine.debug.step runs through the frame loop =============================
 --
--- N stepped instructions must be N run ones: machine.debug.step arms the same budget
--- machine.scheduler.run does, so VBL pulses while stepping.  Before, stepping ran the
+-- N stepped instructions must be N run ones on this 68000: machine.debug.step runs
+-- the same frame loop machine.scheduler.run does, so VBL pulses while stepping.  Before, stepping ran the
 -- guest with the VBL line dead and the two diverged within a few frames.
 -- 600000 Plus instructions span several
 -- VBLs.  (Last in the script: it boots the machine again -- both runs must

@@ -626,10 +626,10 @@ bool scheduler_run_with_budget(scheduler_t *s, uint64_t instructions) {
 }
 
 // Run exactly `instructions` instructions (scheduler.h).
-bool scheduler_step(scheduler_t *s, uint64_t instructions, const host_pacing_t *pacing) {
+sched_stop_reason_t scheduler_step(scheduler_t *s, uint64_t instructions, const host_pacing_t *pacing) {
     GS_ASSERT(s != NULL);
     if (instructions == 0)
-        return false;
+        return SCHED_STOP_NONE;
     // No cycle deadline: the count itself ends the run
     remove_event(s, s->ev_run_stop);
     s->step_left = instructions;
@@ -639,7 +639,7 @@ bool scheduler_step(scheduler_t *s, uint64_t instructions, const host_pacing_t *
         scheduler_run_frame(s, pacing);
     // A breakpoint or a stop can end the step with instructions left
     s->step_left = 0;
-    return true;
+    return s->stop_reason;
 }
 
 // How long, in VBL periods, a step waits for a sleeping CPU to wake: two always
@@ -653,19 +653,18 @@ static void step_note_sleep(struct scheduler *s, uint64_t cycles) {
         return;
     s->step_sleep_cycles += cycles;
     if (s->step_sleep_cycles > (uint64_t)(STEP_SLEEP_VBLS * MAC_VBL_PERIOD * (double)s->frequency))
-        scheduler_stop_reason(s, SCHED_STOP_BUDGET);
+        scheduler_stop_reason(s, SCHED_STOP_ASLEEP);
 }
 
-// Takes the instructions a sprint retired off the step in progress, and ends
-// the step with its last one.
-static void step_note_retired(struct scheduler *s, uint32_t retired) {
-    if (s->step_left == 0 || retired == 0)
-        return;
-    GS_ASSERTF(retired <= s->step_left, "a step ran %u instructions with %llu left", retired,
-               (unsigned long long)s->step_left);
-    s->step_sleep_cycles = 0; // awake
-    s->step_left -= min_u64(retired, s->step_left);
+// Counts the instruction a step's sprint ran, and ends the step with its last
+// one.  Every sprint that entered the CPU counts, whatever it retired: a
+// faulting instruction retires nothing, and a step that waited for a
+// retirement would never return from a CPU that only faults.
+static void step_note_instruction(struct scheduler *s) {
     if (s->step_left == 0)
+        return;
+    s->step_sleep_cycles = 0; // awake
+    if (--s->step_left == 0)
         scheduler_stop_reason(s, SCHED_STOP_BUDGET);
 }
 
@@ -1563,6 +1562,8 @@ const char *sched_stop_reason_name(sched_stop_reason_t reason) {
         return "cancelled";
     case SCHED_STOP_ASSERT:
         return "assert";
+    case SCHED_STOP_ASLEEP:
+        return "asleep";
     }
     return "?";
 }
@@ -1831,11 +1832,13 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         uint64_t instr_budget = cycles_to_instructions(s, cycles_to_execute);
         uint32_t instr_to_exec = instr_budget > UINT32_MAX ? UINT32_MAX : (uint32_t)instr_budget;
 
-        // A step ends on an instruction count, not a cycle: at a fractional
-        // effective CPI one cycle holds several instructions.  Stall slots
-        // carried into the sprint run none, so they come on top.
-        if (s->step_left != 0 && instr_to_exec > s->step_left)
-            instr_to_exec = (uint32_t)min_u64(instr_to_exec, s->step_left + s->saved.io_stall_slots);
+        // A step runs one instruction per sprint, after any stall slots
+        // carried into it.  Longer sprints cannot be counted in instructions:
+        // at a fractional effective CPI one cycle holds several, and a
+        // PowerPC sprint folds its branches into no slot at all, except in
+        // its last one.
+        if (s->step_left != 0)
+            instr_to_exec = (uint32_t)min_u64(instr_to_exec, (uint64_t)s->saved.io_stall_slots + 1);
 
         // The PC the debugger last saw before this sprint (below)
         uint32_t probe_pc = 0;
@@ -1917,6 +1920,18 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         uint32_t phantom = g_sprint_io.phantom_instructions;
         g_sprint_io.phantom_instructions = 0;
         s->sprint_total = 0;
+        // The PowerPC cores take an instruction's slot after running it, so a
+        // stall or a reschedule inside a step's one instruction leaves none
+        // to take.  The instruction ran: it gets its slot, and a stall that
+        // took it is owed one slot more.
+        if (s->step_left != 0 && cpu_ran && unrun == 0 && executed_slots == phantom) {
+            if (phantom > owed) {
+                phantom--;
+                s->saved.io_stall_slots++;
+            } else {
+                executed_slots++;
+            }
+        }
         // Fixed-point x256: whole cycles advance the clock, the sub-cycle
         // remainder carries in scheduler state so nothing is ever dropped —
         // cycle-timestamped events and the peripheral divisors observe an
@@ -1936,8 +1951,7 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
             GS_ASSERT(executed_cycles <= cycles_to_execute + max_overshoot_cycles(s));
         }
 
-        uint32_t retired = (executed_slots > phantom) ? (executed_slots - phantom) : 0;
-        s->saved.total_instructions += retired;
+        s->saved.total_instructions += (executed_slots > phantom) ? (executed_slots - phantom) : 0;
         // The final sprint can overshoot the remaining budget by under one
         // instruction — a fractional effective CPI makes this routine, but it
         // already happened at integer CPI whenever a STOP'd-CPU advance (raw
@@ -1966,7 +1980,9 @@ void scheduler_run_instructions(struct scheduler *restrict s, uint64_t n) {
         // It is also the state the next instruction runs in, so a breakpoint
         // condition or a logpoint message sees what the CPU will see.
         process_event_queue(s, s->saved.cpu_cycles);
-        step_note_retired(s, retired);
+        // (A sprint its probe stopped reports the breakpoint, below)
+        if (cpu_ran && probe != SCHED_PROBE_STOP)
+            step_note_instruction(s);
 
         // Strict now, not relaxed as above: process_event_queue fires every
         // event due at or before cpu_cycles -- including any a callback or a

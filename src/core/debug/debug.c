@@ -3131,7 +3131,8 @@ static DEF_METHOD(debug_method_step) {
     // stepped time pulses VBL and consumes frame_cycles_left exactly as
     // running does.  Synchronous, so `while cond { debug.step 1 }` works in
     // the browser terminal too, where nothing pumps between statements.
-    scheduler_step(s, (uint64_t)count, platform_pacing());
+    if (scheduler_step(s, (uint64_t)count, platform_pacing()) == SCHED_STOP_ASLEEP)
+        out_printf("debug.step: the CPU is asleep and nothing wakes it\n");
     return val_none();
 }
 

@@ -988,12 +988,14 @@ The budget is a stretch of guest time, `N` instruction slots long: I/O stalls us
 `instr_count` can move by a little less or more than `N`. The job that issued it is held until
 that mode ends (§3.8.5).
 
-`machine.debug.step N` (`scheduler_step`) counts instructions instead: it arms no event, each
-sprint is planned at no more than the instructions left (plus the stall slots it carries), and
-the sprint that retires the last one ends the run. It therefore runs exactly `N` at every speed
-and across every stall. A CPU asleep in `STOP` or doze is slept through; a step gives up when
-nothing has woken it for two VBL periods (`STEP_SLEEP_VBLS`), as on a machine that is powered
-off. `machine.scheduler.run` with no argument runs until a breakpoint, `machine.scheduler.stop`,
+`machine.debug.step N` (`scheduler_step`) counts instructions instead: it arms no event, and
+runs one instruction per sprint (after the stall slots the sprint carries), `N` times. It
+therefore runs exactly `N` at every speed and across every stall, and `step N` ends where `N`
+single steps do. PowerPC branches count too: a run folds them into no time, but a sprint's last
+slot never folds, so stepping charges each a slot and guest time runs slightly longer than in a
+run. An instruction that faults counts as one, though `instr_count` leaves it out. A CPU asleep
+in `STOP` or doze is slept through; a step gives up, with the reason `asleep`, when nothing has
+woken it for two VBL periods (`STEP_SLEEP_VBLS`), as on a machine that is powered off. `machine.scheduler.run` with no argument runs until a breakpoint, `machine.scheduler.stop`,
 a client's stop or its disconnect; a headless script waits for that (its next
 statement sees the stopped machine), the browser's terminal does not.
 
@@ -1075,7 +1077,7 @@ A run started by `scheduler_run_with_budget` (`machine.scheduler.run [N]`) or `s
 (`machine.debug.step N`) is a **mode**: the scheduler records whose it is — `platform_current_client()`, the client
 whose request the emulator thread was serving, 0 for the tick or a signal — and,
 once it stops, why (`sched_stop_reason_t`: `budget`, `breakpoint`, `stop_request`,
-`cancelled`, `assert`). `scheduler_stop()` is `scheduler_stop_reason(s,
+`cancelled`, `assert`, `asleep`). `scheduler_stop()` is `scheduler_stop_reason(s,
 SCHED_STOP_REQUEST)`; `run_stop_event` and the breakpoint path set their own reason;
 `scheduler_stop_owned(s, owner)` stops only a mode with that owner (0 = any), which is
 what lets one client's stop leave another's run alone.
