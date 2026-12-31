@@ -23,7 +23,8 @@ machine.boot{model = "q900", rom = vars.ROM, config = "{\"options\":{\"appletalk
 
 -- --- Seeded at construction. ---------------------------------------------------
 assert(machine.scheduler.instr_count == 0, "the machine ran before the read")
-assert((machine.rtc.pram.peek(0x13) & 0x0F) == 0, "AppleTalk not seeded inactive")
+-- Inactive is port B in use by a serial driver (2), as the Chooser writes it.
+assert((machine.rtc.pram.peek(0x13) & 0x0F) == 2, "AppleTalk not seeded inactive")
 assert(machine.rtc.pram.boot_device == 2, "startup disk not seeded at ID 2")
 assert(machine.rtc.pram.peek(0x47) == 0x2B, "built-in video's record: BoardID")
 assert(machine.rtc.pram.peek(0x48) == 0x83, "built-in video's record: 8 bpp")
@@ -31,8 +32,8 @@ assert_built("built")
 
 -- --- The guest changes them (as the Chooser, Startup Disk and Monitors do). ----
 -- SysParam's port configuration (logical byte 3): port B's use AppleTalk (1)
--- rather than none (0).
-assert(machine.rtc.pram.peek(0x13) == 0x00, F"the seeded port configuration ${machine.rtc.pram.peek(0x13):02x}")
+-- rather than a serial driver (2).
+assert(machine.rtc.pram.peek(0x13) == 0x02, F"the seeded port configuration ${machine.rtc.pram.peek(0x13):02x}")
 machine.rtc.pram.poke(0x13, gs.bytes(0x01, 1))
 machine.rtc.pram.boot_device = 1
 machine.rtc.pram.poke(0x48, gs.bytes(0x82, 1))
