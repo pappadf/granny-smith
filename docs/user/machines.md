@@ -288,6 +288,12 @@ Notes:
   converted QCOW2 image) needs nothing typed at the Open Firmware prompt.
   Mac OS X does not start from a SCSI disk yet: Open Firmware's SCSI
   driver cannot read one in the emulator.
+- Mac OS X 10.0.3 on the G3 goes to sleep after an hour without input (at
+  Max, a minute or two of your time): the screen goes black, and a single
+  click, key or short mouse movement usually doesn't wake it, because Mac OS X
+  looks for input only now and then while it sleeps. Keep moving the mouse
+  over the screen for several seconds. To avoid it, set the sleep time in the
+  **Energy Saver** pane of System Preferences to never.
 - AIX on the Network Server takes its time to start: after "bootapple: boot
   device is …" the screen stands still for some ten minutes in **Faster**
   before the login prompt comes. It has not stopped.
