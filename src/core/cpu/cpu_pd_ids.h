@@ -228,7 +228,8 @@ extern uint8_t g_cpu_pd_prop[];
 // fuse), and a fused id back to its setter's.  The fused families come last.
 extern uint16_t g_cpu_pd_fused[];
 extern uint16_t g_cpu_pd_unfused[];
-#define PD_FUSED_FIRST    PDF_FUSED_CMP_B_EA_DN
+#define PD_FUSED_FIRST PDF_FUSED_CMP_B_EA_DN
+_Static_assert(PDF_FUSED_ADDQ_W_END + 1 == PD_ID_END, "the fused families must come last");
 #define PD_ID_UNFUSED(id) ((id) >= PD_FUSED_FIRST ? g_cpu_pd_unfused[(id) - PD_FUSED_FIRST] : (id))
 
 // Build g_cpu_pd_prop from the family list (idempotent; cpu_init calls it).

@@ -51,6 +51,10 @@ static uint16_t PD_CLASSIFY_NAME(cpu_t *restrict cpu, const uint8_t *host, uint3
 // Decode one entry at first execution, with the flag-liveness pass (§5).
 // ============================================================================
 
+// Does the debugger probe the instruction at entry `i` of the page?
+#undef PD_SITE_AT
+#define PD_SITE_AT(i) debug_probe_site(page_lo + ((uint32_t)(i) << 1), blk->host + ((uint32_t)(i) << 1))
+
 static __attribute__((noinline)) void PD_DECODE_NAME(cpu_t *restrict cpu, pd_block_t *blk, uint32_t idx,
                                                      uint32_t page_lo) {
     pd_entry_t e;
@@ -60,8 +64,17 @@ static __attribute__((noinline)) void PD_DECODE_NAME(cpu_t *restrict cpu, pd_blo
     // The last instruction of a page runs on the generic tier, which latches
     // `ir`: the next page's fetch may fault, and the group-0 frame then
     // holds this opcode.  (Elsewhere `ir` is latched where it can be seen.)
+    // So does one that can lead straight to an instruction the debugger
+    // probes, in line or by an in-page branch: a stop there shows this one's.
     if (len != 0 && idx + len == PD_ENTRIES_68K)
         id = PD_CROSS;
+    else if (__builtin_expect(g_debug_sites, 0)) {
+        bool bra = id == PDF_BCC_B_IN || id == PDF_BCC_W_IN || id == PDF_BCC_B_OUT || id == PDF_BCC_W_OUT;
+        bool in_page = (id >= PDF_BCC_B_IN && id <= PDF_BCC_B_IN_END) ||
+                       (id >= PDF_BCC_W_IN && id <= PDF_BCC_W_IN_END) || id == PDF_DBF_IN || id == PDF_DBCC_IN;
+        if ((len != 0 && !bra && PD_SITE_AT(idx + len)) || (in_page && PD_SITE_AT(e.c)))
+            id = PD_CROSS;
+    }
 #endif
     e.id = id;
     // The words this entry was decoded from: the opcode and its extension
@@ -70,7 +83,7 @@ static __attribute__((noinline)) void PD_DECODE_NAME(cpu_t *restrict cpu, pd_blo
     // carry `len` words.
     for (uint32_t w = 0; w < (len > 2 ? len : 2) && idx + w < PD_ENTRIES_68K; w++)
         blk->raw16[idx + w] = LOAD_BE16(blk->host + ((idx + w) << 1));
-    if (__builtin_expect(g_debug_sites, 0) && debug_probe_site(page_lo + (idx << 1), blk->host + (idx << 1))) {
+    if (__builtin_expect(g_debug_sites, 0) && PD_SITE_AT(idx)) {
         blk->e[idx].id = PD_PROBE; // the generic tier runs it, after the debugger's probe
         predecode_count_decode(PD_ARCH_68K, PD_PROBE);
         return;
@@ -90,8 +103,7 @@ static __attribute__((noinline)) void PD_DECODE_NAME(cpu_t *restrict cpu, pd_blo
             uint32_t lj = 0;
             uint16_t jid = PD_CLASSIFY_NAME(cpu, blk->host, j, PD_ENTRIES_68K - j, page_lo, &ej, &lj);
             uint8_t pj = g_cpu_pd_prop[jid];
-            if ((pj & PD_P_WNZVC) && !(pj & PD_P_CANFAULT) &&
-                !(g_debug_sites && debug_probe_site(page_lo + (j << 1), blk->host + (j << 1)))) {
+            if ((pj & PD_P_WNZVC) && !(pj & PD_P_CANFAULT) && !(g_debug_sites && PD_SITE_AT(j))) {
                 e.id = (uint16_t)(id + 1);
                 g_pd_stats.elided++;
             }
@@ -113,8 +125,10 @@ static __attribute__((noinline)) void PD_DECODE_NAME(cpu_t *restrict cpu, pd_blo
         if (bne || beq) {
             if (blk->e[j].id == PD_UNDECODED)
                 PD_DECODE_NAME(cpu, blk, j, page_lo);
-            if (blk->e[j].id == jid)
+            if (blk->e[j].id == jid) {
                 e.id = (uint16_t)(fused + (beq ? 1 : 0));
+                g_pd_stats.fused++;
+            }
         }
     }
     blk->e[idx] = e;
@@ -546,16 +560,15 @@ PD_DEF_ST_INC_DEC(32)
     UINT(bits) _d = PD_RMW_##DST(bits, PD_DISP_LO);                                                                    \
     SUB_BODY(bits, _d, _s, FL, PD_STORE_DST_##DST)
 // --- CLR ea (D6P) and MOVE: cpu_ops.h's CLR_BODY / MOVE_BODY.  The E2 twin
-//     (FL = PD_FLM) sets the flags after the store, the only case where FL
-//     is not a constant ---
-#define PD_B_CLR(bits, DST, FL) CLR_BODY(bits, PD_STORE_DST_##DST, FL)
+//     sets the flags after the store (FLA = PD_FLM), the others before it ---
+#define PD_B_CLR(bits, DST, FLB, FLA) CLR_BODY(bits, PD_STORE_DST_##DST, FLB, FLA)
 // MOVE: one family per destination shape, 7 source shapes; _disp the
 // destination's (d16,An) displacement (the high half when the source also
 // needed c).
-#define PD_B_MOVE(bits, SRC, DST, FL)                                                                                  \
+#define PD_B_MOVE(bits, SRC, DST, FLB, FLA)                                                                            \
     uint32_t _disp = (uint32_t)(PD_MV_DDISP_##SRC);                                                                    \
     (void)_disp;                                                                                                       \
-    MOVE_BODY(bits, PD_MOVES_##SRC, PD_R(e.b), PD_LD_##SRC(bits), PD_STORE_DST_##DST, FL)
+    MOVE_BODY(bits, PD_MOVES_##SRC, PD_R(e.b), PD_LD_##SRC(bits), PD_STORE_DST_##DST, FLB, FLA)
 
 // ============================================================================
 // Case stamping
@@ -619,11 +632,25 @@ PD_DEF_ST_INC_DEC(32)
 #define PD_D6P(FAM, BITS, BODY, DISP) PD_D6P_LEN(FAM, BITS, BODY, DISP, PD_LEN_D)
 #define PD_D6P_IMM(FAM, BITS, BODY)   PD_D6P_LEN(FAM, BITS, BODY, PD_DISP_HI, PD_LEN_B)
 
+// CLR: a D6P family whose twin sets its flags after the store.
+#define PD_CLR_PAIR(FAM, SH, BITS)                                                                                     \
+    PD_CASE(PD_ID_D6P(FAM, PD_SH_##SH), PD_MEM_##SH, PD_LEN_D(SH), BITS, uint32_t _disp = (uint32_t)PD_DISP_LO;        \
+            (void)_disp; PD_B_CLR(BITS, SH, 1, 0))                                                                     \
+    PD_CASE(PD_ID_D6P(FAM, PD_SH_##SH) + 1, PD_MEM_##SH, PD_LEN_D(SH), BITS, uint32_t _disp = (uint32_t)PD_DISP_LO;    \
+            (void)_disp; PD_B_CLR(BITS, SH, 0, PD_MEM_##SH ? PD_FLM : 0))
+#define PD_CLR(FAM, BITS)                                                                                              \
+    PD_CLR_PAIR(FAM, D, BITS)                                                                                          \
+    PD_CLR_PAIR(FAM, IND, BITS)                                                                                        \
+    PD_CLR_PAIR(FAM, INC, BITS)                                                                                        \
+    PD_CLR_PAIR(FAM, DEC, BITS)                                                                                        \
+    PD_CLR_PAIR(FAM, D16, BITS)                                                                                        \
+    PD_CLR_PAIR(FAM, ABS, BITS)
+
 // MOVE: 6 destination families × 7 source shapes × 2.
 #define PD_MV_PAIR(FAMD, S, D, BITS)                                                                                   \
-    PD_CASE(PD_ID_S7P(FAMD, PD_SH_##S), PD_MEM_##S || PD_MEM_##D, PD_LEN_MV(S, D), BITS, PD_B_MOVE(BITS, S, D, 1))     \
+    PD_CASE(PD_ID_S7P(FAMD, PD_SH_##S), PD_MEM_##S || PD_MEM_##D, PD_LEN_MV(S, D), BITS, PD_B_MOVE(BITS, S, D, 1, 0))  \
     PD_CASE(PD_ID_S7P(FAMD, PD_SH_##S) + 1, PD_MEM_##S || PD_MEM_##D, PD_LEN_MV(S, D), BITS,                           \
-            PD_B_MOVE(BITS, S, D, (PD_MEM_##S || PD_MEM_##D) ? PD_FLM : 0))
+            PD_B_MOVE(BITS, S, D, 0, (PD_MEM_##S || PD_MEM_##D) ? PD_FLM : 0))
 #define PD_MV_DST(FAMD, DSH, BITS)                                                                                     \
     PD_MV_PAIR(FAMD, D, DSH, BITS)                                                                                     \
     PD_MV_PAIR(FAMD, IND, DSH, BITS)                                                                                   \
@@ -789,6 +816,7 @@ static inline void pd_movem_to_regs(cpu_t *restrict cpu, uint16_t mask, uint32_t
         cur += _len;                                                                                                   \
         if (__builtin_expect(_slow, 0))                                                                                \
             goto top;                                                                                                  \
+        PD_AUDIT_68K(blk, (uint32_t)(cur - blk->e), cur->a);                                                           \
         *instructions = left - 2;                                                                                      \
         if (COND)                                                                                                      \
             cur = blk->e + cur->c;                                                                                     \
@@ -801,7 +829,7 @@ static inline void pd_movem_to_regs(cpu_t *restrict cpu, uint16_t mask, uint32_t
     PD_FUSED_CASE(PDF_FUSED_##FAM + 2 * PD_SH_##SH + 1, PD_MEM_##SH, LEN, BODY, CC_Z)
 // The three layouts: ea,Dn sources; MOVE ea,Dn; #imm / #q to a destination.
 #define PD_FUSED_S(FAM, SH, BITS, BODY) PD_FUSED_PAIR(FAM, SH, PD_LEN_S(SH), BODY(BITS, PD_LD_##SH(BITS), 1))
-#define PD_FUSED_M(FAM, SH, BITS)       PD_FUSED_PAIR(FAM, SH, PD_LEN_MV(SH, D), PD_B_MOVE(BITS, SH, D, 1))
+#define PD_FUSED_M(FAM, SH, BITS)       PD_FUSED_PAIR(FAM, SH, PD_LEN_MV(SH, D), PD_B_MOVE(BITS, SH, D, 1, 0))
 #define PD_FUSED_D(FAM, SH, BITS, BODY, DISP, LEN)                                                                     \
     PD_FUSED_PAIR(FAM, SH, LEN(SH), uint32_t _disp = (uint32_t)(DISP); (void)_disp; BODY(BITS, SH, 1))
 #define PD_FUSED_S7P_CASES(FAM, BITS, BODY)                                                                            \
@@ -1052,9 +1080,9 @@ top: {
             PD_S7P(TST_B, 8, PD_B_TST)
             PD_S7P(TST_W, 16, PD_B_TST)
             PD_S7P(TST_L, 32, PD_B_TST)
-            PD_D6P(CLR_B, 8, PD_B_CLR, PD_DISP_LO)
-            PD_D6P(CLR_W, 16, PD_B_CLR, PD_DISP_LO)
-            PD_D6P(CLR_L, 32, PD_B_CLR, PD_DISP_LO)
+            PD_CLR(CLR_B, 8)
+            PD_CLR(CLR_W, 16)
+            PD_CLR(CLR_L, 32)
             PD_PAIR(NEG_B_D, 8, PD_B_NEG)
             PD_PAIR(NEG_W_D, 16, PD_B_NEG)
             PD_PAIR(NEG_L_D, 32, PD_B_NEG)

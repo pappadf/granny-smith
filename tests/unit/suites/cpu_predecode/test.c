@@ -431,8 +431,15 @@ TEST(test_page_end) {
     // On the 68000 that instruction takes the generic tier, which latches the
     // instruction register: the next page's fetch may fault, and the frame
     // then holds this opcode.
-    if (CPU->cpu_model == CPU_MODEL_68000)
+    bool latches = CPU->cpu_model == CPU_MODEL_68000;
+    if (latches)
         ASSERT_EQ_INT(PD_CROSS, blk->e[PD_ENTRIES_68K - 1].id);
+    // So does a longer one that ends exactly at the page end.
+    emit(0x1FFC, 2, 0x0240, 0x0001); // ANDI.W #1,D0
+    reset_cpu(0x1FFC);
+    run(5, 5);
+    ASSERT_EQ_INT(5, (int)cpu_get_dn(CPU, 0));
+    ASSERT_EQ_INT(latches, blk->e[PD_ENTRIES_68K - 2].id == PD_CROSS);
     predecode_set_enabled(false);
 }
 
@@ -554,10 +561,203 @@ TEST(test_probe_state) {
             uint32_t n = want < PROBES_MAX ? want : PROBES_MAX;
             ASSERT_TRUE(memcmp(s_want, s_probes, n * sizeof(s_probes[0])) == 0);
             ASSERT_TRUE(memcmp(ref, CPU, CPU_POD_SIZE) == 0);
-            // Only the instructions at the site took the generic tier for it
-            ASSERT_TRUE(!pool || g_pd_stats.generic_steps <= want + 4);
+            // Only the instructions at the site took the generic tier for it;
+            // on the 68000 also those that may lead to it (two in a loop of six)
+            uint32_t most = CPU->cpu_model == CPU_MODEL_68000 ? want + 12 : want;
+            ASSERT_TRUE(!pool || g_pd_stats.generic_steps <= most + 4);
         }
     }
+    predecode_set_elide(0);
+    predecode_set_enabled(false);
+}
+
+// A stop at a breakpoint leaves the state the switch core has there, down to
+// the 68000's instruction register.  (`instruction_pc` alone differs: a
+// probe moves it to the instruction it stops in front of.)
+TEST(test_probe_stop_state) {
+    emit_program();
+    for (uint32_t site = 0x1002; site < 0x1050; site += 2) {
+        predecode_set_enabled(false);
+        reset_cpu(PROG_BASE);
+        int n = 0;
+        do
+            run(1, 1);
+        while (++n < PROG_INSTRUCTIONS && cpu_get_pc(CPU) != site);
+        if (n == PROG_INSTRUCTIONS)
+            continue; // no instruction there
+        uint32_t ref_ipc = CPU->instruction_pc;
+        uint8_t ref[CPU_POD_SIZE];
+        memcpy(ref, CPU, CPU_POD_SIZE);
+        for (int level = 0; level <= 2; level++) {
+            predecode_set_elide(level);
+            predecode_set_enabled(true);
+            predecode_reset();
+            sites_arm(site, 0);
+            s_stop_at = 1;
+            reset_cpu(PROG_BASE);
+            ASSERT_EQ_INT(SCHED_PROBE_STOP, (int)probed_sprint(PROG_INSTRUCTIONS));
+            sites_disarm();
+            ASSERT_EQ_INT(n, PROG_INSTRUCTIONS - (int)g_sprint_io.unrun_slots);
+            CPU->instruction_pc = ref_ipc;
+            ASSERT_TRUE(memcmp(ref, CPU, CPU_POD_SIZE) == 0);
+        }
+    }
+    g_sprint_io.unrun_slots = 0;
+    predecode_set_elide(0);
+    predecode_set_enabled(false);
+}
+
+// === Slow accesses ===
+
+// A device page whose registers, by address bits 2-3, just answer, end the
+// sprint, or raise a bus error.
+#define DEV_BASE 0x600000u
+static uint32_t s_dev_value; // what a read returns, truncated
+static uint32_t s_dev_log; // a hash of the accesses
+
+static void dev_access(uint32_t addr, uint32_t value, bool write) {
+    s_dev_log = ((s_dev_log * 31 + addr) * 31 + value) * 2 + write;
+    switch (addr >> 2 & 3) {
+    case 1:
+        memory_end_sprint(g_bus_error_instr_ptr);
+        break;
+    case 2:
+        memory_signal_bus_error(DEV_BASE + (addr & 0xFFF), write);
+        break;
+    }
+}
+static uint8_t dev_read8(void *dev, uint32_t addr) {
+    (void)dev;
+    dev_access(addr, 0, false);
+    return (uint8_t)s_dev_value;
+}
+static uint16_t dev_read16(void *dev, uint32_t addr) {
+    (void)dev;
+    dev_access(addr, 0, false);
+    return (uint16_t)s_dev_value;
+}
+static uint32_t dev_read32(void *dev, uint32_t addr) {
+    (void)dev;
+    dev_access(addr, 0, false);
+    return s_dev_value;
+}
+static void dev_write8(void *dev, uint32_t addr, uint8_t v) {
+    (void)dev;
+    dev_access(addr, v, true);
+}
+static void dev_write16(void *dev, uint32_t addr, uint16_t v) {
+    (void)dev;
+    dev_access(addr, v, true);
+}
+static void dev_write32(void *dev, uint32_t addr, uint32_t v) {
+    (void)dev;
+    dev_access(addr, v, true);
+}
+static const memory_interface_t s_dev = {
+    .read_uint8 = dev_read8,
+    .read_uint16 = dev_read16,
+    .read_uint32 = dev_read32,
+    .write_uint8 = dev_write8,
+    .write_uint16 = dev_write16,
+    .write_uint32 = dev_write32,
+};
+
+// An instruction whose access leaves the fast path -- at a device, one that
+// ends the sprint there, one that faults, an odd address, or its own
+// successor's code -- in front of an instruction that would let its flags be
+// elided, and in front of a branch it fuses with.  State, slots left and
+// device accesses are the switch core's.  The compiler matters here: the
+// cpu_predecode_o2 suite runs this file optimized.
+TEST(test_slow_access) {
+    static const struct {
+        int n; // words
+        uint16_t w[2];
+    } ops[] = {
+        {1, {0x1618}        }, // MOVE.B (A0)+,D3
+        {1, {0x3610}        }, // MOVE.W (A0),D3
+        {1, {0x2620}        }, // MOVE.L -(A0),D3
+        {1, {0x1080}        }, // MOVE.B D0,(A0)
+        {1, {0x3100}        }, // MOVE.W D0,-(A0)
+        {1, {0x20C0}        }, // MOVE.L D0,(A0)+
+        {1, {0x32D8}        }, // MOVE.W (A0)+,(A1)+
+        {1, {0x20D9}        }, // MOVE.L (A1)+,(A0)+
+        {1, {0x4210}        }, // CLR.B (A0)
+        {1, {0x4298}        }, // CLR.L (A0)+
+        {1, {0xB050}        }, // CMP.W (A0),D0
+        {1, {0xB4D0}        }, // CMPA.W (A0),A2
+        {1, {0x4A98}        }, // TST.L (A0)+
+        {1, {0xC090}        }, // AND.L (A0),D0
+        {2, {0x0C58, 0x0001}}, // CMPI.W #1,(A0)+
+        {1, {0x5350}        }, // SUBQ.W #1,(A0)
+        {1, {0x5258}        }, // ADDQ.W #1,(A0)+
+        {1, {0xD190}        }, // ADD.L D0,(A0)
+    };
+    static const uint32_t data[] = {0, 1, 0x80808080u};
+    // Below: the four kinds of register, an odd address, the next instruction
+    static const uint32_t where[] = {DEV_BASE + 0x40, DEV_BASE + 0x44, DEV_BASE + 0x48, 0x2001, 0};
+    emit(0x5000, 1, 0x60FE); // the bus and address error handler: BRA.S self
+    for (uint32_t v = 8; v <= 12; v += 4)
+        memory_write_uint32(v, 0x5000);
+    predecode_set_thrash_ratio(0); // (code stores would demote the page)
+    for (size_t oi = 0; oi < sizeof(ops) / sizeof(ops[0]); oi++) {
+        for (int branch = 0; branch < 2; branch++) {
+            uint32_t next = 0x1300u + 2u * (uint32_t)ops[oi].n;
+            for (size_t ai = 0; ai < sizeof(where) / sizeof(where[0]); ai++) {
+                for (size_t di = 0; di < sizeof(data) / sizeof(data[0]); di++) {
+                    for (uint32_t n = 1; n <= 6; n++) {
+                        uint8_t ref[CPU_POD_SIZE], ref_ram[16], got[16];
+                        uint32_t ref_left = 0, ref_log = 0;
+                        for (int level = -1; level <= 2; level++) { // -1: the switch core
+                            predecode_set_elide(level < 0 ? 0 : level);
+                            predecode_set_enabled(level >= 0);
+                            predecode_reset();
+                            for (int i = 0; i < ops[oi].n; i++)
+                                emit(0x1300u + 2u * (uint32_t)i, 1, ops[oi].w[i]);
+                            // BNE.S +4 or MOVEQ #0,D4; then ADDQ.L #1,D5; BRA self; ADDQ.L #2,D6; BRA self
+                            emit(next, 5, branch ? 0x6604 : 0x7800, 0x5285, 0x60FE, 0x5486, 0x60FE);
+                            for (uint32_t a = 0x1FF8; a < 0x2008; a += 4)
+                                memory_write_uint32(a, data[di]);
+                            // Decode the code first, away from the slow access
+                            reset_cpu(0x1300);
+                            cpu_set_an(CPU, 0, 0x2000);
+                            cpu_set_an(CPU, 1, 0x2000);
+                            run(8, 8);
+                            for (uint32_t a = 0x1FF8; a < 0x2008; a += 4)
+                                memory_write_uint32(a, data[di]);
+                            s_dev_value = data[di];
+                            s_dev_log = 0;
+                            g_sprint_io.unrun_slots = 0;
+                            reset_cpu(0x1300);
+                            cpu_set_sr(CPU, 0x271B); // not what a zero sets
+                            cpu_set_dn(CPU, 0, data[di]);
+                            cpu_set_an(CPU, 0, where[ai] ? where[ai] : next);
+                            cpu_set_an(CPU, 1, 0x2000);
+                            uint32_t left = n;
+                            cpu_run_sprint(CPU, &left);
+                            left += g_sprint_io.unrun_slots;
+                            memory_debug_read_block(0x1FF8, got, sizeof(got));
+                            if (level < 0) {
+                                memcpy(ref, CPU, CPU_POD_SIZE);
+                                memcpy(ref_ram, got, sizeof(got));
+                                ref_left = left;
+                                ref_log = s_dev_log;
+                                continue;
+                            }
+                            if (memcmp(ref, CPU, CPU_POD_SIZE) != 0)
+                                fprintf(stderr, "cpu_t differs: op=%04X branch=%d a0=%X data=%X n=%u level=%d\n",
+                                        ops[oi].w[0], branch, where[ai], data[di], n, level);
+                            ASSERT_TRUE(memcmp(ref, CPU, CPU_POD_SIZE) == 0);
+                            ASSERT_TRUE(memcmp(ref_ram, got, sizeof(got)) == 0);
+                            ASSERT_EQ_INT((int)ref_left, (int)left);
+                            ASSERT_EQ_INT((int)ref_log, (int)s_dev_log);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    g_sprint_io.unrun_slots = 0;
+    predecode_set_thrash_ratio(64);
     predecode_set_elide(0);
     predecode_set_enabled(false);
 }
@@ -577,7 +777,7 @@ TEST(test_fused_branch) {
         {1, {0xB001},                 F(CMP_B_EA_DN)}, // CMP.B D1,D0
         {1, {0xB050},                 F(CMP_W_EA_DN)}, // CMP.W (A0),D0
         {1, {0xB098},                 F(CMP_L_EA_DN)}, // CMP.L (A0)+,D0
-        {1, {0xB0C0},                 F(CMPA_W)     }, // CMPA.W D0,A0
+        {1, {0xB2C0},                 F(CMPA_W)     }, // CMPA.W D0,A1
         {1, {0xB1C1},                 F(CMPA_L)     }, // CMPA.L D1,A0
         {1, {0x4A20},                 F(TST_B)      }, // TST.B -(A0)
         {2, {0x4A68, 0x0002},         F(TST_W)      }, // TST.W 2(A0)
@@ -620,6 +820,7 @@ TEST(test_fused_branch) {
                         cpu_set_dn(CPU, 0, data[di]);
                         cpu_set_dn(CPU, 1, 1);
                         cpu_set_an(CPU, 0, 0x2000);
+                        cpu_set_an(CPU, 1, (uint32_t)(int32_t)(int16_t)data[di] ^ (di & 1) << 16); // for CMPA.W
                         run(n, 1000);
                         memory_debug_read_block(0x1FF8, got, sizeof(got));
                         if (level < 0) {
@@ -655,6 +856,7 @@ TEST(test_fused_branch_changes) {
     ASSERT_EQ_INT(0, (int)cpu_get_dn(CPU, 0)); // taken
     pd_block_t *blk = block_of(1);
     ASSERT_EQ_INT(PDF_FUSED_TST_L + 1, blk->e[0x100].id);
+    ASSERT_EQ_INT(1, (int)g_pd_stats.fused);
     emit(0x1202, 1, 0x6602); // BNE.S
     ASSERT_EQ_INT(PD_UNDECODED, blk->e[0x100].id);
     reset_cpu(0x1200);
@@ -781,6 +983,7 @@ int main(void) {
         return 1;
     }
     CPU = test_get_cpu(CTX);
+    memory_map_add(test_get_memory(CTX), DEV_BASE, 0x1000, "dev", &s_dev, NULL);
     if (getenv("PD_BENCH")) {
         bench();
         return 0;
@@ -800,6 +1003,8 @@ int main(void) {
     RUN(test_page_end);
     RUN(test_generation_reset);
     RUN(test_probe_state);
+    RUN(test_probe_stop_state);
+    RUN(test_slow_access);
     RUN(test_fused_branch);
     RUN(test_fused_branch_changes);
     RUN(test_probe_stop_and_resume);

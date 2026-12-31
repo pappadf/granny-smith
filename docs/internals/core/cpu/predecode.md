@@ -141,9 +141,12 @@ What it buys, in host instructions per guest instruction (callgrind,
 metric A in `docs/guide/BENCHMARKS.md`; switch → predecoded):
 se30-finder-idle 112 → 82, q840av-finder 112 → 81, iici-aux 107 → 72,
 plus-boot 124 → 103.  The leaner loop and the
-fused branches (§3.5, §3.8) then took 16-18 % off the 68K figures, and made
-the core 13 % faster in Chromium (geometric mean of nine workloads; 5-16 %
-on the Mac ones).  On the 68K the wall-clock gain is 2.0-2.8×.  On the
+fused branches (§3.5, §3.8) then took 16-19 % off the 68K figures.  In
+Chromium they made the core alone 4-20 % faster on Mac software, by workload
+and host, from a checkpoint as after a boot in the page; A/UX gained
+nothing, and in the whole web app the gain stayed within that test's ±5 %
+noise.  The fused handlers cost about 0.6 MB of `main.wasm` (10 %).
+Predecoding as a whole gains 2.0-2.8× in wall clock on the 68K.  On the
 PowerPC metric A understates it: the two executors run about the same
 number of host instructions, but the switch core's are mispredicted
 dispatches, and the wall clock is about 2× (pm6100 89 → 185 MIPS).  Under
@@ -891,11 +894,14 @@ each case:
 
 The write-only forms (MOVE, CLR) normally set the flags *before* the store.
 For a guard-armed twin the flags must instead be computed *after* the
-store, once it is known whether a slow path ran.  `FL_FULL(FL)` (true
-only for the literal 1, `cpu_ops.h`) selects the first order and
-`FL_GUARD(FL)` (a runtime `FL`) the second.  An earlier `(FL) == 1` test let a guard that had
-fired (`PD_FLM` is 1 then) pass for the constant and skip both; the
-`__builtin_constant_p` split fixes that.
+store, once it is known whether a slow path ran.  So `MOVE_BODY` and
+`CLR_BODY` (`cpu_ops.h`) take two conditions, `FL_BEFORE` and `FL_AFTER`, and
+the caller says which moment it means.  The body must not infer it from the
+value: neither `(FL) == 1` nor `__builtin_constant_p(FL)` tells a guard that
+fired from the constant, because GCC proves the guard true on the slow path
+and calls it one.  On the 68000 an address error in the store has already
+copied the CCR for its frame, so the late flags go into that copy too
+(`FL_AFTER_FAULT`).
 
 With these rules CCR is architecturally exact at every observation point,
 and a checkpoint taken after any sprint is byte-identical to the switch
@@ -1372,12 +1378,16 @@ this loop, on both architectures.
 **Marking.**  The decoder asks `debug_probe_site(pc, host)` about every entry
 it decodes and stores `PD_PROBE` for a site.  The loop's `PD_PROBE` case puts
 the instruction's address in the PC register, calls `predecode_probe`, and
-runs the instruction as one generic step.  No other entry differs, so an
+runs the instruction as one generic step.  Beyond the
+instructions that lead to a site (below) no other entry differs, so an
 instrument costs nothing where it is not, and the loop's fast paths carry no
 test for it.
 - On the 68K, an instruction in front of a site keeps its condition codes
   (§3.8): the machine may stop between the two, and a condition or a template
   may read them.
+- On the 68000, an instruction that leads straight to a site, in line or by an
+  in-page branch, is decoded as `PD_CROSS`: the generic step latches `ir`
+  (§3.6), which a checkpoint saved at the stop carries.
 - The answer depends on the arguments, the instruments and the physical memory
   map alone, never on the MMU's state, so it holds for as long as the entry
   does.  A logical instrument compares the guest address, which is part of the
@@ -1425,7 +1435,7 @@ The `predecode` node is a root sibling of `machine` (order 22, next to
 | `predecode.demote_hold` | RW | base hold, in pool lookups, of a demoted page (65536; doubles per repeat demotion) |
 | `predecode.blocks` | RO | blocks currently holding a page |
 | `predecode.lookups` / `allocs` / `evictions` | RO | pool activity |
-| `predecode.decodes` / `invalidations` / `demotions` / `data_releases` / `elided` / `realiases` | RO | §3.2, §3.12, §3.13, §3.13, §3.8, §3.14 |
+| `predecode.decodes` / `invalidations` / `demotions` / `data_releases` / `elided` / `fused` / `realiases` | RO | §3.2, §3.12, §3.13, §3.13, §3.8, §3.8, §3.14 |
 | `predecode.suppressed_writes` | RO | stores that reached a marked page (`g_mem_code_write_count`) |
 | `predecode.generic_steps` | RO | instructions run through the generic step, split into `generic_cross` and `generic_declined`; the remainder are steps on pages with no block |
 | `predecode.relookup_nomap` / `relookup_nopool` | RO | page transitions that found no fast-path read entry / that the pool declined (split into `lookup_noregion`, `lookup_held`) |
@@ -1463,7 +1473,8 @@ the memory map:
 
 | Test | What it checks |
 |---|---|
-| `tests/unit/suites/cpu_predecode` | the 68K executor in isolation: a basic loop, a differential run against the switch core, self-modifying code, the invalidation look-back, `memory_host_written`, page-crossing instructions, entry into the middle of an instruction, a logpointed page, eviction, demotion, the page-end sentinel, the generation reset, and probed sprints (§3.17: the state a probe sees at every instruction, stop and resume, self-modifying code, a site added on the way); `PD_BENCH=1` adds a loop microbenchmark |
+| `tests/unit/suites/cpu_predecode` | the 68K executor in isolation: a basic loop, a differential run against the switch core, self-modifying code, the invalidation look-back, `memory_host_written`, page-crossing instructions, entry into the middle of an instruction, a logpointed page, eviction, demotion, the page-end sentinel, the generation reset, fused branches, accesses that leave the fast path (a device, one that ends the sprint, a bus error, an odd address, a store into the next instruction) in front of elided flags and fused branches, and probed sprints (§3.17: the state a probe sees at every instruction, the state a stop leaves, stop and resume, self-modifying code, a site added on the way); `PD_BENCH=1` adds a loop microbenchmark |
+| `tests/unit/suites/cpu_predecode_o2` | the same tests with the 68000 core built at `-O2`: what the compiler infers about the slow-path flag does not show at `-O0` |
 | `tests/unit/suites/memory_codepage` | the memory half: marks and every refill site, the reverse alias scan, the refused-write record |
 | every CPU unit suite with `CPU_TEST_PREDECODE=1` (`CPU_TEST_ELIDE=<level>`) | the 68000 single-step vectors (236,266), the 030/040 suites, the `m68k_vectors` and `ppc_vectors` conformance replays (m68k-test / powerpc-test vectors with unlisted state randomized), the PowerPC, PowerPC FPU and PowerPC MMU suites.  `m68k_vectors` runs every vector through **both** executors and fails on any difference.  These suites set `thrash_ratio = 0`: every vector rewrites its own page and retires about one instruction, which the thrash rule would otherwise demote to the generic tier, leaving the T0/T1 handlers untested |
 | CI | runs the unit suites twice: with `CPU_TEST_PREDECODE` unset (the switch cores; the harness and the PowerPC suites enable predecode only for `=1`) and with it 1 (the predecoded cores).  `m68k_vectors` compares the two 68K executors in both runs |

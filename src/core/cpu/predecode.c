@@ -780,6 +780,7 @@ enum {
     PDA_DEMOTIONS,
     PDA_DATA_RELEASES,
     PDA_ELIDED,
+    PDA_FUSED,
     PDA_SUPPRESSED_WRITES,
     PDA_THRASH_RATIO,
     PDA_THRASH_RATIO_PPC,
@@ -822,6 +823,8 @@ static value_t pd_attr_get(struct object *self, const member_t *m) {
         return val_uint(8, g_pd_stats.data_releases);
     case PDA_ELIDED:
         return val_uint(8, g_pd_stats.elided);
+    case PDA_FUSED:
+        return val_uint(8, g_pd_stats.fused);
     case PDA_SUPPRESSED_WRITES:
         return val_uint(8, g_mem_code_write_count);
     case PDA_THRASH_RATIO:
@@ -993,6 +996,7 @@ static const member_t predecode_members[] = {
     PD_ATTR_RO("data_releases", PDA_DATA_RELEASES,
                "PowerPC blocks released at a store: stores, and nothing retired from the page, in the window"),
     PD_ATTR_RO("elided", PDA_ELIDED, "entries retargeted to a no-flags twin"),
+    PD_ATTR_RO("fused", PDA_FUSED, "68K entries fused with the branch behind them"),
     PD_ATTR_RO("realiases", PDA_REALIASES, "blocks re-decoded because their host page ran at another guest address"),
     PD_ATTR_RO("generic_steps", PDA_GENERIC_STEPS, "instructions run through the generic tier"),
     PD_ATTR_RO("generic_cross", PDA_GENERIC_CROSS, "...of which page-straddling instructions"),
