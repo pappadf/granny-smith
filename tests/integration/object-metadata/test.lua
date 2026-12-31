@@ -61,6 +61,8 @@ local _m6 = member_of(machine.scheduler.meta.members(), "cycles")
 assert(_m6.category == "advanced", "machine.scheduler.cycles is advanced")
 local _m7 = member_of(machine.cpu.meta.members(), "vbr")
 assert(_m7.category == "advanced", "cpu.vbr is advanced")
+-- ...but not the bus the disks are on
+assert(member_of(machine.scsi.meta.members(), "bus").category == "basic", "machine.scsi.bus is basic")
 local _m8 = member_of(shell.meta.members(), "complete")
 assert(_m8.hidden == true, "shell.complete is hidden")
 

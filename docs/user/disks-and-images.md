@@ -67,9 +67,12 @@ Choosing between two System Folders changes the running Mac's disk only.
 Shut down without exporting that disk, and the choice is lost with it.
 
 The image file is never changed, and converting it (**Compact**, **Export as
-raw image…**) keeps the damage. To get a repaired copy, attach the image and
-save the drive's disk in the Terminal, for example
-`machine.scsi.bus.device[0].image.export "/opfs/images/hd/copy.img"`.
+raw image…**) keeps the damage. To get a repaired copy of a disk in a drive,
+click **Save with the Mac's changes…** in its menu in the Images panel (§4),
+or export it in the Terminal: `find role=scsi_device` lists the drives of the
+running Mac by path (it differs between models), and
+`<path>.image.export "/opfs/images/hd/copy.img"` saves the disk. The System
+panel has the same drives under the Mac's SCSI part, **bus** › **Devices**.
 
 What cannot be repaired this way is damage to the files and folders
 themselves; run Disk First Aid in the Mac for that.
