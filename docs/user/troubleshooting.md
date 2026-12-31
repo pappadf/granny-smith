@@ -44,6 +44,7 @@ problem.
 | No sound | Click anywhere on the page once (browsers block sound until you do). Check the Mac's Sound control panel and your computer's volume. |
 | The Mac's screen is cut off | Zoom out, scroll the display, or use **Screen Mode → Full Screen**. |
 | It runs slowly | Try **Faster** or **Max**. Close other heavy tabs. The status bar's MIPS figure shows the emulated speed. |
+| Apple's MacTest floppies report a broken logic board or floppy drive | Set the speed to **Real** and run the test again. The report is false: **Faster** speeds up the processor but not the chips' timers, and these tests expect an original Mac's speed. |
 | The camera or microphone button is missing | Only the Quadra 840AV and 660AV have video and sound inputs. |
 
 ## 4. Saving and storage

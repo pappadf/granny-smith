@@ -38,7 +38,7 @@ the choice of microphone; Run and Shut down always stay.
 | Mode | Behaviour |
 |---|---|
 | **Real** | Runs at the original Mac's speed. If your computer cannot keep up, the processor is slowed down (as far as 0.25×) so that the clock, sound and animations stay at the correct speed; the status bar shows the factor, and it goes back to 1× once the computer keeps up again. |
-| **Faster** | Runs the processor faster while keeping games, sound and animations at the correct speed — like adding a CPU accelerator card. The status bar shows the factor (1.5× … 8×). Slows down the same way as Real when your computer cannot keep up. |
+| **Faster** | Runs the processor faster while keeping games, sound and animations at the correct speed — like adding a CPU accelerator card. The status bar shows the factor (1.5× … 8×). Slows down the same way as Real when your computer cannot keep up. Run hardware tests such as Apple's MacTest in **Real**: in Faster they can report faults that are not there. |
 | **Max** | Runs everything as fast as possible to skip ahead: not only the processor but the Mac's interrupts and clocks run fast too. The status bar shows how much faster than the original the machine is going (for example **12×**). Useful for long installs and boots. See below for what to expect. |
 
 In **Max** the Mac lives in fast motion, so expect:
