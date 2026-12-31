@@ -902,6 +902,12 @@ function routeCoreEvent(ev: CoreEvent): void {
         machine.poweredOff = false;
       }
       break;
+    case 'state:pacing': {
+      // Set from anywhere: the toolbar, the Terminal, the System view
+      const mode = (Object.keys(CORE_MODE) as SchedulerMode[]).find((m) => CORE_MODE[m] === d.mode);
+      if (mode && mode !== machine.scheduler) setSchedulerMode(mode);
+      break;
+    }
     case 'state:speed':
       setCpuSpeed(num(d.x256) / 256);
       break;
