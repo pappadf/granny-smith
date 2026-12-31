@@ -232,7 +232,7 @@ function archiveNote(name: string, o: FileOutcome): string | null {
 function tellArchive(name: string, o: FileOutcome): void {
   const note = archiveNote(name, o);
   if (!note || !o.stored) return;
-  showNotification(note, o.refused?.length ? 'warning' : 'info', undefined, { wrap: true });
+  showNotification(note, o.refused?.length ? 'warning' : 'info');
   for (const r of o.refused ?? []) routePrintLine(`upload: '${name}': ${r}`);
 }
 
@@ -320,15 +320,15 @@ export async function acceptFiles(
   outcomes.forEach((o, i) => tellArchive(names[i], o));
   if (!single) {
     const { msg, severity } = dropSummary(names, outcomes);
-    // Wrapped, so every reason shows; each file that was not
-    // stored, and why, goes to the terminal too, where it stays.
-    showNotification(msg, severity, undefined, { wrap: true });
-    outcomes.forEach((o, i) => {
-      if (!o.stored) routePrintLine(`upload: '${names[i]}' ${o.reason}`);
-    });
+    showNotification(msg, severity);
   } else if (!outcomes[0].stored && !outcomes[0].told) {
     showNotification(`'${names[0]}' ${outcomes[0].reason}`, outcomes[0].severity);
   }
+  // Each file that was not stored, and why, goes to the terminal too, where
+  // it stays.
+  outcomes.forEach((o, i) => {
+    if (!o.stored && !(single && o.told)) routePrintLine(`upload: '${names[i]}' ${o.reason}`);
+  });
   await actOnStored(
     outcomes.flatMap((o) => (o.stored ? [o, ...(o.more ?? [])] : [])),
     opts.autoBootOnRom ?? true,
