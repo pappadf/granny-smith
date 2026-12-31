@@ -73,9 +73,11 @@ several times faster than the original (about 4× on a IIci, 6× on a IIx), whic
 
 - The Mac's screen is fitted to the display area at the largest whole
   zoom that fits — 100 %, 200 % or 300 %, so every Mac pixel stays sharp —
-  or at 50 % for a screen bigger than the area at 100 % — until you choose
-  a zoom yourself; **Fit** in the toolbar turns the fitting back on. A
-  screen larger than the area even at 50 % scrolls; or use full screen.
+  or at 50 % for a screen much bigger than the area at 100 % — until you
+  choose a zoom yourself; **Fit** in the toolbar turns the fitting back on. A
+  screen that misses 100 % by an eighth or less stays at 100 %, so that its
+  text can be read, and scrolls, as one does that is too large even at 50 %;
+  or use full screen.
 - **Click the screen** to give the Mac the mouse and keyboard; press
   **Esc** to get them back. See [Mouse and keyboard](mouse-and-keyboard.md).
 - **Drop files** onto the display: a ROM boots a machine (when none is
