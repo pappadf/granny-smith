@@ -1,12 +1,18 @@
 import { render, fireEvent, screen, waitFor } from '@testing-library/svelte';
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import WelcomeHomeSlide from '@/components/display/WelcomeHomeSlide.svelte';
 import { _resetForTests, toasts } from '@/state/toasts.svelte';
 import { layout, setWelcomeSlide } from '@/state/layout.svelte';
 import { machine } from '@/state/machine.svelte';
 import { setOpfsBackend } from '@/bus/opfs';
 import { MockOpfs } from '../helpers/mockOpfs';
+import { bumpImagesRevision } from '@/state/images.svelte';
 import { recent } from '@/state/recent.svelte';
+
+vi.mock('@/bus', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/bus')>()),
+  whenModuleReady: () => Promise.resolve(),
+}));
 
 beforeEach(() => {
   _resetForTests();
@@ -26,6 +32,19 @@ describe('WelcomeHomeSlide', () => {
       (h) => h.textContent,
     );
     expect(headings[0]).toBe('Start');
+  });
+
+  it('says that a ROM is needed while none is stored, then points to New Machine', async () => {
+    const store = new MockOpfs();
+    const roms = await store.scanRoms();
+    store.scanRoms = async () => [];
+    setOpfsBackend(store);
+    const { container } = render(WelcomeHomeSlide);
+    const hint = () => container.querySelector('.rom-hint')?.textContent;
+    await waitFor(() => expect(hint()).toContain('none is included'));
+    store.scanRoms = async () => roms;
+    bumpImagesRevision();
+    await waitFor(() => expect(hint()).toContain('Choose New Machine...'));
   });
 
   it('"New Machine..." switches to the Configuration slide (no toast)', async () => {
