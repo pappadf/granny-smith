@@ -6,7 +6,7 @@
   or a min/max range (number, time).
 -->
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import type { ValueFilter } from '../core/config.js';
 
@@ -24,6 +24,8 @@
 
   // Most values listed at once.
   const LIMIT = 500;
+  // The least distance from the window's edges, in pixels.
+  const MARGIN = 8;
 
   let search = $state('');
   // Labels currently unchecked (initialised from the filter).
@@ -78,13 +80,47 @@
     }
   }
 
-  // Close on Escape.
+  // While it is open: Escape, or a press outside it and the chip it belongs
+  // to, closes it.  Caught at the window, before the host page's own keys.
   function onkeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') onclose();
+    if (e.key !== 'Escape') return;
+    e.stopPropagation();
+    e.preventDefault();
+    onclose();
   }
+  function onpointerdown(e: PointerEvent) {
+    const chip = popup?.parentElement;
+    if (chip && !e.composedPath().includes(chip)) onclose();
+  }
+
+  let popup = $state<HTMLElement | null>(null);
+
+  // Put the popup in the top layer, where no scrolling ancestor clips it,
+  // under its chip and wholly inside the window; and give it the keyboard.
+  onMount(() => {
+    const el = popup;
+    if (!el) return;
+    if (typeof el.showPopover === 'function') {
+      el.popover = 'manual';
+      el.showPopover();
+      const chip = el.parentElement!.getBoundingClientRect();
+      const inside = (at: number, size: number, room: number) =>
+        Math.max(MARGIN, Math.min(at, room - size - MARGIN));
+      el.style.left = `${inside(chip.left, el.offsetWidth, window.innerWidth)}px`;
+      el.style.top = `${inside(chip.bottom, el.offsetHeight, window.innerHeight)}px`;
+    }
+    const root = el.getRootNode() as Document | ShadowRoot;
+    const before = root.activeElement as HTMLElement | null;
+    el.focus();
+    return () => {
+      if (before?.isConnected) before.focus();
+    };
+  });
 </script>
 
-<div class="pvt-popup" role="dialog" aria-label={`Filter ${attr}`} tabindex="-1" {onkeydown}>
+<svelte:window onkeydowncapture={onkeydown} onpointerdowncapture={onpointerdown} />
+
+<div class="pvt-popup" role="dialog" aria-label={`Filter ${attr}`} tabindex="-1" bind:this={popup}>
   <div class="pvt-popup-head">
     <strong>{attr}</strong>
     <button type="button" class="pvt-x" aria-label="Close" onclick={onclose}>
@@ -142,6 +178,16 @@
     font-size: inherit;
     font-style: normal;
     cursor: default;
+  }
+  .pvt-popup:popover-open {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    max-height: calc(100vh - 16px);
+    overflow: auto;
+  }
+  .pvt-popup:focus {
+    outline: none;
   }
   .pvt-field,
   .pvt-pbtn {
