@@ -23,8 +23,6 @@ static const gossamer_board_desc_t pmg3dt_board = {
     .bus_hz = 66820000u,
     .pvr = 0x00080202u, // 750 rev 2.2, the stock part
     .hid1 = 0xA0000000u, // PLL_CFG 1010: 4x -> 267.28 MHz (the ROM's own table)
-    .ati_device = 0x4750u, // Rage Pro Turbo (GP)
-    .ati_revision = 0x7Cu,
     .perch_eeprom = gossamer_whisper_eeprom,
 };
 

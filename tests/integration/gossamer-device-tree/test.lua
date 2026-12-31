@@ -515,6 +515,15 @@ gos_send(".properties")
 p = gos_go()
 assert(gs.contains(p, "reg                     00000000  04000000"), "G6: /memory reg != 64 MB at 0")
 
+-- --- The Rage Pro follows the board the ROM is from -------------------------
+-- The ATI driver of the Rev A ROM knows revision $5C and not the Turbo's $7C.
+assert(machine.board.grackle.display.regs.chip_id == 0x7C004750, "the Rev C board's chip is not the Rage Pro Turbo")
+local rev_a = "../../data/roms/pmg3dt-pmg3mt-reva-79d68d63.rom"
+if mac.have_media(rev_a) then
+    machine.boot{model = "pmg3dt", ram = 65536, rom = rev_a}
+    assert(machine.board.grackle.display.regs.chip_id == 0x5C004750, "the Rev A board's chip is not the Rage Pro")
+end
+
 -- --- The startup record of an ATA disk Open Firmware cannot boot -----------
 -- A Mac OS 9 volume has no PowerPC boot code: its partition as the
 -- configuration's startup device leaves the ROM to start it (the partition

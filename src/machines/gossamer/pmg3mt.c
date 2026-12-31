@@ -19,8 +19,6 @@ static const gossamer_board_desc_t pmg3mt_board = {
     .bus_hz = 66820000u,
     .pvr = 0x00080202u,
     .hid1 = 0x70000000u, // PLL_CFG 0111: 4.5x -> 300.69 MHz
-    .ati_device = 0x4750u,
-    .ati_revision = 0x7Cu,
     .perch_eeprom = gossamer_whisper_eeprom,
 };
 

@@ -10,7 +10,9 @@ only as ROM code the NanoKernel's emulator runs.
 Models: `pmg3dt` (desktop, 266 MHz 750, 512 KB L2) and `pmg3mt` (mini tower
 and Server G3, 300 MHz, 1 MB L2), both on the Rev C logic board and the Rev C
 ROM (`$78F57389`, Open Firmware 2.4); the Rev A ROM (`$79D68D63`, 2.0f1)
-boots on the same board model.  Hardware facts live in the reference pages
+boots on the same board model, with the earlier revision of the Rage Pro
+(`$5C`; the Rev C board's Turbo is `$7C`), the newest its ATI driver knows.  The
+first Rev A boards carried a Rage II+, which is not modelled.  Hardware facts live in the reference pages
 — [g3.md](../../../reference/machines/g3/g3.md) for the family,
 [dbdma.md](../../../reference/machines/tnt/dbdma.md) and
 [grand-central.md](../../../reference/machines/tnt/grand-central.md) for

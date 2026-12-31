@@ -53,6 +53,7 @@
 #include "object_order.h"
 #include "pci.h"
 #include "ppc.h"
+#include "ragepro.h"
 #include "regfile.h"
 
 #include <stdio.h>
@@ -639,12 +640,17 @@ static void grk_build_children(const void *params, struct object_emit *e) {
 // The bridge, its bus with the cards of its slots, its DRAM decode from the
 // DIMMs on Cuda's I2C bus (Heathrow's), at power-on.
 static void *grk_build_construct(struct object *self, const void *params, config_t *cfg) {
-    (void)params;
+    const machine_build_params_t *p = params;
     gos_grackle_t *g = calloc(1, sizeof *g);
     if (!g)
         return NULL;
     gos_i2c_t *i2c = machine_built_child(cfg, machine_built_node(cfg, self, "heathrow"), "i2c");
     grackle_init(g, cfg, i2c->dimm);
+    // An earlier ROM comes on an earlier board, with an earlier chip: its ATI
+    // driver does not know the Turbo's revision, leaves the length of the
+    // command FIFO at 0, and copies past the end of memory.
+    if (!gos_rom_is_rev_c(&p->rom))
+        ragepro_set_revision(pci_slot_device(cfg, GOS_SLOT_ATI), RAGEPRO_REVISION_PRO);
     object_set_label(self, "Grackle");
     object_set_order(self, OBJ_ORDER_HOST_BRIDGE);
     return g;

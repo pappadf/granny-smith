@@ -345,7 +345,7 @@ const pci_slot_decl_t gossamer_pci_slots[] = {
     // function soldered to Grackle, `grackle.display`.  Its display is the
     // screen when the configuration connects the monitor to it (the built-in
     // video's slot entry).
-    {.slot = 4,
+    {.slot = GOS_SLOT_ATI,
      .kind = PCI_SLOT_BUILTIN,
      .label = "Built-in video",
      .detail = "F1",
@@ -426,8 +426,7 @@ static const char *gos_ata_of_node(const char *bus) {
     return NULL;
 }
 
-// The Rev C ROM ($78F57389): the firmware the patch's addresses are for.
-static bool gos_rom_is_rev_c(const rom_image_t *rom) {
+bool gos_rom_is_rev_c(const rom_image_t *rom) {
     if (!rom->data)
         return false;
     rom_identity_t id;

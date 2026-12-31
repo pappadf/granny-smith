@@ -7,6 +7,7 @@
 // block-decoded I/O, and its card kind (the beige G3's on-board video).
 // Everything else is the shared core (mach64_priv.h).
 
+#include "ragepro.h"
 #include "mach64_priv.h"
 
 #include <stdio.h>
@@ -42,10 +43,18 @@ static uint32_t gp_gpio_read(mach64_t *m, bool peek) {
     return (v & ~GPIO_SENSE_MASK) | data;
 }
 
+uint32_t ragepro_chip_id(const mach64_t *m) {
+    return (uint32_t)m->dev->decl->revision << 24 | RAGEPRO_DEVICE_ID;
+}
+
+void ragepro_set_revision(pci_device_t *dev, uint8_t revision) {
+    dev->decl = revision == RAGEPRO_REVISION_PRO ? &ragepro_pro_decl : &ragepro_decl;
+}
+
 bool gp_reg_read(mach64_t *m, int dw, uint32_t *out, bool peek) {
     switch (dw) {
     case DW_CONFIG_CHIP_ID:
-        *out = RAGEPRO_CHIP_ID;
+        *out = ragepro_chip_id(m);
         return true;
     case DW_CONFIG_CNTL_GP:
         // The aperture arrangement is fixed on PCI: "always 2x8 MB", its
