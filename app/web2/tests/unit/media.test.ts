@@ -310,6 +310,7 @@ describe('isWrappedDisk', () => {
     size: 0,
     rom: '',
     floppy: '',
+    bootBlocks: false,
     fits: ['hd'],
     kind: 'hd',
     volumes: [],
