@@ -1438,11 +1438,13 @@ export async function pickAndUpload(accept = '', opts: AcceptFilesOptions = {}):
 export async function pickAndUploadAs(
   category: MediaTypeId,
   accept = '',
-  opts: { autoMount?: boolean } = {},
+  // onPicked hears the picked file's name before it is loaded.
+  opts: { autoMount?: boolean; onPicked?: (name: string) => void } = {},
 ): Promise<string | null> {
   // A ROM may be picked as its two Lisa chips (acceptFilesAsCategory).
   const files = await openFilePicker(accept, category === 'rom');
   if (!files.length) return null;
+  opts.onPicked?.(files[0].name);
   return acceptFilesAsCategory(files, category, opts);
 }
 

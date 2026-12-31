@@ -115,8 +115,10 @@ Each drive has a menu:
   not list 1.4 MB disks; a `.moof` disk is always listed) and that the other
   drive does not have.
 - **Load image...** — pick a floppy image from your computer; it is stored
-  and selected.
-- **Create blank image...** — a new, empty 800K or 1.4 MB floppy. The
+  and selected. A disk this drive cannot read is stored too, but not
+  selected, and a notice says why.
+- **Create blank image...** — a new, empty 800K or 1.4 MB floppy (400K for
+  the 400K drives of the 128K and 512K). The
   dialog asks for its name, filled in as **Untitled 800 KB** or
   **Untitled 1.4 MB**; a name already taken gets a number (**Untitled
   800 KB 2**).
@@ -166,7 +168,9 @@ on the Plus).
 ## 6. Start
 
 - **Start** builds and starts the machine. The status bar then shows the
-  model and memory size.
+  model and memory size. While an image is still loading, its menu says so
+  and **Start** waits for it. If the machine cannot be started, a notice
+  says why and the form stays as you left it.
 - **Reset to defaults** returns every option to the model's default.
 - **Back** returns to the Home screen without starting anything.
 

@@ -124,7 +124,8 @@ later but not in 7-Zip or `dmg2img`.
 
 ## 3. Blank disks
 
-- **Floppy:** **Create blank image...** in a floppy menu — 800K or 1.4 MB.
+- **Floppy:** **Create blank image...** in a floppy menu — 800K or 1.4 MB,
+  or 400K for a 128K or 512K.
 - **Hard disk:** **Create blank image...** in a hard-disk menu, sized as an
   Apple drive from 20 MB (HD20SC) to 1 GB (HD1000SC); or `hd0=blank:…` in
   a link for any size up to 2 GB.

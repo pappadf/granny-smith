@@ -121,6 +121,12 @@ describe('recent machines', () => {
     expect(dirs.sort()).toEqual(['/opfs/images/hd', '/opfs/images/rom']);
   });
 
+  it('names a missing ROM by its machine, not by its checksum', async () => {
+    const e = { ...entry(iicx()), label: 'Macintosh IIcx · 8 MB · System_7_1.img' };
+    const missing = await findMissingFiles([e], async () => []);
+    expect(missing).toEqual({ [recentKey(iicx())]: 'the Macintosh IIcx ROM' });
+  });
+
   it('labels a machine with its name, RAM, cards and first disk', () => {
     const label = recentLabel({
       name: 'Macintosh IIcx',

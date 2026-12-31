@@ -154,8 +154,9 @@ function reportMount(path: string, r: MediaResult, what: string): void {
 // core validates all of it, builds the new machine from it -- its options,
 // drives, cards and their ROMs, the connected display, the startup device --
 // and only then replaces the running one.  Only the images are imperative
-// calls after the boot, each into the device the document placed.
-export async function initEmulator(config: MachineConfig): Promise<void> {
+// calls after the boot, each into the device the document placed.  False
+// (said) when the core refused it and nothing was started.
+export async function initEmulator(config: MachineConfig): Promise<boolean> {
   const args: Record<string, unknown> = { model: config.model };
   // rom is required by machine.boot (it inherits nothing); a missing one is
   // rejected by the core with a clear error.
@@ -170,7 +171,7 @@ export async function initEmulator(config: MachineConfig): Promise<void> {
       `Could not start the ${name}: ${gsReason(ok, { [config.model]: name })}`,
       'error',
     );
-    return;
+    return false;
   }
   clearMounts();
   // Media, through the one attach helper (bus/media.ts); a failure is
@@ -194,6 +195,7 @@ export async function initEmulator(config: MachineConfig): Promise<void> {
   await recordRecentBoot(config);
   await prepareFreshMachine();
   showNotification('Machine started', 'info');
+  return true;
 }
 
 // Put a machine that just booted on the Welcome page's Recent list, labelled

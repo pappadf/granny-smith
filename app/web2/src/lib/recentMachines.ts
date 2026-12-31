@@ -115,6 +115,9 @@ function diskPaths(config: MachineConfig): string[] {
   ];
 }
 
+// What joins a label's parts; the first is the machine's name.
+const LABEL_SEPARATOR = ' · ';
+
 // The row's label: the machine's name, its RAM, its slot cards and the
 // first disk image (a hard disk or CD before a floppy), joined with " · ",
 // and how many more disks it has ("+2 more disks"), so two machines that
@@ -135,7 +138,7 @@ export function recentLabel(parts: {
     more > 0 ? `+${more} more disk${more === 1 ? '' : 's'}` : null,
   ]
     .filter((s): s is string => !!s)
-    .join(' · ');
+    .join(LABEL_SEPARATOR);
 }
 
 // The row's tooltip: the whole configuration, one line each -- the machine
@@ -208,7 +211,8 @@ export async function findMissingFiles(
       if (!path.startsWith('/opfs/')) continue;
       const dir = path.slice(0, path.lastIndexOf('/'));
       if (!(await filesIn(dir)).has(baseName(path))) {
-        out[recentKey(e.config)] = baseName(path);
+        out[recentKey(e.config)] =
+          path === e.config.rom ? `the ${e.label.split(LABEL_SEPARATOR)[0]} ROM` : baseName(path);
         break;
       }
     }

@@ -57,12 +57,28 @@ describe('CreateImageDialog', () => {
     const { container } = render(CreateImageDialog, {
       open: true,
       kind: 'fd',
-      highDensity: false,
+      drive: '800k',
       onClose: () => {},
       onCreated: () => {},
     });
     expect(container.querySelector('input[value="800K"]')).not.toBeNull();
     expect(container.querySelector('input[value="1440K"]')).toBeNull();
+  });
+
+  it('a 400K drive gets a 400 KB floppy, the only size it reads', async () => {
+    gsEvalMock.mockImplementation(async (p: string) => (p === 'files.create' ? true : null));
+    const onCreated = vi.fn();
+    const { getByText, container } = render(CreateImageDialog, {
+      open: true,
+      kind: 'fd',
+      drive: '400k',
+      onClose: () => {},
+      onCreated,
+    });
+    expect(container.querySelectorAll('input[type="radio"]').length).toBe(1);
+    await fireEvent.click(getByText('Create'));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledWith('Untitled 400 KB.dsk'));
+    expect(callTo('files.create')![1].slice(1)).toEqual(['floppy', '400K']);
   });
 
   const scsiDisks = [
