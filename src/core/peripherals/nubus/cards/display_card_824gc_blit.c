@@ -17,12 +17,20 @@
 
 LOG_USE_SHARED(mdc);
 
+// The address bits of a host pointer.  With 24-bit addressing a master
+// pointer's top byte carries Memory Manager flags, so only the low 24 bits
+// address host RAM; with 32-bit addressing all 32 bits do (the ROM's fonts at
+// $408xxxxx, RAM above 16 MB).  The host rings the card in its own addressing
+// mode, which the low-memory global MMU32Bit holds.
+uint32_t gc_host_strip(uint32_t ptr) {
+    return memory_debug_read_uint8(0x0CB2) ? ptr : (ptr & 0x00FFFFFFu);
+}
+
 // A pointer a request carries, as the address to read it at: a pointer into
 // this card's super slot ($s0000000, whichever slot the card is in) is a
-// full 32-bit address; anything else is a host master pointer whose top byte
-// carries Memory Manager flags, so only its low 24 bits address host RAM.
+// full 32-bit address; anything else is a host pointer.
 uint32_t gc_host_addr(const display_card_824gc_priv_t *p, uint32_t ptr) {
-    return ((ptr ^ p->super_base) & 0xF0000000u) == 0 ? ptr : (ptr & 0x00FFFFFFu);
+    return ((ptr ^ p->super_base) & 0xF0000000u) == 0 ? ptr : gc_host_strip(ptr);
 }
 
 // Read one byte of blit source at `base + off`.  `base` is a QuickDraw
@@ -31,15 +39,14 @@ uint32_t gc_host_addr(const display_card_824gc_priv_t *p, uint32_t ptr) {
 // through the guest's CURRENT addressing mode, and at RPC time that is
 // usually 24-bit, where it would silently read host RAM at addr&0xFFFFFF —
 // noise; this is exactly what screen→screen ScrollRect copies hit) or a host
-// master pointer whose top byte carries HandleMgr lock/purge flags (strip to
-// the low 24 bits, then read host RAM).
+// pointer (gc_host_strip).
 uint8_t gc_src_read8(display_card_824gc_priv_t *p, uint32_t base, uint32_t off) {
     uint32_t cl = base - p->super_base;
     if (cl < 0x10000000u) { // card-local: serve from the card's memory
         cl = (cl - GC824_DRAM_OFFSET) + off;
         return (cl < GC824_DRAM_SIZE) ? p->dram[cl] : 0xFF;
     }
-    return memory_debug_read_uint8((base & 0x00FFFFFFu) + off);
+    return memory_debug_read_uint8(gc_host_strip(base) + off);
 }
 
 // Read one 1-bpp pixel (MSB-first) at (x,y) from a guest bitmap.
@@ -51,7 +58,7 @@ int gc_bmp_pixel(display_card_824gc_priv_t *p, uint32_t base, int y, int x, int 
 // Fetch a guest QuickDraw region (deref'd handle in host RAM) into `buf`.
 // Returns the byte count, or 0 on a reject (implausible size).
 static uint32_t gc_fetch_guest_rgn(uint32_t addr, uint16_t size, uint8_t *buf) {
-    addr &= 0x00FFFFFFu; // strip master-pointer flag bits (24-bit mode)
+    addr = gc_host_strip(addr);
     if (!addr || size < 10 || size > GC824_RGN_MAX)
         return 0;
     memory_debug_read_block(addr, buf, size);
@@ -102,8 +109,8 @@ static bool gc_ctab_match(uint32_t src_h, uint32_t dst_h) {
         return true; // same table (covers screen->screen scrolls)
     if (!src_h || !dst_h)
         return false;
-    uint32_t s = memory_debug_read_uint32(src_h & 0x00FFFFFFu) & 0x00FFFFFFu;
-    uint32_t d = memory_debug_read_uint32(dst_h & 0x00FFFFFFu) & 0x00FFFFFFu;
+    uint32_t s = gc_host_strip(memory_debug_read_uint32(gc_host_strip(src_h)));
+    uint32_t d = gc_host_strip(memory_debug_read_uint32(gc_host_strip(dst_h)));
     if (!s || !d)
         return false; // purged/empty handle -> ROM path decides
     if (memory_debug_read_uint32(s) == memory_debug_read_uint32(d))
@@ -261,7 +268,7 @@ int gc824_stretchbits(display_card_824gc_priv_t *p) {
         uint32_t scl = srcBase - p->super_base; // card-local source? (see gc_src_read8)
         bool card_src = scl < 0x10000000u;
         uint32_t card_off = card_src ? scl - GC824_DRAM_OFFSET : 0;
-        uint32_t host_base = card_src ? 0 : (srcBase & 0x00FFFFFFu);
+        uint32_t host_base = card_src ? 0 : gc_host_strip(srcBase);
         if (ncols > 0) {
             bool eligible = true;
             for (int i = 0; i < dRb - dRt && eligible; i++) {

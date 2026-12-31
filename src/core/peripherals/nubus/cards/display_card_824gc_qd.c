@@ -309,7 +309,7 @@ void gc_cursor_shield(display_card_824gc_priv_t *p, int t, int l, int b, int r) 
         // fixed, so recover them — but only once GCQD's cursor patches are
         // armed (L1 anchor at CrsrAddr $0888 carries the magic $075BCD15 at
         // +$20), i.e. the cursor contract is actually live.
-        uint32_t l1 = memory_debug_read_uint32(0x0888) & 0x00FFFFFFu;
+        uint32_t l1 = gc_host_strip(memory_debug_read_uint32(0x0888));
         if (!l1 || memory_debug_read_uint32(l1 + 0x20) != 0x075BCD15u)
             return; // cursor protocol not armed
         rect_addr = 0x083C; // CrsrRect
@@ -334,18 +334,18 @@ void gc_cursor_shield(display_card_824gc_priv_t *p, int t, int l, int b, int r) 
     // the un-repainted part of the sprite baked into the framebuffer.
     uint32_t rec = dram_be32(p, GC824_DRAM_CB + 0x1E4); // host addr of the save record
     if (!rec) {
-        uint32_t pp = memory_debug_read_uint32(0x0D62) & 0x00FFFFFFu; // CrsrPtr
+        uint32_t pp = gc_host_strip(memory_debug_read_uint32(0x0D62)); // CrsrPtr
         if (pp)
             rec = memory_debug_read_uint32(pp);
     }
-    rec &= 0x00FFFFFFu; // strip master-pointer flag bits
+    rec = gc_host_strip(rec);
     if (rec) {
         int rows = (int)(int16_t)memory_debug_read_uint16(rec + 0x3E) + 1;
         int rowlongs = (int)(int16_t)memory_debug_read_uint16(rec + 0x42) + 1;
         uint32_t stride = memory_debug_read_uint32(rec + 0x44);
         uint32_t dest = memory_debug_read_uint32(rec + 0x48);
-        uint32_t bufp = memory_debug_read_uint32(rec + 0x12) & 0x00FFFFFFu;
-        uint32_t buf = bufp ? (memory_debug_read_uint32(bufp) & 0x00FFFFFFu) : 0;
+        uint32_t bufp = gc_host_strip(memory_debug_read_uint32(rec + 0x12));
+        uint32_t buf = bufp ? gc_host_strip(memory_debug_read_uint32(bufp)) : 0;
         uint32_t doff = (dest & 0x0FFFFFFFu) - GC824_DRAM_OFFSET; // ScrnBase is super-slot
         uint32_t pitch = 4u * (uint32_t)rowlongs + stride;
         if (buf && rows > 0 && rows <= 64 && rowlongs > 0 && rowlongs <= GC_CURSOR_MAX_LONGS &&

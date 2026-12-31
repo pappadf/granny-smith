@@ -317,6 +317,9 @@ void gc824_interp(display_card_824gc_priv_t *p, uint32_t base, uint32_t count);
 // func $15 StretchBits/CopyBits: rasterize the request block at CB+$58 if it
 // is inside the accept envelope.  Returns 1 if drawn, 0 to decline (ROM path).
 int gc824_stretchbits(display_card_824gc_priv_t *p);
+// The address bits of a host pointer (see its definition).
+uint32_t gc_host_strip(uint32_t ptr);
+
 // func $0C CachePixPat: expand + cache a PixPat (type-5 cache).  Returns the
 // RPC result (1 = cached, 0 = decline the whole draw to the ROM original).
 int gc824_cache_pixpat(display_card_824gc_priv_t *p);
