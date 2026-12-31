@@ -11,29 +11,35 @@
 // or, where the browser has no inline viewer, downloads at once (the blob
 // + anchor path platform_download uses).
 
-import { attachSharedWorker, getModule } from '@/bus/emulator';
+import { attachSharedWorker, getModule, heapBuffer } from '@/bus/emulator';
 import { showNotification } from '@/state/toasts.svelte';
 import { showPrintedDocument } from '@/state/printer.svelte';
 import { saveBlob } from '@/lib/saveBlob';
-import type { DocumentMsg } from './platenRing';
+import { markRingLost, type DocumentMsg } from './platenRing';
 
 let worker: Worker | null = null;
-let ready = false;
-let lost = false;
-let pendingAttach: number | null = null; // a ctrl address that arrived before `ready`
+let ctrlAddr = 0; // the control block `worker` serves
 
-// Module.onPrinterAttach: the core allocated its ring at `ctrl` and the
-// interpreter library is `version` (names the module file to fetch).
+// Module.onPrinterAttach: the core set up its ring at `ctrl` and the
+// interpreter library is `version` (names the module file to fetch).  It asks
+// again only after a worker was lost, so each request gets a new worker.
 export function onPrinterAttach(ctrl: number, version: string): void {
-  if (lost) {
-    console.warn(
-      '[platen] attach requested after the worker was lost; the print job will time out',
-    );
-    return;
-  }
-  if (!worker) start(version);
-  if (ready) attach(ctrl);
-  else pendingAttach = ctrl;
+  worker?.terminate();
+  worker = null;
+  ctrlAddr = ctrl;
+  start(version);
+}
+
+// The worker is gone.  One that never attached could not tell the core, so
+// the page marks the ring lost for it: the waiting job fails now rather than
+// at the core's timeout, and the next job asks for a worker again.
+function lose(reason: string): void {
+  console.warn('[platen] interpreter worker lost:', reason);
+  worker?.terminate();
+  worker = null;
+  const buffer = heapBuffer();
+  if (buffer) markRingLost(buffer, ctrlAddr);
+  showNotification(`LaserWriter interpreter unavailable: ${reason}`, 'error');
 }
 
 // Starts the worker and has it fetch the module.  Both files are
@@ -43,38 +49,32 @@ function start(version: string): void {
   const bust = Date.now();
   const moduleUrl = new URL(`platen-${version}.js?v=${bust}`, document.baseURI).href;
   const wasmUrl = new URL(`platen-${version}.wasm?v=${bust}`, document.baseURI).href;
+  let w: Worker;
   try {
-    worker = new Worker(new URL('./platen.worker.ts', import.meta.url), {
+    w = new Worker(new URL('./platen.worker.ts', import.meta.url), {
       type: 'module',
       name: 'platen',
     });
   } catch (e) {
-    console.warn('[platen] worker failed to start', e);
-    lost = true;
+    lose(`the worker failed to start: ${String(e)}`);
     return;
   }
-  worker.onmessage = (ev: MessageEvent<{ type: string; reason?: string } | DocumentMsg>) => {
+  worker = w;
+  w.onmessage = (ev: MessageEvent<{ type: string; reason?: string } | DocumentMsg>) => {
+    if (worker !== w) return; // replaced
     const m = ev.data;
     if (m.type === 'ready') {
-      ready = true;
-      if (pendingAttach !== null) {
-        const ctrl = pendingAttach;
-        pendingAttach = null;
-        attach(ctrl);
-      }
+      attach(ctrlAddr);
     } else if (m.type === 'document') {
       deliver(m as DocumentMsg);
     } else if (m.type === 'lost') {
-      const reason = (m as { reason?: string }).reason ?? 'unknown';
-      console.warn('[platen] interpreter worker lost:', reason);
-      showNotification(`LaserWriter interpreter unavailable: ${reason}`, 'error');
-      lost = true;
+      lose((m as { reason?: string }).reason ?? 'unknown');
     }
   };
-  worker.onerror = (e) => {
-    console.warn('[platen] worker error', e.message);
+  w.onerror = (e) => {
+    if (worker === w) lose(e.message || 'the worker could not be loaded');
   };
-  worker.postMessage({ type: 'start', moduleUrl, wasmUrl });
+  w.postMessage({ type: 'start', moduleUrl, wasmUrl });
 }
 
 // Hands the worker the shared memory and the control block's address.

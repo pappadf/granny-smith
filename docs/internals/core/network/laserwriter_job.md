@@ -444,7 +444,9 @@ version). The pieces:
   flag), the STAT words counting jobs and feeds. A failed module load, a
   version mismatch, a framing violation or a library exception sets the
   STATUS word to LOST, after which the core fails whatever it was waiting
-  on and the session aborts with the reason in the status string.
+  on and the session aborts with the reason in the status string. The page
+  sets LOST itself for a worker that could not load, and shows the reason;
+  the next job's open resets the rings and asks for a new worker.
 * **The download** — the PDF never enters the core. At FINISH the worker
   posts `{jobId, title, name, pages, pdf}` to the page (the PDF
   transferred), and the page downloads it at once through a Blob and an

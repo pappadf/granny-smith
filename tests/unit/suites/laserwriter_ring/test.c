@@ -51,6 +51,7 @@ void laserwriter_ring_attach_requested(uintptr_t ctrl_addr) {
     g_in = (uint8_t *)ctrl_addr + g_ctrl[LWRING_C_IN_OFF];
     g_out_size = g_ctrl[LWRING_C_OUT_SIZE];
     g_in_size = g_ctrl[LWRING_C_IN_SIZE];
+    g_out_rd = g_in_wr = 0;
     g_ctrl[LWRING_C_STATUS] = LWRING_STATUS_ATTACHED;
 }
 
@@ -539,11 +540,15 @@ TEST(lost_worker_fails_the_outstanding_request) {
     // Only once: nothing is outstanding any more
     laserwriter_transport_poll();
     ASSERT_EQ_INT(g_ev.fed, fed + 1);
-    // Recovered for the rest of the suite
-    __atomic_store_n(&g_ctrl[LWRING_C_STATUS], LWRING_STATUS_ATTACHED, __ATOMIC_SEQ_CST);
-    // The bridge dropped the job; the worker still gets no ABANDON (it is
-    // gone) and a fresh open works
+    // The bridge dropped the job; the worker still gets no ABANDON (it is gone)
     ASSERT_TRUE(!worker_read(&kind, &p, &len));
+    // The next open asks for a new worker and starts with empty rings
+    int asked = g_attach_calls;
+    open_and_ack(16);
+    ASSERT_EQ_INT(g_attach_calls, asked + 1);
+    laserwriter_transport_abandon(16);
+    ASSERT_TRUE(worker_read(&kind, &p, &len));
+    ASSERT_EQ_INT(kind, LWRING_R_ABANDON);
 }
 
 // A FED too short for its fixed words fails the feed instead of reading

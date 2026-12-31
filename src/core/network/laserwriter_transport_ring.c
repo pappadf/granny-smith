@@ -108,15 +108,19 @@ static inline void ring_store(int word, uint32_t v) {
     mbx_store(s_ring.ctrl, word, v);
 }
 
-// Allocates the region and asks the platform to attach the worker.
+// Allocates the region and asks the platform to attach the worker; again
+// after a worker was lost, so that the next job gets a new one.
 static bool ring_create(void) {
-    if (s_ring.region)
+    if (s_ring.region && ring_load(LWRING_C_STATUS) != LWRING_STATUS_LOST)
         return true;
     uint32_t ctrl_bytes = LWRING_CTRL_WORDS * 4u;
     uint32_t out_size = LWRING_OUT_BYTES;
     uint32_t in_size = LWRING_IN_BYTES;
     size_t bytes = LWRING_ALIGN + ctrl_bytes + out_size + in_size;
-    s_ring.region = (uint8_t *)calloc(1, bytes);
+    if (s_ring.region)
+        memset(s_ring.region, 0, bytes);
+    else
+        s_ring.region = (uint8_t *)calloc(1, bytes);
     if (!s_ring.region) {
         LOG(1, "laserwriter: cannot allocate the interpreter ring (%zu bytes)", bytes);
         return false;
@@ -136,7 +140,7 @@ static bool ring_create(void) {
     s_ring.ctrl[LWRING_C_IN_OFF] = ctrl_bytes + out_size;
     s_ring.ctrl[LWRING_C_IN_SIZE] = in_size;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    LOG(2, "laserwriter: interpreter ring allocated (out %u KB, in %u KB); attach requested", out_size >> 10,
+    LOG(2, "laserwriter: interpreter ring ready (out %u KB, in %u KB); attach requested", out_size >> 10,
         in_size >> 10);
     laserwriter_ring_attach_requested((uintptr_t)base);
     return true;
