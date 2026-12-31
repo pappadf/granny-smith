@@ -578,13 +578,22 @@ static void board_life_load(void *self, checkpoint_t *cp) {
 // SWIM), each of the others reset by its own class.  The overlay is re-armed
 // -- on a PAL board the VIA comes back with every pin an input, so PA4
 // floats high and the overlay is on again; the BBU re-arms its own -- which
-// is what lets machine.reset fetch the reset vectors from $0/$4.  PA4
-// (vDriveSel) floats too, which selects the lower drive: the VIA's reset
+// is what lets machine.reset fetch the reset vectors from $0/$4.
+//
+// Not for the guest's own RESET instruction: the System's restart code runs
+// on in low RAM after it (7.1 and 7.5: `RESET; CMPI.W #$067C,-2(A2)`, a
+// second compare and `JMP (A2)` to the ROM, from wherever the heap put it),
+// so the overlay is not back over that RAM while those instructions are
+// fetched.  How late a real board brings it back is not known; the ROM the
+// code jumps to drops it at once, so here it stays as it was.
+//
+// PA4 (vDriveSel) floats too, which selects the lower drive: the VIA's reset
 // drives no output callback, so the board puts its select line back rather
 // than wait for the ROM to rewrite the pin.
 static void board_life_reset(void *self) {
     compact_state_t *st = self;
-    m68k_board_overlay_arm(&st->overlay); // unconditionally: the pages may have changed since
+    if (!system_reset_cpu_runs_on())
+        m68k_board_overlay_arm(&st->overlay); // unconditionally: the pages may have changed since
     if (compact_board(st->cfg)->drive_select)
         line_set(&st->drive_sel, false);
 }

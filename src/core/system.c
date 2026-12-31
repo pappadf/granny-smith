@@ -203,6 +203,18 @@ __attribute__((weak)) void system_reset_devices(void) {
     object_reset_tree(machine_object(), machine_object_life, cfg);
 }
 
+static bool s_reset_cpu_runs_on; // a RESET instruction's pulse (system_reset_cpu_runs_on)
+
+__attribute__((weak)) void system_reset_instruction(void) {
+    s_reset_cpu_runs_on = true;
+    system_reset_devices();
+    s_reset_cpu_runs_on = false;
+}
+
+bool system_reset_cpu_runs_on(void) {
+    return s_reset_cpu_runs_on;
+}
+
 uint32_t system_reset_count(void) {
     return s_reset_count;
 }

@@ -150,9 +150,15 @@ bool system_powered_off(void);
 // Level 1 -- the bus /RESET line asserted by the 68k RESET instruction: each
 // object of the machine's tree on the net reset by its own lifecycle
 // (object_life_t.reset), leaving the CPU core (registers / caches / MMU)
-// untouched.  Called from OP_RESET; the boot ROM relies on this during a warm
-// restart.
+// untouched.  The boot ROM relies on this during a warm restart.
 void system_reset_devices(void);
+
+// The 68k RESET instruction (OP_RESET): system_reset_devices, with the CPU
+// running on from the next instruction rather than going to its vector.
+void system_reset_instruction(void);
+// True while a RESET instruction's pulse is on the net: what a board brings
+// back for the CPU's vector fetch is not wanted by a CPU that runs on.
+bool system_reset_cpu_runs_on(void);
 
 // Accessors for the ACTIVE machine's subsystems.  Naming convention: an
 // accessor is the bare noun (system_scheduler, system_cpu, system_display),

@@ -257,9 +257,9 @@ function M.guest_restart(label, x, y)
   M.wait_until(function() return ticks() > 60 and ticks() < before end, 2000000, 600000000,
     F"${label}: the Mac did not start again after Restart")
   M.wait_until(M.finder_current, 5000000, 1500000000, F"${label}: the Finder did not come back after Restart")
-  before = ticks()
-  M.wait_stable(1000000000)
-  assert(ticks() > before, F"${label}: the Mac stands still after Restart")
+  local back = ticks()
+  M.wait_until(function() return ticks() > back + 600 end, 2000000, 1000000000,
+    F"${label}: the Mac stands still after Restart")
 end
 
 -- Run until the screen checksum is unchanged for 3 consecutive polls of

@@ -229,9 +229,7 @@ slow I/O access.
 start of its instruction; they model no prefetch queue. The one place a
 68000 program can tell is `RESET`: on the chip the next opcode is already
 in the queue when the /RESET pulse goes out, so it runs even if the pulse
-changed what its address decodes to. The compact Macs' System restart
-depends on it: it runs `RESET; JMP (A0)` out of the system heap, and RESET
-brings the ROM overlay back over that RAM (Plus, SE, Classic). So
+changed what its address decodes to. So
 `cpu_68000.c` binds `CPU_RESET_INSTRUCTION` (`cpu_ops.h`'s `OP_RESET`
 hook): it reads the word after `RESET` before the pulse, and when the word
 at that address changed across it, runs the latched opcode through the
@@ -239,8 +237,13 @@ one-instruction executor (its extension words are fetched after the pulse,
 as the chip's are). Both 68000 executors go through it; no other path pays
 anything. The 68020+ cores keep the plain `RESET`: no tested system runs it
 from memory the overlay covers (the SE/30 and Mac II restart from ROM).
-`suite-compact`'s `plus-restart`, `se-restart` and `classic-restart` rows
-are its regression test.
+
+The compact Macs' System restart runs more than one word after `RESET` out of
+the system heap (one `JMP (A0)` in 6.0.5; two compares and branches in 7.1
+and 7.5), so their boards do not bring the ROM overlay back for a RESET
+instruction at all (`system_reset_cpu_runs_on`,
+[compact.md](../../machines/compact/compact.md)); `suite-compact`'s
+`*-restart` rows are the regression test.
 
 **Double-fault latch, cleared in user mode only.** A bus error on an
 instruction fetch leaves `cpu->last_bus_error_pc` set, so a retry that faults

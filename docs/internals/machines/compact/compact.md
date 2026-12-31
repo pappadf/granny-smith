@@ -51,7 +51,9 @@ RAM from offset 0, wrapping on a board smaller than the 2 MB window — and
 the range is empty again once the ROM drops the overlay; the overlay
 object's `on_change` hook (`compact_pal_overlay_changed`) maps and clears
 it. Both generations re-arm the overlay in the board's /RESET share (its
-class's reset; the other devices reset themselves), and in both a dropped overlay
+class's reset; the other devices reset themselves) when the CPU is reset with
+it, not for a guest's RESET instruction, whose code runs on in low RAM until it
+jumps to the ROM (`board_life_reset`). In both a dropped overlay
 declines its pages, so the board's RAM claim answers at zero again.
 
 **BBU boards** (SE, SE FDHD, Classic) differ in four wired facts:

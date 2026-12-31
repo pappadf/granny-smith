@@ -21,7 +21,9 @@
 --   se-checkpoint   the SE's checkpoint round trip
 --   plus-restart, se-restart, classic-restart
 --                   Special > Restart from the 6.0.5 Finder comes back
---                   (the 68000's prefetch across RESET)
+--                   (its restart code runs on in RAM after RESET)
+--   classic-753-restart
+--                   the same from the 7.5.3 hard disk
 --
 -- The boot rows assert the machine and ROM ids, reaches the Finder, opens the
 -- first item of the Apple menu ("About the Finder" before System 7, "About
@@ -202,13 +204,9 @@ end)
 
 -- ---- plus-restart, se-restart, classic-restart --------------------------------
 -- Special > Restart from the System 6.0.5 Finder.  The System's restart code
--- runs `RESET; JMP (A0)` out of the system heap, A0 = the ROM's restart entry;
--- RESET brings the ROM overlay back over that RAM, and only the 68000's
--- prefetch (the JMP opcode is latched before the pulse) gets the CPU to the
--- ROM.  Without it the core fetched a ROM word in place of the JMP: the Plus
--- looped on illegal instructions in RAM with the overlay still on, the SE and
--- Classic bombed (ID = 10).  The shutdown ejects the floppy; the row
--- reinserts it and requires the Finder again.  Done once in each 68000
+-- runs `RESET; JMP (A0)` out of the system heap, A0 = the ROM's restart entry:
+-- the ROM overlay must not be back over that RAM when the JMP is
+-- fetched.  The shutdown ejects the floppy; the row reinserts it and requires the Finder again.  Done once in each 68000
 -- executor, the predecoded one and the switch core.  The single-disk 6.0.5
 -- image, not the 6.0.8 800K set: that System restarts through other code.
 local sys_605 = sys .. "System_6_0_5.dsk"
@@ -259,6 +257,18 @@ end
 restart_row("plus-restart", "plus", rom_plus, "4d1f8172", 2048)
 restart_row("se-restart", "se", rom_se, "b2e362a8", 2048)
 restart_row("classic-restart", "classic", rom_classic, "a49f9914", 2560)
+
+-- ---- classic-753-restart ----------------------------------------------------
+-- The same from a hard disk with System 7.5.3, whose restart code runs two
+-- compares and branches after RESET before it jumps to the ROM, at a heap
+-- address the overlay would cover.
+mac.row("classic-753-restart", function()
+    machine.boot{model = "classic", ram = 4096, rom = rom_classic}
+    machine.scsi.bus.attach_hd(sys .. "system_7_5_3_25mb_bare.img", 0)
+    mac.wait_until(mac.finder_current, 5000000, 1500000000, "classic-753-restart: the Finder never came up")
+    mac.run_ticks(1800)
+    mac.guest_restart("classic-753-restart", 215, 124)
+end)
 
 mac.suite_done()
 quit()
