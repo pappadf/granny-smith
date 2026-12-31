@@ -54,6 +54,12 @@ export function printedError(output: string): string | null {
   return last ? last.replace(/^Error:\s*/i, '') : null;
 }
 
+// A prefix the core puts first: a subsystem's word, or a method's path under
+// one of the object tree's roots.  Any other dotted name is the user's own (an
+// Open Firmware variable a link sets) and says what was refused.
+const CORE_PREFIX =
+  /^(?:[a-z_][\w[\]]*|(?:machine|files|checkpoint|catalog|recorder|appletalk|log|shell)(?:\.[\w[\]]+)+): /;
+
 // A core error in the UI's words: the method and subsystem names the core
 // puts first ("machine.boot: nvram: ...") are dropped, and a model the
 // core names by id ("model 'iici'") is named as the UI does ("the
@@ -64,8 +70,8 @@ export function printedError(output: string): string | null {
 export function plainCoreError(text: string, names: Record<string, string> = {}): string {
   let out = text.trim();
   // Leading "<identifier>[.<identifier>...]: " prefixes, one or several.
-  while (!out.startsWith('nvram.')) {
-    const m = /^[a-z_][\w[\]]*(?:\.[\w[\]]+)*: /.exec(out);
+  for (;;) {
+    const m = CORE_PREFIX.exec(out);
     if (!m) break;
     out = out.slice(m[0].length);
   }
