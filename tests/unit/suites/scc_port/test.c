@@ -624,6 +624,31 @@ TEST(test_abort_after_a_frame_frees_the_line) {
     scc_delete(scc);
 }
 
+// A receive DMA program waiting for a frame is served from the arrival pulse:
+// the frame, its end-of-frame character and the interrupt are all there by then
+static int g_dma_taken;
+static bool g_dma_irq;
+static uint8_t g_dma_buf[16];
+static void take_frame(void *ctx, uint32_t ch) {
+    g_dma_irq = g_irq;
+    while (scc_channel_rx_pending(ctx, ch) > 0 && g_dma_taken < (int)sizeof g_dma_buf)
+        g_dma_buf[g_dma_taken++] = scc_reg_read(ctx, ch, true, false);
+}
+TEST(test_arrival_pulse_finds_the_frame) {
+    scc_t *scc = make_sdlc(NULL);
+    pulse_connect(scc_rx_arrived(scc), take_frame, scc);
+    wr(scc, CH_B_CTL, 6, 0x01); // node 1
+    wr(scc, CH_B_CTL, 1, 0x08); // Rx interrupt on first character or special condition
+    wr(scc, CH_B_CTL, 3, 0xDD); // 8 bits, hunt, Rx CRC, address search, Rx enable
+    uint8_t rts[] = {0x01, 0x02, 0x84};
+    g_dma_taken = 0;
+    ASSERT_EQ_INT(scc_sdlc_send(scc, rts, sizeof rts), 0);
+    ASSERT_EQ_INT(g_dma_taken, 5); // three bytes and the CRC
+    ASSERT_TRUE(memcmp(g_dma_buf, rts, sizeof rts) == 0);
+    ASSERT_TRUE(g_dma_irq);
+    scc_delete(scc);
+}
+
 // Mode 1 in SDLC, the way the LocalTalk driver runs it: the first character
 // interrupts, the driver reads the frame to End of Frame, issues Error Reset
 // and Enable Int on Next Rx Character, then reads the CRC trailer left in the
@@ -786,6 +811,7 @@ int main(void) {
     RUN(test_register_images_and_status_high);
     RUN(test_rx_mode2_ip_follows_fifo);
     RUN(test_abort_after_a_frame_frees_the_line);
+    RUN(test_arrival_pulse_finds_the_frame);
     RUN(test_sdlc_mode1_next_frame_interrupts_after_trailer);
     RUN(test_rx_mode2_one_char_per_interrupt);
     RUN(test_rx_mode3_plain_char_no_ip);

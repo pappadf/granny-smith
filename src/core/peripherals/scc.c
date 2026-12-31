@@ -627,7 +627,6 @@ static void check_rx(scc_channel_t *ch) {
     rx_abort_cancel(ch); // this frame's flags take the line
     ch->rr[0] &= ~RR0_SYNC_HUNT;
     ch->rr[0] |= RR0_RX_CHAR_AVAILABLE;
-    pulse_fire(&ch->scc->rx_arrived, (uint32_t)ch->index);
     ch->rr[1] &= (uint8_t) ~(RR1_END_OF_FRAME | RR1_RESIDUE_8BIT);
     ch->rx_special = false; // a new frame supersedes the last one's EOF latch
     ch->rx_trailer = false;
@@ -651,6 +650,10 @@ static void check_rx(scc_channel_t *ch) {
     LOG_OBJ(ch->scc->object, 3, "scc:rx deliver len=%zu dest=0x%02X irq_mode=%u rr3=0x%02X pending=%d", frame_len, dest,
             irq_mode, ch->scc->ch[0].rr[3], ch->pending_rx.count);
     log_frame_preview(7, "scc:rx bytes", ch->rx.buf, frame_len);
+
+    // Last, with the frame in the FIFO: a waiting receive DMA program takes its
+    // bytes from inside this call
+    pulse_fire(&ch->scc->rx_arrived, (uint32_t)ch->index);
 }
 
 // Reset the receive queue for a channel
