@@ -389,8 +389,11 @@ async function acquireStream(): Promise<MediaStream | null> {
   if (microphone.deviceId) audio.deviceId = { exact: microphone.deviceId };
   try {
     return await navigator.mediaDevices.getUserMedia({ audio, video: false });
-  } catch {
-    if (!microphone.deviceId) return null;
+  } catch (e) {
+    // Permission refused (or its question closed): no device would do, and
+    // the choice is kept for when it is allowed.
+    const refused = ['NotAllowedError', 'SecurityError'].includes((e as Error)?.name);
+    if (refused || !microphone.deviceId) return null;
     // The chosen device is gone (undocked, unplugged). Say so, drop back to
     // the default rather than leaving the user with no microphone at all.
     showNotification('Selected microphone unavailable — using the system default', 'warning');
