@@ -70,7 +70,6 @@
 #include "checkpoint.h"
 #include "gs_assert.h"
 #include "line.h"
-#include "media.h"
 #include "memory.h"
 #include "object.h"
 #include "scheduler.h"
@@ -175,11 +174,9 @@ bool debug_take_watch_hit(debug_t *debug) {
     return false;
 }
 
-// The drives' counters: all reads on the first kind
-void system_drive_io_counts(uint64_t reads[DRIVE_KIND_COUNT], uint64_t writes[DRIVE_KIND_COUNT]) {
-    for (int k = 0; k < DRIVE_KIND_COUNT; k++)
-        reads[k] = writes[k] = 0;
-    reads[0] = g_host.disk_reads;
+// The drives' reads
+uint64_t system_disk_reads(void) {
+    return g_host.disk_reads;
 }
 
 // The machine's supply: always on

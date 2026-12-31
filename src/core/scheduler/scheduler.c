@@ -20,7 +20,6 @@
 #include "governor.h"
 #include "gs_assert.h"
 #include "log.h"
-#include "media.h" // system_drive_io_counts
 #include "memory.h"
 #include "object.h"
 #include "out.h"
@@ -1738,11 +1737,7 @@ static uint32_t boot_rom_speed_max_x256(const struct scheduler *s) {
 static bool still_in_boot_rom(struct scheduler *s) {
     if (!s->in_boot_rom)
         return false;
-    uint64_t reads[DRIVE_KIND_COUNT], writes[DRIVE_KIND_COUNT];
-    system_drive_io_counts(reads, writes);
-    uint64_t sum = 0;
-    for (int k = 0; k < DRIVE_KIND_COUNT; k++)
-        sum += reads[k];
+    uint64_t sum = system_disk_reads();
     s->in_boot_rom = !(s->boot_reads_known && sum > s->boot_reads);
     s->boot_reads = sum; // a lower sum (a disk taken out) is a new baseline
     s->boot_reads_known = true;

@@ -218,6 +218,9 @@ display_t *system_display_synced(void);
 display_t *system_display(void);
 // The same for machine `cfg` (NULL: none), and with its pixels made current.
 display_t *system_display_of(config_t *cfg);
+// The reads the machine's drives have served, all kinds together
+// (system_drive_io_counts).
+uint64_t system_disk_reads(void);
 // Whether the monitor is plugged into something, even if it scans nothing yet
 // (system_display is NULL until a card's ROM or driver has set its mode).
 bool system_display_connected(void);

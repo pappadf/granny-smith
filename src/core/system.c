@@ -541,6 +541,14 @@ void system_install(config_t *cfg, bool restored, const struct host_pacing *paci
     recorder_machine_attached(restored);
 }
 
+uint64_t system_disk_reads(void) {
+    uint64_t reads[DRIVE_KIND_COUNT], writes[DRIVE_KIND_COUNT], sum = 0;
+    system_drive_io_counts(reads, writes);
+    for (int k = 0; k < DRIVE_KIND_COUNT; k++)
+        sum += reads[k];
+    return sum;
+}
+
 // Shut the active machine down (system.h): the destroy step of a replace
 // with nothing built after it.  Everything system_install pointed at the
 // machine is pointed at nothing, so the core is as it was before the first
