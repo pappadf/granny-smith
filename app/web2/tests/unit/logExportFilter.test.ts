@@ -20,6 +20,7 @@ import {
   resetLogFilter,
   rowFilter,
 } from '@/components/panel-views/logs/logFilter.svelte';
+import { toasts } from '@/state/toasts.svelte';
 import { demoMessages } from '@/logstore/demo';
 import { followLive, setLiveScope, setLogWindow } from '@/state/logViews.svelte';
 
@@ -53,6 +54,15 @@ describe('exportLogs', () => {
     const lines = saved[0].text.trimEnd().split('\n');
     expect(lines.length - 1).toBe(table.length);
     expect(lines.slice(1).every((l) => l.includes('IFR write'))).toBe(true);
+  });
+
+  it('says so, and saves nothing, when the filters match no record', async () => {
+    await feed();
+    logFilter.text = 'zzz';
+    toasts.active.length = 0;
+    await exportLogs('jsonl');
+    expect(toasts.active.map((x) => x.msg)).toEqual(['No records to export']);
+    expect(saved).toEqual([]);
   });
 
   it('takes the Table’s streams when none are given', async () => {
