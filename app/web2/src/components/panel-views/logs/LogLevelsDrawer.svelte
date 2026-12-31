@@ -207,6 +207,16 @@
     ]);
   }
 
+  // What a chosen level sets on a class or part.  0 where nothing else
+  // raises it clears the setting: an own 0 would do the same now, and later
+  // silently win over a profile's or the part's level.
+  const levelToSet = (l: number, above: number | null): number | 'inherit' =>
+    l === 0 && !above ? 'inherit' : l;
+
+  // The level a class's part has of its own
+  const partLevel = (c: GateRow): number | null =>
+    logSettings.roles.find((r) => r.role === c.role)?.level ?? null;
+
   // The drawer's own ⋯: every model's classes, and Reset all
   function drawerMenu(ev: MouseEvent): void {
     menuAt(ev, [
@@ -317,7 +327,7 @@
       inherited={c.from !== 'class'}
       inheritedNote={c.from === 'role' ? ', from its part' : ', default'}
       label={`Level for ${name}`}
-      onChange={(l) => void setLogLevel(target(c), l)}
+      onChange={(l) => void setLogLevel(target(c), levelToSet(l, partLevel(c)))}
     />
     <IconButton
       size="sm"
@@ -393,7 +403,7 @@
                 <LevelPicker
                   level={g.level}
                   label={`Level for part ${g.role}`}
-                  onChange={(l) => void setLogLevel({ role: g.role }, l)}
+                  onChange={(l) => void setLogLevel({ role: g.role }, levelToSet(l, null))}
                 />
                 <IconButton
                   size="sm"
