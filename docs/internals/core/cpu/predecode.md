@@ -74,8 +74,8 @@ It is **not** a JIT and **not** a basic-block cache:
 - there are no block boundaries and no chaining: execution walks a cursor
   through the page's entry array and dispatches entry by entry;
 - there is no cross-instruction scheduling.  The only cross-instruction
-  analysis is 68K flag-liveness elision (§3.8), which looks at one
-  successor.
+  analyses are the 68K's flag-liveness elision and the fusion of a flag
+  setter with the branch behind it (§3.8), which look at one successor.
 
 The cache saves three things: the decode-tree walk, the effective-address
 decode, and the fetch, which becomes an array index.  Everything the
@@ -125,7 +125,7 @@ These invariants keep the two executors byte-identical (§6):
 5. **Sprint boundaries are exact.** Every place outside code can observe the
    CPU sees the same state as on the switch core: sprint exit, single step,
    breakpoints, logpoints, checkpoints, and exception frames.  The 68K last
-   slot never elides (§3.8); the PowerPC last slot never folds (§3.10).
+   slot never elides or fuses (§3.8); the PowerPC last slot never folds (§3.10).
 
 ### 1.3 Where it is used
 
@@ -140,7 +140,13 @@ These invariants keep the two executors byte-identical (§6):
 What it buys, in host instructions per guest instruction (callgrind,
 metric A in `docs/guide/BENCHMARKS.md`; switch → predecoded):
 se30-finder-idle 112 → 82, q840av-finder 112 → 81, iici-aux 107 → 72,
-plus-boot 124 → 103.  On the 68K the wall-clock gain is 2.0-2.8×.  On the
+plus-boot 124 → 103.  The leaner loop and the
+fused branches (§3.5, §3.8) then took 16-19 % off the 68K figures.  In
+Chromium they made the core alone 4-20 % faster on Mac software, by workload
+and host, from a checkpoint as after a boot in the page; A/UX gained
+nothing, and in the whole web app the gain stayed within that test's ±5 %
+noise.  The fused handlers cost about 0.6 MB of `main.wasm` (10 %).
+Predecoding as a whole gains 2.0-2.8× in wall clock on the 68K.  On the
 PowerPC metric A understates it: the two executors run about the same
 number of host instructions, but the switch core's are mispredicted
 dispatches, and the wall clock is about 2× (pm6100 89 → 185 MIPS).  Under
@@ -298,6 +304,10 @@ per kind.  It holds per-id property bits that the elision pass reads:
 Control and T1 ids carry only `PD_P_CANFAULT`, the conservative setting:
 they are never overwriters and never elided.
 
+The `FUSED_<family>` families at the end of the list are stamped by the
+decode, never returned by the classifier (§3.8).  They have their setter
+family's shapes, with BNE at slot `2k` and BEQ at `2k + 1`.
+
 **PowerPC T0** (`PPC_PD_T0` in `ppc_pd_ids.h`):
 
 | Group | Ids |
@@ -331,7 +341,7 @@ it is the architectural record form, not an elision twin.
 | `cpu_pd_ids.h` | the 68K id space: generated T1 ids, `PD_FAMILIES`, the shape enum, the property bits |
 | `cpu_pd_classify.h` | the 68K classifier: `cpu_decode.h` with every `OP_` returning an id |
 | `cpu_pd_run.h` | the 68K one-instruction executor (T2), lazy decode with the elision pass, operand macros, operation bodies, case stamping, and the sprint loop |
-| `cpu.c` | `cpu_pd_prop_init` (the property table) and `cpu_pd_id_name` (names for `predecode.hist`) |
+| `cpu.c` | `cpu_pd_prop_init` (the property table and the fusion maps) and `cpu_pd_id_name` (names for `predecode.hist`) |
 | `ppc/ppc_pd_ids.h`, `ppc/ppc_pd_classify.h`, `ppc/ppc_pd_run.h` | the same three roles for the PowerPC |
 | `ppc/ppc_internal.h` | `g_ppc_fetch.blk`: the block for the running core's fetch window's page |
 | `scripts/gen-pd-cases.py`, `src/core/cpu/pdgen.mk` | generate `build/gen/{cpu,ppc}_pd_t1_{ids,classify,cases,names}.h` from the decode trees |
@@ -607,7 +617,7 @@ predecoded code.
 | `blk` | the block of the page being executed; NULL on the generic tier |
 | `cur` | the entry to dispatch next |
 | `page_lo` | the guest address of `blk`'s page |
-| `ipc` | the guest address of the instruction being dispatched (`page_lo + 2 * (cur - blk->e)`, computed as `((uintptr_t)cur >> 2) + ipc_bias`: entries are 8 bytes and instruction words 2, and `ipc_bias` is set when a block is entered) |
+| `ipc_bias` | set when a block is entered; the guest address of the instruction at `cur` (`page_lo + 2 * (cur - blk->e)`, called `ipc` below) is `((uintptr_t)cur >> 2) + ipc_bias`, since entries are 8 bytes and instruction words 2.  `PD_IPC` computes it where a handler needs it |
 | `pd_held` | the current page was declined by the pool: stay generic without re-asking until the PC leaves it |
 
 **Prologue** (the switch core's, minus the loop: both call
@@ -628,14 +638,20 @@ Then jump to `relookup`.
 
 **`top`:** dispatch one entry.
 
-1. If the budget is 0, go to `done`.
-2. Compute `ipc`.
-3. Decrement the budget **before** dispatch.
-4. Load the entry.  If this is the **last slot** (the budget is now 0) and
-   the id is a twin, step back to the full-flags id (§3.8).
+1. Read the budget into `left` and the handler id from the entry.
+2. If `left <= PD_LAST_SLOTS` (3), one test that is false for nearly every
+   instruction:
+   - if the budget is 0, go to `done`;
+   - otherwise leave the state behind that a sprint's last instruction must:
+     `instruction_pc = ipc`, the 68000's `ir`, and full flags (a twin steps
+     back to the full-flags id and a fused id to its setter's, §3.8),
+     decoding the entry first if need be.
+3. Store `left - 1` as the budget, **before** dispatch.  The budget stays in
+   memory because slow paths zero it.
+4. Nothing else: a handler loads the rest of the entry itself (`PD_LOAD`)
+   and computes `ipc` only if it uses it.
 5. `switch (id)`:
-   - **`PD_UNDECODED`:** decode (§3.2), re-apply the last-slot rule,
-     re-dispatch.
+   - **`PD_UNDECODED`:** decode (§3.2), re-dispatch.
    - **`PD_CROSS` / `PD_GENERIC`** (and `default`, an id the executor does
      not stamp): give the slot back (the T2 path takes it after its fetch),
      set `cpu->pc = ipc`, go to `t2_step`.
@@ -696,8 +712,8 @@ address:
 - materialize `cpu->pc` from the cursor.  The 68000 keeps a control
   transfer's full 32-bit target in the register until the next prologue
   masks it, as the switch core does;
-- set `instruction_pc = ipc`;
-- `predecode_enter(NULL, …)`;
+- `predecode_enter(NULL, …)` (`instruction_pc` is already the last
+  instruction's: `top` stored it, or the handler or generic step did);
 - then the switch core's epilogue:
   - a pending bus error is raised as `exception_bus_error`, or
     `exception_bus_error_retry` for a PMMU fault on the 030/040; the 68000
@@ -714,22 +730,34 @@ Every handler is stamped by `PD_CASE(ID, MEM, LEN, BITS, BODY)`:
 
 ```c
 case ID: {
+    PD_LOAD();               // pd_entry_t e = *cur
     uint32_t _len = LEN;
-    PD_ENTER(_len);          // ir latch, debug audit, slow-path snapshot
-    PD_MAT_IF(MEM, _len);    // materialize instruction_pc/pc if the shape touches memory
+    PD_ENTER_LEN(_len);      // debug audit, the slow-path flag
+    PD_MAT_IF(MEM, _len);    // materialize instruction_pc/pc/ir if the shape touches memory
     BODY;
     PD_NEXT(_len);
 }
 ```
 
-- **`PD_ENTER(words)`** does three things:
-  - on the 68000 only, latches `cpu->ir` from `raw16[]` and sets
-    `ir_pc = ipc`.  The Lisa OS reads `ir` from the group-0 frame, and the
-    checkpoint carries it;
-  - runs the debug audit over `words` words (§3.16);
-  - snapshots `g_mem_slowpath_count` into `_sp0` for the E2 guard (§3.8).
-- **`PD_MAT_IF(MEM, len)`** sets `instruction_pc = ipc` and
-  `pc = ipc + 2 * len` when the shape touches memory.  Register-only
+- **`PD_ENTER_LEN(words)`** runs the debug audit over `words` words (§3.16)
+  and declares `_slow`, false until one of the handler's memory accesses
+  leaves the fast path.  `PD_ENTER(words)` is `PD_LOAD` and this.
+- **Memory accesses** in T0 bodies go through `pd_read*` / `pd_write*`: the
+  core's own accessors with the fast path in line, setting `_slow` when it
+  is not taken.  A device, a fault, an I/O penalty and a store into a code
+  page all take a slow path, so a handler with `_slow` clear knows that no
+  bus error is pending and the sprint goes on, and tests for neither.  On
+  the 68000 an odd word or long address leaves the fast path too (for the
+  address error), and so does any access after a slow one: once an address
+  error is pending, nothing more may reach memory.
+- **The 68000's `ir`** is latched with `ir_pc = ipc` only where it can be
+  seen (the Lisa OS reads it from the group-0 frame, and the checkpoint
+  carries it): in `PD_MAT`, before a jump out of the page, in T1 bodies and
+  in a sprint's last slots.  An instruction that ends exactly at the page
+  end is decoded as `PD_CROSS`, because the next page's fetch may fault and
+  the generic step latches.
+- **`PD_MAT_IF(MEM, len)`** sets `instruction_pc = ipc`,
+  `pc = ipc + 2 * len` and `ir` when the shape touches memory.  Register-only
   handlers do not materialize at all; the exit does it from the cursor.
 - **Source loads by shape** (`PD_LD_<SH>`) follow `calculate_ea` +
   `read_ea_*`.  `(An)+` and `-(An)` move the register before the read, and
@@ -859,23 +887,43 @@ each case:
 
 | Observer | When | Rule |
 |---|---|---|
-| sprint exit, single step, breakpoint, logpoint, checkpoint, an interrupt taken at the boundary | the budget runs out after `i` | **the last slot never elides**: at dispatch, if the budget just reached 0 and the id has `PD_P_TWIN`, `id - 1` (the full-flags handler) runs instead.  The same check follows a lazy decode |
+| sprint exit, single step, breakpoint, logpoint, checkpoint, an interrupt taken at the boundary | the budget runs out after `i` | **the last slot never elides**: `top` turns a twin into `id - 1` (the full-flags handler) in the last `PD_LAST_SLOTS` slots, after a lazy decode if the entry needs one |
 | exception raised by `j` before `j` writes the flags | `j` can fault | the decision requires `!CANFAULT(j)` |
-| the sprint ends **during** `i` (an I/O penalty or a fault in `i`'s memory access zeroes the budget) | `i` touches memory | **the E2 guard**: the twin of a memory shape is instantiated with `FL = PD_FLM`, i.e. `g_mem_slowpath_count != _sp0`.  Every slow path increments that counter, and only a slow path can end a sprint from inside an instruction, so the twin computes the flags after all exactly when the sprint might end on it |
+| the sprint ends **during** `i` (an I/O penalty or a fault in `i`'s memory access zeroes the budget) | `i` touches memory | **the E2 guard**: the twin of a memory shape is instantiated with `FL = PD_FLM`, i.e. the handler's `_slow` flag (§3.6).  Only a slow path can end a sprint from inside an instruction, so the twin computes the flags after all exactly when the sprint might end on it |
 | trace | always | trace limits the sprint to one instruction, so this is the first row |
 
 The write-only forms (MOVE, CLR) normally set the flags *before* the store.
 For a guard-armed twin the flags must instead be computed *after* the
-store, once it is known whether a slow path ran.  `FL_FULL(FL)` (true
-only for the literal 1, `cpu_ops.h`) selects the first order and
-`FL_GUARD(FL)` (a runtime `FL`) the second.  An earlier `(FL) == 1` test let a guard that had
-fired (`PD_FLM` is 1 then) pass for the constant and skip both; the
-`__builtin_constant_p` split fixes that.
+store, once it is known whether a slow path ran.  So `MOVE_BODY` and
+`CLR_BODY` (`cpu_ops.h`) take two conditions, `FL_BEFORE` and `FL_AFTER`, and
+the caller says which moment it means.  The body must not infer it from the
+value: neither `(FL) == 1` nor `__builtin_constant_p(FL)` tells a guard that
+fired from the constant, because GCC proves the guard true on the slow path
+and calls it one.  On the 68000 an address error in the store has already
+copied the CCR for its frame, so the late flags go into that copy too
+(`FL_AFTER_FAULT`).
 
 With these rules CCR is architecturally exact at every observation point,
 and a checkpoint taken after any sprint is byte-identical to the switch
 core's at every level.  The predecode-diff rows check this at levels 0/1/2
 (§6).
+
+**Fusion with the branch.**  At levels 1 and 2 a flag setter whose successor
+is an in-page `BEQ` or `BNE` becomes one handler that runs both: the setter's
+body, then the branch, with no dispatch in between (`PD_FUSED_CASE`).  The
+setters are CMP, CMPA, CMPI, TST, AND to Dn, MOVE to Dn, SUBQ and ADDQ.W, at
+the sizes Mac software uses in front of a branch (`PD_FUSED_S7P`,
+`PD_FUSED_MOVE`, `PD_FUSED_IMM` and `PD_FUSED_Q` in `cpu_pd_ids.h`); other
+pairs were each too rare to pay for a handler.
+
+- The branch keeps its own entry, which the fused handler reads for the
+  target and length, so a jump straight to it works.
+- The pair takes two slots of the budget.  `top` never dispatches a fused id
+  in the last `PD_LAST_SLOTS` slots, so both are there and neither is the
+  sprint's last.
+- If the setter's access took a slow path (`_slow`), the sprint may have
+  ended on it: the handler stops after the setter and `top` decides.
+- A branch with a debugger site is not fused, so its probe runs.
 
 **Re-decoding:**
 - setting `predecode.elide` resets the pool, because entries carry
@@ -1152,7 +1200,7 @@ covering `[off, off + len)`, extended **backwards**:
 
 | Arch | Look-back | Why |
 |---|---|---|
-| 68K | 11 entries (`PD_INVALIDATE_BACK_68K`) | an instruction may start up to 10 words before the changed word (the longest 68020+ instruction is 11 words), and an entry's elision decision depends on its successor's words |
+| 68K | 11 entries (`PD_INVALIDATE_BACK_68K`) | an instruction may start up to 10 words before the changed word (the longest 68020+ instruction is 11 words), and an entry's elision or fusion depends on its successor's words |
 | PowerPC | none (`PD_INVALIDATE_BACK_PPC` = 0) | an entry is decoded from its own word alone (`ppc_pd_decode`), so only the entries the store covers are reset |
 
 The PowerPC look-back was one entry until it was measured: the DR 68K
@@ -1330,12 +1378,16 @@ this loop, on both architectures.
 **Marking.**  The decoder asks `debug_probe_site(pc, host)` about every entry
 it decodes and stores `PD_PROBE` for a site.  The loop's `PD_PROBE` case puts
 the instruction's address in the PC register, calls `predecode_probe`, and
-runs the instruction as one generic step.  No other entry differs, so an
+runs the instruction as one generic step.  Beyond the
+instructions that lead to a site (below) no other entry differs, so an
 instrument costs nothing where it is not, and the loop's fast paths carry no
 test for it.
 - On the 68K, an instruction in front of a site keeps its condition codes
   (§3.8): the machine may stop between the two, and a condition or a template
   may read them.
+- On the 68000, an instruction that leads straight to a site, in line or by an
+  in-page branch, is decoded as `PD_CROSS`: the generic step latches `ir`
+  (§3.6), which a checkpoint saved at the stop carries.
 - The answer depends on the arguments, the instruments and the physical memory
   map alone, never on the MMU's state, so it holds for as long as the entry
   does.  A logical instrument compares the guest address, which is part of the
@@ -1383,7 +1435,7 @@ The `predecode` node is a root sibling of `machine` (order 22, next to
 | `predecode.demote_hold` | RW | base hold, in pool lookups, of a demoted page (65536; doubles per repeat demotion) |
 | `predecode.blocks` | RO | blocks currently holding a page |
 | `predecode.lookups` / `allocs` / `evictions` | RO | pool activity |
-| `predecode.decodes` / `invalidations` / `demotions` / `data_releases` / `elided` / `realiases` | RO | §3.2, §3.12, §3.13, §3.13, §3.8, §3.14 |
+| `predecode.decodes` / `invalidations` / `demotions` / `data_releases` / `elided` / `fused` / `realiases` | RO | §3.2, §3.12, §3.13, §3.13, §3.8, §3.8, §3.14 |
 | `predecode.suppressed_writes` | RO | stores that reached a marked page (`g_mem_code_write_count`) |
 | `predecode.generic_steps` | RO | instructions run through the generic step, split into `generic_cross` and `generic_declined`; the remainder are steps on pages with no block |
 | `predecode.relookup_nomap` / `relookup_nopool` | RO | page transitions that found no fast-path read entry / that the pool declined (split into `lookup_noregion`, `lookup_held`) |
@@ -1421,7 +1473,8 @@ the memory map:
 
 | Test | What it checks |
 |---|---|
-| `tests/unit/suites/cpu_predecode` | the 68K executor in isolation: a basic loop, a differential run against the switch core, self-modifying code, the invalidation look-back, `memory_host_written`, page-crossing instructions, entry into the middle of an instruction, a logpointed page, eviction, demotion, the page-end sentinel, the generation reset, and probed sprints (§3.17: the state a probe sees at every instruction, stop and resume, self-modifying code, a site added on the way); `PD_BENCH=1` adds a loop microbenchmark |
+| `tests/unit/suites/cpu_predecode` | the 68K executor in isolation: a basic loop, a differential run against the switch core, self-modifying code, the invalidation look-back, `memory_host_written`, page-crossing instructions, entry into the middle of an instruction, a logpointed page, eviction, demotion, the page-end sentinel, the generation reset, fused branches, accesses that leave the fast path (a device, one that ends the sprint, a bus error, an odd address, a store into the next instruction) in front of elided flags and fused branches, and probed sprints (§3.17: the state a probe sees at every instruction, the state a stop leaves, stop and resume, self-modifying code, a site added on the way); `PD_BENCH=1` adds a loop microbenchmark |
+| `tests/unit/suites/cpu_predecode_o2` | the same tests with the 68000 core built at `-O2`: what the compiler infers about the slow-path flag does not show at `-O0` |
 | `tests/unit/suites/memory_codepage` | the memory half: marks and every refill site, the reverse alias scan, the refused-write record |
 | every CPU unit suite with `CPU_TEST_PREDECODE=1` (`CPU_TEST_ELIDE=<level>`) | the 68000 single-step vectors (236,266), the 030/040 suites, the `m68k_vectors` and `ppc_vectors` conformance replays (m68k-test / powerpc-test vectors with unlisted state randomized), the PowerPC, PowerPC FPU and PowerPC MMU suites.  `m68k_vectors` runs every vector through **both** executors and fails on any difference.  These suites set `thrash_ratio = 0`: every vector rewrites its own page and retires about one instruction, which the thrash rule would otherwise demote to the generic tier, leaving the T0/T1 handlers untested |
 | CI | runs the unit suites twice: with `CPU_TEST_PREDECODE` unset (the switch cores; the harness and the PowerPC suites enable predecode only for `=1`) and with it 1 (the predecoded cores).  `m68k_vectors` compares the two 68K executors in both runs |
@@ -1528,8 +1581,15 @@ Measured, then reverted; recorded so they are not retried blind:
   raised the interrupt saturated against the borrowed budget.
 - **A derived `irq_ready` flag** for the interrupt test: equivalent, no
   measurable gain.
-- **Reading the 68K budget once at `top`** (a local `last_slot`): 1.5-2.4 %
-  slower on every 68K row, from register pressure.
+- **Reading the 68K budget once at `top`** (a local `last_slot`), with the
+  entry and `ipc` still loaded there: 1.5-2.4 % slower on every 68K row,
+  from register pressure.  With those moved into the handlers it pays
+  (§3.5).
+- **Looking further ahead for the overwriter** (68K elision through up to
+  two flag-neutral instructions): no measurable gain; few definers in Mac
+  code are overwritten unread.
+- **A cache of the last code pages by guest address** in front of the 68K
+  relookup: no gain on the Mac rows.
 - **An alias record for code-page marks** (up to four logical pages per
   code page, noted by `memory_write_fill`, so marking needs no chunk
   scan): 0.7 % on g3dt-boot, nothing elsewhere; not worth the memory

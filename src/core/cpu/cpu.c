@@ -51,6 +51,18 @@ void cpu_run_68040(cpu_t *restrict cpu, uint32_t *instructions);
 // expansion of the family list.
 
 uint8_t g_cpu_pd_prop[PD_ID_COUNT];
+uint16_t g_cpu_pd_fused[PD_ID_COUNT];
+uint16_t g_cpu_pd_unfused[PD_ID_COUNT - PD_FUSED_FIRST];
+
+// Map one fusable family's full-flags ids (even slots) to its fused family,
+// whose slot 2k is the BNE and 2k + 1 the BEQ form of shape k.
+static void pd_fill_fused(uint16_t setter, uint16_t setter_end, uint16_t fused) {
+    for (uint16_t k = 0; setter + k <= setter_end; k++) {
+        if ((k & 1) == 0)
+            g_cpu_pd_fused[setter + k] = (uint16_t)(fused + k);
+        g_cpu_pd_unfused[fused + k - PD_FUSED_FIRST] = (uint16_t)(setter + (k & ~1));
+    }
+}
 
 // One row per family: its id range, its name and its property kind.
 typedef struct pd_family_desc {
@@ -128,6 +140,12 @@ void cpu_pd_prop_init(void) {
         return;
     done = true;
     g_pd_id_name[PD_ARCH_68K] = cpu_pd_id_name;
+#define Y(fam, ...) pd_fill_fused(PDF_##fam, PDF_##fam##_END, PDF_FUSED_##fam);
+    PD_FUSED_S7P(Y)
+    PD_FUSED_MOVE(Y)
+    PD_FUSED_IMM(Y)
+    PD_FUSED_Q(Y)
+#undef Y
     // Control and T1 ids: never overwriters, always able to fault.
     for (uint32_t i = 0; i < PD_ID_COUNT; i++)
         g_cpu_pd_prop[i] = PD_P_CANFAULT;

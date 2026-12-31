@@ -224,6 +224,7 @@ typedef struct pd_stats {
     uint64_t demotions; // blocks released for thrashing
     uint64_t data_releases; // PowerPC blocks released at a store: stores, and nothing retired, in the window
     uint64_t elided; // entries retargeted to a no-flags twin
+    uint64_t fused; // 68K entries fused with the branch behind them
     uint64_t realiases; // blocks re-decoded because the same host page ran at another guest address
     uint64_t generic_steps; // instructions run through the generic tier (uncached, demoted, PD_GENERIC)
     uint64_t generic_cross; // ...of which: PD_CROSS entries (the instruction straddles the page)

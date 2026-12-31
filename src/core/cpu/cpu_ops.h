@@ -747,45 +747,58 @@ static inline int quick_data(uint16_t op) {
 // retry — seen in A/UX libc1_s memcpy crossing virgin user pages.
 // The write-only forms (CLR, MOVE) set the flags before the store when they
 // are live, so a faulting store leaves them set as on the 68000.  The
-// predecoded executor's E2 twin passes a runtime FL (its slow-path guard) and
-// sets them after the store instead.  FL_FULL is the literal 1, FL_GUARD the
-// runtime FL; testing `(FL) == 1` instead let a guard that fired (it reads 1
-// then) pass for the constant and skip both.
-#define FL_FULL(FL)  (__builtin_constant_p(FL) && (FL) == 1)
-#define FL_GUARD(FL) (!__builtin_constant_p(FL) && (FL))
+// predecoded executor's E2 twin knows only after the store whether they are
+// needed.  So the two moments are two conditions: FL_BEFORE and FL_AFTER.
+// (Never tell them apart with __builtin_constant_p: a compiler that proves
+// the guard true calls it a constant.)
+//
+// A 68000 address error took its copy of the CCR at the store, before those
+// late flags: they belong in it (the load's own fault keeps the old ones).
+#undef FL_AFTER_FAULT
+#ifdef CPU_DECODER_IS_68030
+#define FL_AFTER_FAULT() ((void)0)
+#else
+#define FL_AFTER_FAULT()                                                                                               \
+    do {                                                                                                               \
+        if (g_bus_error_pending && g_bus_error_is_address && !g_bus_error_rw)                                          \
+            g_m68k_fault_ccr = read_ccr(cpu);                                                                          \
+    } while (0)
+#endif
 
 // MOVE and CLR, shared with the predecoded executor.  MOVE: SRC_MOVES whether
 // the source shape steps its An ((An)+ or -(An)), SRC_AN that register, LOAD
 // the source value (with the step), STORE(bits, v) the destination.  A fault
 // in either access rolls the source An back: the instruction restarts from
 // its first cycle (Format $B), and the retry steps it again.
-#define MOVE_BODY(bits, SRC_MOVES, SRC_AN, LOAD, STORE, FL)                                                            \
+#define MOVE_BODY(bits, SRC_MOVES, SRC_AN, LOAD, STORE, FL_BEFORE, FL_AFTER)                                           \
     uint32_t _mv_an = (SRC_MOVES) ? (SRC_AN) : 0;                                                                      \
     UINT(bits) _mv = (LOAD);                                                                                           \
-    if (FL_FULL(FL)) {                                                                                                 \
+    if (FL_BEFORE) {                                                                                                   \
         UPDATE_NZ_CLEAR_CV(_mv);                                                                                       \
     }                                                                                                                  \
     STORE(bits, _mv);                                                                                                  \
     if (__builtin_expect(g_bus_error_pending, 0) && (SRC_MOVES))                                                       \
         SRC_AN = _mv_an;                                                                                               \
-    if (FL_GUARD(FL)) {                                                                                                \
+    if (FL_AFTER) {                                                                                                    \
         UPDATE_NZ_CLEAR_CV(_mv);                                                                                       \
+        FL_AFTER_FAULT();                                                                                              \
     }
-#define CLR_BODY(bits, STORE, FL)                                                                                      \
-    if (FL_FULL(FL)) {                                                                                                 \
+#define CLR_BODY(bits, STORE, FL_BEFORE, FL_AFTER)                                                                     \
+    if (FL_BEFORE) {                                                                                                   \
         CC_N = CC_V = CC_C = 0;                                                                                        \
         CC_Z = 1;                                                                                                      \
     }                                                                                                                  \
     STORE(bits, 0);                                                                                                    \
-    if (FL_GUARD(FL)) {                                                                                                \
+    if (FL_AFTER) {                                                                                                    \
         CC_N = CC_V = CC_C = 0;                                                                                        \
         CC_Z = 1;                                                                                                      \
+        FL_AFTER_FAULT();                                                                                              \
     }
 
 #define MOVE_STORE_EA(bits, v) WRITE_EA(bits, opcode >> 6 & 7, opcode >> 9 & 7, v)
 #define MOVE(size, src_modes)                                                                                          \
     VALID_EA(src_modes);                                                                                               \
-    MOVE_BODY(size, (EA_MODE == 3 || EA_MODE == 4), cpu->a[EA_REG], READ_EA(size, opcode, true), MOVE_STORE_EA, 1)
+    MOVE_BODY(size, (EA_MODE == 3 || EA_MODE == 4), cpu->a[EA_REG], READ_EA(size, opcode, true), MOVE_STORE_EA, 1, 0)
 
 // MOVEA, ADDA, SUBA, shared with the predecoded executor: SRC the source
 // value, sign-extended to 32 bits and taken before AN is read (the source's
@@ -806,7 +819,7 @@ static inline int quick_data(uint16_t op) {
     BODY(bits, src, AN);
 #define MOVEA(size) XA_EA_AN(size, MOVEA_BODY)
 
-#define CLR(size) CLR_BODY(size, STORE_EA, 1)
+#define CLR(size) CLR_BODY(size, STORE_EA, 1, 0)
 
 // Program-flow bodies shared with the predecoded executor.  TAKEN and
 // NOT_TAKEN are the two ways on (a PC update in the switch core, an in-page
