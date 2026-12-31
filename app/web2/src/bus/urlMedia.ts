@@ -101,7 +101,7 @@ import {
   type BlankPlan,
   type BlankSpec,
 } from '@/lib/blankMedia';
-import { plainCoreError } from '@/lib/gsResult';
+import { gsReason, plainCoreError } from '@/lib/gsResult';
 import {
   getActiveProfile,
   getProfile,
@@ -507,12 +507,23 @@ export async function processUrlMedia(rawParams: URLSearchParams): Promise<boole
   // Cancelled while the last disk was made: no machine for a page that
   // went back to Home.
   if (cancelled()) return false;
-  const booted = await gsEval('machine.boot', {
+  const bootArgs = {
     model: chosen,
     rom: romPath,
-    ...(vrom ? { vrom } : {}),
     ...(config ? { config: JSON.stringify(config) } : {}),
-  });
+  };
+  let booted = await gsEval('machine.boot', vrom ? { ...bootArgs, vrom } : bootArgs);
+  if (booted !== true && vrom) {
+    // The ROM of a card this machine does not have is left out, as every
+    // other setting that does not fit is.
+    const refused = booted;
+    booted = await gsEval('machine.boot', bootArgs);
+    if (booted === true) {
+      const cards = Object.fromEntries((profile?.cards ?? []).map((c) => [c.id, c.label]));
+      routePrintLine(`URL boot: vrom= refused: ${gsErrorText(refused)}`);
+      notAttached('vrom', gsReason(refused, { [chosen]: name, ...cards }));
+    }
+  }
   if (booted !== true) {
     // A rejected document leaves the previous machine (or none) in place:
     // do not attach media to it or report a boot.

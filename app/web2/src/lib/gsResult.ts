@@ -57,19 +57,23 @@ export function printedError(output: string): string | null {
 // A core error in the UI's words: the method and subsystem names the core
 // puts first ("machine.boot: nvram: ...") are dropped, and a model the
 // core names by id ("model 'iici'") is named as the UI does ("the
-// Macintosh IIci", from `names`).  The core's own text belongs in the
-// Terminal.
+// Macintosh IIci", from `names`), as is a card ("card 'mdc_8_24'").  A file
+// in the browser's storage is named without its directory, and an Open
+// Firmware variable ("nvram.boot-args: ...") keeps its name: a link sets it
+// by that.  The core's own text belongs in the Terminal.
 export function plainCoreError(text: string, names: Record<string, string> = {}): string {
   let out = text.trim();
   // Leading "<identifier>[.<identifier>...]: " prefixes, one or several.
-  for (;;) {
+  while (!out.startsWith('nvram.')) {
     const m = /^[a-z_][\w[\]]*(?:\.[\w[\]]+)*: /.exec(out);
     if (!m) break;
     out = out.slice(m[0].length);
   }
-  return out.replace(/\bmodel '([\w-]+)'/g, (whole, id: string) =>
-    names[id] ? `the ${names[id]}` : whole,
-  );
+  return out
+    .replace(/\/opfs\/(?:[^/'"]+\/)*(?=[^/'"\s])/g, '')
+    .replace(/\b(?:model|card) '([\w-]+)'/g, (whole, id: string) =>
+      names[id] ? `the ${names[id]}` : whole,
+    );
 }
 
 // A failed gsEval result's reason in the UI's words (gsErrorText through

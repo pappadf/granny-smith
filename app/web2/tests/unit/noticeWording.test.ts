@@ -37,6 +37,14 @@ describe('plainCoreError', () => {
         { iici: 'Macintosh IIci' },
       ),
     ).toBe('the Macintosh IIci has no Open Firmware NVRAM a configuration can set');
+    // The variable a link set is named as the link names it.
+    expect(plainCoreError('machine.boot: nvram.nosuch: no such Open Firmware variable')).toBe(
+      'nvram.nosuch: no such Open Firmware variable',
+    );
+    // No storage path, and a card by its name.
+    expect(
+      plainCoreError("'/opfs/images/vrom/9e9857e8' is card '824gc''s ROM", { '824gc': '8•24 GC' }),
+    ).toBe("'9e9857e8' is the 8•24 GC's ROM");
     expect(plainCoreError('the disk is full')).toBe('the disk is full');
     // A sentence that merely contains a colon keeps it.
     expect(plainCoreError('Could not read: the file is gone')).toBe(

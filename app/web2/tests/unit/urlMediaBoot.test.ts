@@ -396,6 +396,20 @@ describe("the URL's vROM is the boot's", () => {
     expect(scratchLeft()).toEqual([]);
   });
 
+  it('one for a card the machine lacks is left out, saying so', async () => {
+    served['plus.rom'] = PLUS_ROM;
+    served['card.vrom'] = VROM;
+    bridge.reply('machine.boot', (args: unknown) =>
+      (args as { vrom?: string }).vrom
+        ? { error: "machine.boot: '/opfs/images/vrom/d1' no" }
+        : true,
+    );
+    expect(await processUrlMedia(new URLSearchParams('rom=plus.rom&vrom=card.vrom'))).toBe(true);
+    const boots = bridge.calls.filter((c) => c.path === 'machine.boot');
+    expect(boots.length).toBe(2);
+    expect(toastText()).toMatch(/Video card ROM: not attached: 'd1' no/);
+  });
+
   it('one that is not a vROM is rejected, and the boot goes ahead without it, saying so', async () => {
     served['plus.rom'] = PLUS_ROM;
     served['junk.vrom'] = JUNK;
