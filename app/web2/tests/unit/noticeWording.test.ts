@@ -26,6 +26,9 @@ describe('printedError', () => {
       ),
     ).toBe("the checkpoint's image disk.img is gone");
     expect(printedError('all fine\n')).toBeNull();
+    expect(printedError('[checkpoint] 0 Error: x.bin has a corrupt checkpoint header\n')).toBe(
+      'x.bin has a corrupt checkpoint header',
+    );
   });
 });
 

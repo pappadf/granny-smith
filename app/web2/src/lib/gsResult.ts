@@ -44,11 +44,12 @@ export function gsErrorText(res: unknown): string {
 
 // The reason a leaf printed for a failure ("Error: the checkpoint's image
 // x.img is gone" -> "the checkpoint's image x.img is gone"): its last
-// "Error:" line, or null when it printed none.
+// "Error:" line, or null when it printed none.  A log line's own head
+// ("[checkpoint] 0 Error: ...") is not part of it.
 export function printedError(output: string): string | null {
   const lines = output
     .split('\n')
-    .map((l) => l.trim())
+    .map((l) => l.trim().replace(/^\[\w+\] \d+ /, ''))
     .filter((l) => /^Error:/i.test(l));
   const last = lines[lines.length - 1];
   return last ? last.replace(/^Error:\s*/i, '') : null;
