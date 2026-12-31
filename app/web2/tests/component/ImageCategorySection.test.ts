@@ -117,6 +117,20 @@ describe('ImageCategorySection — floppy drive choice', () => {
   });
 });
 
+describe('ImageCategorySection — the disk as the Mac has it', () => {
+  it('is offered for a disk in a drive, and asks for a name', async () => {
+    expect(labelsOf(await menuFor('Disk_Tools.dsk'))).not.toContain('Save with the Mac’s changes…');
+    closeContextMenu();
+    images.mounted = {
+      '/opfs/images/fd/Disk_Tools.dsk': { kind: 'fd', bay: 'machine.floppy.drive[0]', drive: 0 },
+    };
+    const items = await menuFor('Disk_Tools.dsk');
+    const save = items.find((e) => e.textContent?.trim() === 'Save with the Mac’s changes…')!;
+    await fireEvent.click(save);
+    await waitFor(() => expect(dialogs.current).not.toBeNull());
+  });
+});
+
 describe('ImageCategorySection — rename and delete', () => {
   const click = (items: HTMLElement[], label: string) =>
     fireEvent.click(items.find((e) => e.textContent?.trim() === label)!);

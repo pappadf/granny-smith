@@ -158,6 +158,7 @@ Right-click an image:
 | **Insert** / **Eject** | Put a floppy or CD into the running machine's drive, or take it out. With several drives, choose which ("Insert into …"). Ejecting a floppy here asks first: it pulls the disk out without the Mac's knowledge, so anything the Mac has not yet written to it is lost. To eject a floppy safely, eject it in the Mac (drag it to the Trash or press ⌘E). Once ejected, either way, the floppy's file is free again: it can be renamed, replaced or deleted, and the files on it copied out. A disk the Mac wrote to keeps those writes: inserted again into the same machine, unchanged, it comes back as the Mac left it (`machine.ejected` lists such disks, and `machine.export_ejected` saves one to a file). (A Lisa keeps each disk it has had open until the machine shuts down.) |
 | **Mount** / **Unmount** | Attach a hard-disk image to the running machine, or detach it. A hard disk is not unmounted while the machine is running or paused (the item is greyed): the Mac has it mounted, and pulling it out from under it crashes the Mac. Shut the machine down first. |
 | **Save to computer…** | Download the stored file. |
+| **Save with the Mac's changes…** | Download a disk that is in a drive as the Mac has it now, with everything it wrote to it (an installed System, say), as one new image. Another machine can start from it. Shut the Mac down inside itself first (Special › Shut Down) for a clean disk. |
 | **Export as raw image…** | Download a `.dmg` as a plain, uncompressed image. |
 | **Compact (store as .dmg)** | Convert a large raw hard-disk or CD image to compact storage and remove the raw file. Saved machines that use the raw file will no longer find it. |
 | **Rename** | Rename the stored file. Not while it is inserted or mounted (the item is greyed): eject or unmount it first. |
@@ -247,11 +248,12 @@ alongside its saved state. This means:
   you loaded it. To continue with your changes, resume the machine
   ([Saving and resuming](saving-and-resuming.md)).
 - **Save to computer…** on an image gives the original file, not the Mac's
-  changes. To take your work out of the Mac, copy it to the shared folder
+  changes; **Save with the Mac's changes…**, offered while the disk is in a
+  drive, gives it with them (§4), and another machine can start from that.
+  You can also copy your work to the shared folder
   ([Sharing files](sharing-files.md)), or save the whole machine with
   **Save State**.
-- To start another machine from a disk *with* the changes, write the disk
-  out as a new image first. On a Lisa, `machine.disk.image.export "<new
+- The Terminal can write the disk out too. On a Lisa, `machine.disk.image.export "<new
   name>"` in the Terminal writes the ProFile as it is now (its contents and
   the changes, one self-contained file) and
   `machine.floppy.drive[0].image.export "<new name>"` the diskette (one the

@@ -20,14 +20,13 @@
   } from '@/lib/systemRows';
   import { writeMember, callMember, type ArgInfo, type MemberInfo } from '@/bus/systemTree';
   import { isGsError, gsErrorText, whenModuleReady } from '@/bus/emulator';
-  import { imageFileName, exportImage } from '@/bus/media';
+  import { saveAttachedImage } from '@/bus/saveAttached';
   import { invalidate, onMembersChanged } from '@/bus/memberStore';
   import { TreeState } from '@/lib/treeState.svelte';
   import { machine } from '@/state/machine.svelte';
   import { systemView } from '@/state/system.svelte';
   import { consoleEcho, consoleRun } from '@/state/console.svelte';
   import { formatValue, parseCommit, assignStatement, callStatement } from '@/lib/typeDescriptor';
-  import { askText } from '@/state/dialogs.svelte';
   import { isContainer } from '@/lib/taggedValue';
   import { openContextMenu, type ContextMenuItem } from '@/components/common/ContextMenu.svelte';
   import ValueEditor from '@/components/common/ValueEditor.svelte';
@@ -40,15 +39,8 @@
   import Field from '@/components/ui/Field.svelte';
   import FormGrid from '@/components/ui/FormGrid.svelte';
   import { showNotification } from '@/state/toasts.svelte';
-  import { downloadFiles } from '@/bus/fsOps';
-  import { sanitizeName } from '@/lib/fileName';
   import { copyText } from '@/lib/clipboard';
   import Checkbox from '@/components/ui/Checkbox.svelte';
-
-  // Exported images land here: /opfs is file-backed, so writing one costs no
-  // wasm heap (see saveImage).  A directory of its own keeps a 512 MB export
-  // out of the image categories the New Machine dialog offers.
-  const EXPORT_DIR = '/opfs/exports';
 
   let selectedKey = $state('');
   let editingKey = $state('');
@@ -171,9 +163,9 @@
   }
 
   // Methods the tab runs its own way, by the method's full path or its
-  // name: `export` saves the image to /opfs and downloads it (saveImage).
+  // name: `export` saves the image to /opfs and downloads it (saveAttachedImage).
   const METHOD_HANDLERS = new Map<string, (path: string, m: MemberInfo) => void>([
-    ['export', (path) => void saveImage(path)],
+    ['export', (path) => void saveAttachedImage(path)],
   ]);
 
   function choose(path: string, m: MemberInfo): void {
@@ -248,51 +240,6 @@
       return;
     }
     form = null;
-  }
-
-  // Save-image flow.
-  //
-  // Not /tmp: on the WASM build it is a MEMORY-backed filesystem, and WASMFS
-  // grows a memory file's buffer by reallocating it, so the old and the new
-  // buffer are both live at every step and the Emscripten heap never gives
-  // the space back (writing 512 MB costs 1.29 GB of heap and aborts).
-  //
-  // So the export goes to /opfs, which is file-backed and costs no heap at
-  // all, and the browser gets the OPFS entry as a lazy File: createObjectURL
-  // streams it from storage, so the bytes never enter the wasm heap or the JS
-  // heap either.
-  async function saveImage(target: string) {
-    const base = (await imageFileName(target)) || 'disk.img';
-    const name = await askText({
-      title: 'Save image as',
-      label: 'File name',
-      initial: base.split('/').pop() || 'disk.img',
-      submitText: 'Save',
-    });
-    if (!name) return;
-
-    const dest = `${EXPORT_DIR}/${sanitizeName(name)}`;
-    showNotification(`Exporting to ${dest}…`, 'info');
-    const ok = await exportImage(target, dest);
-    if (ok !== true) {
-      // The core's reason (an existing file, a full disk), in the toast:
-      // nothing reaches the console.
-      const why = isGsError(ok) ? gsErrorText(ok) : `${dest} may already exist`;
-      showNotification(`Export failed — ${why}`, 'error');
-      return;
-    }
-    consoleEcho(callStatement(`${target}.export`, [dest]));
-    // The file is left in /opfs on purpose: the browser reads it after the
-    // click, and a 512 MB disk is worth keeping until the user has it.
-    const res = await downloadFiles([dest]);
-    if (res.failures.length) {
-      showNotification(
-        `Exported to ${dest}, but saving it to your computer failed — save it from Files`,
-        'error',
-      );
-      return;
-    }
-    showNotification(`Exported ${name} (also kept at ${dest})`, 'info');
   }
 
   // --- context menu --------------------------------------------------------------------

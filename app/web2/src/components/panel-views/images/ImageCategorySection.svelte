@@ -31,6 +31,7 @@
   import { LARGE_IMPORT_BYTES, type MediaTypeId } from '@/lib/media';
   import { formatSize } from '@/lib/format';
   import { downloadFiles, downloadRawImage } from '@/bus/fsOps';
+  import { saveAttachedImage } from '@/bus/saveAttached';
   import { storedDmgName } from '@/bus/importImage';
   import { startActivity, endActivity, setActivityDetail } from '@/state/activity.svelte';
   import { machine } from '@/state/machine.svelte';
@@ -236,6 +237,14 @@
       items.push({ sep: true });
     }
     items.push({ label: 'Save to computer…', action: () => doDownload(entry) });
+    // The stored file never changes: what the Mac wrote to the disk is saved
+    // from the drive that holds it.
+    const bay = images.mounted[entry.path]?.bay;
+    if (bay && (cat === 'fd' || cat === 'hd'))
+      items.push({
+        label: 'Save with the Mac’s changes…',
+        action: () => void saveAttachedImage(`${bay}.image`),
+      });
     if ((cat === 'hd' || cat === 'cd') && /\.dmg$/i.test(entry.name))
       items.push({ label: 'Export as raw image…', action: () => doDownloadRaw(entry) });
     if ((cat === 'hd' || cat === 'cd') && !/\.dmg$/i.test(entry.name) && !mounted)
