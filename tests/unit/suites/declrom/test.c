@@ -261,7 +261,7 @@ TEST(test_generate_all_personalities) {
         ASSERT_TRUE(frag && dr != (size_t)-1 && memcmp(img + dr, frag, fn) == 0);
         frag = gsvrom_frag(PERSONALITIES[i].p, GSVROM_FRAG_SINIT, &fn);
         size_t si = find_board_block(img, n, 38);
-        if (PERSONALITIES[i].p == GSVROM_MDCGC)
+        if (PERSONALITIES[i].p == GSVROM_MDCGC || PERSONALITIES[i].p == GSVROM_BOOGIE)
             ASSERT_TRUE(frag && si != (size_t)-1 && memcmp(img + si, frag, fn) == 0);
         else
             ASSERT_TRUE(!frag && si == (size_t)-1);

@@ -33,8 +33,9 @@ VROM68K_SYM_se30   := PERSONALITY_SE30
 VROM68K_SYM_toby   := PERSONALITY_TOBY
 
 # The fragment matrix: PrimaryInit + DRVR for all five personalities,
-# SecondaryInit for the GC only.
-VROM68K_FRAGS := jmfb_init jmfb_drvr boogie_init boogie_drvr \
+# SecondaryInit for the 24AC and the GC.
+VROM68K_FRAGS := jmfb_init jmfb_drvr \
+                 boogie_init boogie_drvr boogie_sinit \
                  mdcgc_init mdcgc_drvr mdcgc_sinit se30_init se30_drvr \
                  toby_init toby_drvr
 VROM68K_BINS  := $(foreach f,$(VROM68K_FRAGS),$(VROM68K_OUT)/frag_$(f).bin)

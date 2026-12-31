@@ -105,6 +105,25 @@
 	dc.l	0x00808080              | 32 bpp: solid 50% gray (direct)
 	.endm
 
+| SecBases: D7 = the f32BitMode family's device base, the super-slot DRAM;
+| D4 = the framebuffer in it: the encoders' page, or everyone else's.
+| In D5.L = slot, D3 = the spID.
+	.macro	SecBases
+	move.l	d5,d0
+	swap	d0
+	lsl.l	#8,d0                   | slot << 24
+	lsl.l	#4,d0                   | slot << 28
+	add.l	#GREG_DRAM,d0
+	move.l	d0,d7
+	add.l	#GREG_FB_ENCODER,d0
+	moveq	#3,d1
+	and.b	d3,d1
+	beq.s	SIPageOk
+	sub.l	#GREG_FB_ENCODER-GREG_FB_PAGE,d0
+SIPageOk:
+	move.l	d0,d4
+	.endm
+
 | --- Ops (EmitOps <pfx>) -----------------------------------------------------
 	.macro	EmitOps pfx
 

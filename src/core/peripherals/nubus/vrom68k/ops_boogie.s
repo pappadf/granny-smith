@@ -64,6 +64,16 @@
 	.balign	2
 	.endm
 
+| SecBases: D7 = the f32BitMode family's device base, $Fs000000, and D4 = the
+| framebuffer, which starts there.  In D5.L = slot, D3 = the spID.
+	.macro	SecBases
+	move.l	d5,d7
+	swap	d7
+	lsl.l	#8,d7                   | slot << 24
+	or.l	#0xF0000000,d7
+	move.l	d7,d4
+	.endm
+
 | --- Ops (EmitOps <pfx>) -----------------------------------------------------
 	.macro	EmitOps pfx
 

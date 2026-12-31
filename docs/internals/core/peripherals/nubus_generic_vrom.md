@@ -92,8 +92,10 @@ construction, in two halves:
 - **Two sisters per monitor where the family declares `f32BitMode`** (the
   8•24, 24AC and GC personalities): the functional sResource at the row's
   spID, with `f32BitMode`, and a 24-bit sister at the spID with bit 4 set
-  (`$A6` / `$B6`), the same modes without it (on the GC those that fit
-  standard slot space at 8 bpp or less, as in Apple's ROM).  The Slot Manager gives an
+  (`$A6` / `$B6`), without it and with only the modes of 8 bpp or less that fit
+  standard slot space, as in Apple's ROMs: a machine that boots the sister has
+  no 32-bit QuickDraw yet, so it can neither draw a direct depth nor reach past
+  the slot's 1 MB.  The Slot Manager gives an
   `f32BitMode` sResource its device base in the 32-bit form (`$Fs000000`),
   which a 24-bit system's code reaches as low RAM; the sister's base is the
   `$Fss00000` form.  `PrimaryInit` keeps the 24-bit sister on a machine
@@ -103,19 +105,24 @@ construction, in two halves:
   its `$Bx` family on a IIcx while PRAM names `$A6`.  The driver's
   `csBaseAddr` gives a 24-bit caller the `$Fss` form too.
 
-- **The GC's two addresses.**  The 8•24 GC's `f32BitMode` family (`$Ax`)
-  declares its frame buffer in super-slot space (a `MajorBaseOS` window), the
-  24-bit sister (`$Bx`) the same memory in standard slot space.  On a machine
-  that booted the sister, `SecondaryInit` (`gsvrom_sinit.s`) replaces its
-  record with the `$Ax` one once 32-Bit QuickDraw is loaded and moves the
-  screen: the GDevice's PixMap, `ScrnBase`, the DCE and the driver's private
-  base.  An NTSC or PAL encoder's second raster (`GS_ALT_BIT`: `$A8`, `$AC`)
+- **The move to the 32-bit family.**  On the cards with frames beyond the
+  slot's 1 MB, the 24AC and the 8•24 GC, a machine that booted the sister
+  gets the f32BitMode family once 32-Bit QuickDraw is loaded: `SecondaryInit`
+  (`gsvrom_sinit.s`) replaces the sister's record with it and moves the
+  screen -- the GDevice's PixMap, `ScrnBase`, the DCE and the driver's private
+  base.  That is when Monitors gets Thousands and Millions, and why a IIcx
+  whose saved depth is a direct one starts in black and white and changes
+  over during startup.  The personality's `SecBases` macro gives the new
+  addresses: `$Fs000000` on the 24AC, super-slot space (a `MajorBaseOS`
+  window) on the GC.
+
+- **The GC's alternate rasters.**  An NTSC or PAL encoder's second raster (`GS_ALT_BIT`: `$A8`, `$AC`)
   is chosen by the slot PRAM record; the one not in use stays in the slot
   resource table disabled, for Monitors.  A record that names another
   configuration is replaced, its depth included.
 
-- The **68K code blocks** — `PrimaryInit`, the `DRVR`, and the GC's
-  `SecondaryInit` — are per-personality fragments under
+- The **68K code blocks** — `PrimaryInit`, the `DRVR`, and the
+  `SecondaryInit` of the 24AC and the GC — are per-personality fragments under
   `src/core/peripherals/nubus/vrom68k/`, assembled by the core build (see
   below) and spliced into the generated image verbatim. Because the Slot
   Manager copies each block to RAM before running it, the fragments are
@@ -274,6 +281,8 @@ saved description carries (card, mode, custom geometry).
   and the Finder it draws),
   and `gsvrom-custom-mode` (the JMFB personality booting at a `custom=`
   resolution (800×600×8) that fits the minor window).
+- `iicx-24ac-direct-depths` — the 24AC at Millions and Thousands from Monitors,
+  and a restart at Thousands, on Apple's ROM and on the substitute.
 - `iicx-824gc-monitors` — every monitor of the 8•24 GC on Apple's ROM and on
   the substitute: raster, chosen sResource and its depths, the Finder, and a
   monitor change between boots.  `iicx-824gc-depth-switch` and
@@ -312,9 +321,7 @@ regeneration determinism.
   Memory Manager mode, so a framebuffer larger than the 1 MB minor slot
   window is only reachable through a 32-bit-addressed sResource family, which
   a `SecondaryInit` moves the screen to once 32-Bit QuickDraw is there. Only
-  the 8•24 GC's personality has one (`gsvrom_sinit.s`).
-- **24AC direct colour.** 16/32-bpp boot is partially validated — 16 bpp
-  reaches the desktop; colour fidelity at the direct depths is unverified.
+  the 24AC's and the 8•24 GC's personalities have one (`gsvrom_sinit.s`).
 - **Custom resolutions on other cards.** A custom geometry is wired for the
   8•24's substitute ROM (JMFB); the other cards take none, and a boot
   document that gives one is rejected (their kinds have no
