@@ -648,6 +648,33 @@ TEST(set_parms_rejects_read_only_bits) {
     fixture_down();
 }
 
+// The System 7 Finder creates a folder and at once writes the group and access
+// rights it reads back (FPSetDirParms, bitmap 0x1800).  A file's bits 10-12
+// are other parameters, none of them settable.
+TEST(set_dir_parms_accepts_owner_group_and_rights) {
+    fixture_up("setdirrights");
+    req_reset();
+    put8(0);
+    put16(g_vol_id);
+    put32(CNID_ROOT);
+    put_path("Folder");
+    ASSERT_EQ_INT((int)ERR_OK, (int)call(OP_CREATE_DIR));
+    ASSERT_EQ_INT((int)ERR_OK, (int)create_file("Doc"));
+    for (int dir = 0; dir < 2; dir++) {
+        req_reset();
+        put8(0);
+        put16(g_vol_id);
+        put32(CNID_ROOT);
+        put16(0x1C00);
+        put_path(dir ? "Folder" : "Doc");
+        put32(0); // owner
+        put32(0); // group
+        put32(0x07070707); // access rights
+        ASSERT_EQ_INT(dir ? (int)ERR_OK : (int)ERR_BITMAP, (int)call(OP_SET_FD_PARMS));
+    }
+    fixture_down();
+}
+
 // ============================================================================
 // WP-3 — persistent CNID catalog
 // ============================================================================
@@ -4703,6 +4730,7 @@ int main(void) {
     RUN(locked_attribute_blocks_delete_and_rename);
     RUN(write_inhibit_blocks_opening_a_fork_for_writing);
     RUN(set_parms_rejects_read_only_bits);
+    RUN(set_dir_parms_accepts_owner_group_and_rights);
 
     RUN(cnid_survives_rename_move_and_is_never_reused);
     RUN(folder_renames_where_directories_cannot_be_renamed);

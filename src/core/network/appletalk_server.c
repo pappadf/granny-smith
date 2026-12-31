@@ -691,7 +691,9 @@ static uint32_t afp_parse_set_parms(const afp_req_t *r) {
         return AFPERR_ParamErr;
 
     // Only the settable bits may appear; the rest are read-only parameters.
-    const uint16_t settable = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 13);
+    uint16_t settable = (1u << 0) | (1u << 2) | (1u << 3) | (1u << 4) | (1u << 5) | (1u << 13);
+    if (is_dir)
+        settable |= (1u << 10) | (1u << 11) | (1u << 12); // owner, group, access rights
     if (bitmap == 0 || (bitmap & ~settable))
         return AFPERR_BitmapErr;
 
@@ -748,6 +750,10 @@ static uint32_t afp_parse_set_parms(const afp_req_t *r) {
             memcpy(meta.finder, field, AFP_META_FINDER_SIZE);
             meta.has_finder = true;
             touched = true;
+            break;
+        case 10: // Owner ID, Group ID and Access Rights: a guest-only server
+        case 11: // keeps none, but System 7 writes back what it read right
+        case 12: // after creating a folder, so they are accepted and ignored
             break;
         case 13: // ProDOS info — accepted and ignored, as a Mac server does
             break;
