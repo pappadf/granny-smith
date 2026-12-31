@@ -53,16 +53,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-// HWInit does not read the CPU's speed grade, it measures it: a 1024-iteration
-// add loop timed against the decrementer, snapped to a table, from which
-// DynamicBoxFlag derives the model (docs/reference/machines/pdm/pdm.md 2.6,
-// 5.4).  The loop runs about 11.0 M instructions after reset.  Below 1x the
-// governor raises the effective CPI, so a measurement taken there reads a
-// slower CPU (an 8100/80 at 0.25x measured 20 MHz: box flag 55, an unknown
-// model).  The first 16 M instructions after every reset therefore run at
-// the authentic speed or faster (scheduler_hold_authentic_speed).
-#define PDM_CLOCK_CALIBRATION_INSTR 16000000u
-
 // ============================================================
 // The family's NuBus topology (shared by the 7100 and the 8100)
 // ============================================================
@@ -241,8 +231,6 @@ static void pdm_board_reset(void *self) {
     // Drive the CPU line from the reset state, as the TNT and Gossamer resets
     // do: a source pending before the reset must not leave it asserted.
     pdm_amic_recompute(a);
-    // HWInit measures the CPU clock again after every reset
-    scheduler_hold_authentic_speed(b->cfg ? b->cfg->scheduler : NULL, PDM_CLOCK_CALIBRATION_INSTR);
 }
 
 static const object_life_t pdm_board_life = {.reset = pdm_board_reset};
@@ -283,10 +271,15 @@ static void pdm_core_opts(const machine_build_params_t *p, ppc_core_opts_t *o) {
 static void pdm_emit_board(struct object_emit *e, const machine_build_params_t *p) {
     object_emit_with(e, "board", &pdm_board_class, &pdm_board_build, sizeof(machine_build_params_t), p);
 }
-// The power-on run of HWInit's clock measurement at the authentic speed.
+// HWInit does not read the CPU's speed grade, it measures it: a 1024-iteration
+// add loop timed against the decrementer, snapped to a table, from which
+// DynamicBoxFlag derives the model (docs/reference/machines/pdm/pdm.md 2.6,
+// 5.4).  It runs twice, early in HWInit and again after the RAM test, and the
+// second result counts.  At any speed but 1x it reads another CPU (an 8100/80
+// at 0.25x measured 20 MHz: box flag 55, an unknown model).
 static void pdm_connect(config_t *cfg, const ppc_core_t *core, void *io) {
     (void)core, (void)io;
-    scheduler_hold_authentic_speed(cfg->scheduler, PDM_CLOCK_CALIBRATION_INSTR);
+    scheduler_set_rom_measures_clock(cfg->scheduler);
 }
 static void pdm_take_core(void *amic, const ppc_core_t *core, const char *model) {
     pdm_amic_take_core(amic, core, model);

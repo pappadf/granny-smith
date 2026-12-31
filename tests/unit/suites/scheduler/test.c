@@ -70,6 +70,7 @@
 #include "checkpoint.h"
 #include "gs_assert.h"
 #include "line.h"
+#include "media.h"
 #include "memory.h"
 #include "object.h"
 #include "scheduler.h"
@@ -119,6 +120,7 @@ typedef struct {
     // The same for the clock (scheduler_cpu_cycles): with clock_cpi set, a
     // mid-sprint read must be clock_base + cpu_executed * clock_cpi
     uint64_t clock_base, clock_cpi, mid_clock_wrong;
+    uint64_t disk_reads; // what the machine's drives have read
     // The stub debugger
     bool debugger_on; // debug_active answers this (a breakpoint is set)
     uint64_t break_after; // debug_break_and_trace stops once cpu_executed reaches it (0 = never)
@@ -171,6 +173,13 @@ void debug_note_pc(bool ran) {
 bool debug_take_watch_hit(debug_t *debug) {
     (void)debug;
     return false;
+}
+
+// The drives' counters: all reads on the first kind
+void system_drive_io_counts(uint64_t reads[DRIVE_KIND_COUNT], uint64_t writes[DRIVE_KIND_COUNT]) {
+    for (int k = 0; k < DRIVE_KIND_COUNT; k++)
+        reads[k] = writes[k] = 0;
+    reads[0] = g_host.disk_reads;
 }
 
 // The screen's frame event: nothing to count here
@@ -1097,26 +1106,64 @@ TEST(test_governor_starts_at_floor_accelerated) {
     starts_at_floor(schedule_accelerated);
 }
 
-// A guest measuring its own CPU clock (the PDM ROM's HWInit) holds the
-// governor at 1x for the instructions scheduler_hold_authentic_speed names:
-// the first tick does not drop to the floor, a slow host falls behind instead
-// of slowing the guest, and once the window is past the governor backs off
-// as usual.
-TEST(test_governor_hold_authentic_speed) {
+// The boot ROM runs from a reset until the guest's first disk read, and the
+// governor stays at a speed its 16-bit loop counts can hold: 1x here, a
+// machine of 80 M instructions a second.  The reset takes effect at once,
+// inside the frame it comes in, and the climb goes on after the read.
+TEST(test_governor_holds_speed_in_boot_rom) {
+    scheduler_t *s = fresh_scheduler(false);
+    scheduler_set_frequency(s, 80000000);
+    scheduler_set_cpi(s, 1);
+    uint64_t pf1 = (uint64_t)(80000000 / VBL_HZ);
+    test_set_mode(s, schedule_accelerated);
+    g_host.secs_per_instr = 0.02 * VBL_PERIOD / (double)pf1;
+    double now = 0.0;
+    gov_drive_until(&now, 8.0);
+    ASSERT_TRUE(scheduler_effective_speed_x256(s) == SPEED_X256_ONE); // first start: no disk read yet
+    g_host.disk_reads++;
+    gov_drive_until(&now, 24.0);
+    ASSERT_TRUE(scheduler_effective_speed_x256(s) == SPEED_X256_MAX);
+
+    // A guest restart: 1x at the next sprint, not at the next tick
+    scheduler_reset(s);
+    scheduler_run_instructions(s, 100);
+    ASSERT_TRUE(scheduler_effective_speed_x256(s) == SPEED_X256_ONE);
+    uint64_t c0 = scheduler_cpu_cycles(s);
+    scheduler_run_instructions(s, 1000);
+    ASSERT_TRUE(scheduler_cpu_cycles(s) - c0 == 1000); // one cycle an instruction again
+    gov_drive_until(&now, 32.0);
+    ASSERT_TRUE(scheduler_effective_speed_x256(s) == SPEED_X256_ONE);
+    g_host.disk_reads++;
+    gov_drive_until(&now, 36.0);
+    ASSERT_TRUE(scheduler_effective_speed_x256(s) > SPEED_X256_ONE);
+
+    // A slower machine's ROM counts right at any speed: it climbs in the ROM
+    scheduler_set_cpi(s, 10);
+    scheduler_reset(s);
+    gov_drive_until(&now, 56.0);
+    ASSERT_TRUE(scheduler_effective_speed_x256(s) == SPEED_X256_MAX);
+    teardown(s);
+}
+
+// A ROM that measures its own CPU clock (scheduler_set_rom_measures_clock)
+// also holds the governor at or above 1x: the first tick does not drop to the
+// floor and a slow host falls behind instead of slowing the guest, until the
+// first disk read.
+TEST(test_governor_rom_measures_clock) {
     uint64_t pf1 = authentic_per_frame();
 
     // A host that keeps up: never below 1x, not even on the first tick
     scheduler_t *s = fresh_scheduler(false);
-    scheduler_hold_authentic_speed(s, 40 * pf1);
+    scheduler_set_rom_measures_clock(s);
     g_host.secs_per_instr = 0.05 * VBL_PERIOD / (double)pf1;
     double now = 0.0;
     gov_drive(&now, 1, false);
     ASSERT_TRUE(speed_now(s, pf1) == 1.0);
     teardown(s);
 
-    // A slow host (1x utilization 1.3): 1x throughout the window...
+    // A slow host (1x utilization 1.3): 1x while the ROM runs...
     s = fresh_scheduler(false);
-    scheduler_hold_authentic_speed(s, 40 * pf1);
+    scheduler_set_rom_measures_clock(s);
     g_host.secs_per_instr = 1.3 * VBL_PERIOD / (double)pf1;
     now = 0.0;
     while (cpu_instr_count() < 30 * pf1) {
@@ -1124,6 +1171,7 @@ TEST(test_governor_hold_authentic_speed) {
         ASSERT_TRUE(speed_now(s, pf1) == 1.0);
     }
     // ...and the usual back-off once it is past
+    g_host.disk_reads++;
     gov_drive_until(&now, now + 3.0);
     double settled = speed_now(s, pf1);
     ASSERT_TRUE(settled > 0.615 && settled < 0.635);
@@ -2291,7 +2339,8 @@ int main(void) {
     RUN(test_accelerated_paced_pacing);
     RUN(test_governor_starts_at_floor_paced);
     RUN(test_governor_starts_at_floor_accelerated);
-    RUN(test_governor_hold_authentic_speed);
+    RUN(test_governor_holds_speed_in_boot_rom);
+    RUN(test_governor_rom_measures_clock);
     RUN(test_governor_mode_switch_mid_run_stays_at_1x);
     RUN(test_governor_climbs_to_cap);
     RUN(test_governor_slow_host_slows_to_fit_paced);

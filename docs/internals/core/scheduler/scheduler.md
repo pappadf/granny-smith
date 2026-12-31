@@ -304,7 +304,7 @@ executed frame-units, it:
    the authentic speed whatever the host does); ceiling = 1× in `paced` (the
    original's speed, never faster) and `machine.scheduler.max_speed` (default 8×) in
    `accelerated`.
-4. **Start**: the ladder rests at 1× from every reset (boot, restore, any pacing
+4. **Start**: the ladder rests at 1× from every start (boot, restore, any pacing
    change), which is what the headless pump — no main loop, so no governor ticks —
    runs at. The first main-loop tick drops it to the floor, and the first 0.5 s
    dwell there shows what fits: a host that keeps up is at 1× after half a second,
@@ -316,21 +316,32 @@ executed frame-units, it:
    has already run (a speed-mode click) resets the estimators but keeps 1× and
    slows only on measured pressure (`governor_reset_running`), so the click is
    not followed by half a second at 0.25×.
-5. **Clock calibration hold**: a machine whose ROM measures its own CPU clock
-   against a timer calls `scheduler_hold_authentic_speed(s, n)`; for the next `n`
-   instructions the governor's floor is 1×, so neither the start drop nor a
-   back-off takes the guest below the authentic speed while it measures. A
-   sub-1× rung there would be measured as a slower CPU. The PDM board holds the
-   first 16 M instructions after power-on and after every reset: HWInit's clock
-   measurement runs about 11.0 M instructions in, and an 8100/80 measured at
-   0.25× read 20 MHz and took box flag 55, an unknown model. The cost is
-   that a host which cannot keep up falls behind real time for those
-   instructions (0.2 s of guest time on an 8100) instead of slowing the guest.
-   The 68K ROMs' boot-time delay-loop calibrations (`TimeDBRA` and its
-   siblings) can land in the floor window too, and have no hold: a loop
-   calibrated at 0.25× and run at 1× is 4× short, which is what accelerated mode
-   does to every such loop anyway; the 68K ROMs identify the machine from
-   hardware registers, not from the measurement.
+5. **The boot ROM**: ROMs time instruction-counted loops against timers that keep
+   real time, and only so much speed fits. The 68K ROMs count the DBRA loops of a
+   millisecond into 16-bit globals (`TimeDBRA`): 24,941 on a Quadra 700, so at 3×
+   the count overflows, 0 is stored, and Mac OS divides by it (Sad Mac 0F/04, or
+   the "divide by zero" bomb). The G3's ROM gives up on the Cuda after 15,000 polls
+   and enters its serial test manager; at 2× it does. So the *boot ROM hold*: a
+   reset (`scheduler_reset`, the scheduler's place on the /RESET net) puts the
+   governor back to 1× at the next sprint, inside the frame it comes in, and until
+   the guest first reads a disk the governor's cap is the speed at which a
+   millisecond's instructions still fit 16 bits (`boot_rom_speed_max_x256`:
+   65,535,000 × CPI / clock). That is 1× on every Power Macintosh, 1.5× to 2× on
+   the 68040 machines, 6× on a 33 MHz 68030, and no cap on anything slower. The end
+   is an event and not an instruction count because the ROM's self test comes before
+   the calibrations and lasts as long as the RAM is large. A new machine starts in
+   the hold, a restored one past it; with no disk to read it stays on.
+   A machine whose ROM derives the *model* from its measured clock calls
+   `scheduler_set_rom_measures_clock` (the PDM board): the floor is 1× too during
+   the hold, so neither the start drop nor a back-off is measured as a slower CPU.
+   HWInit measures twice, 10.5 M instructions after reset and again after the RAM
+   test (215 M on a 32 MB 8100), and an 8100/80 measured at 0.25× or 1.5× is an
+   unknown model. The cost is that a host which cannot keep up falls behind real
+   time while the ROM runs instead of slowing the guest. The other ROMs' loops can
+   land in the floor window: a loop calibrated at 0.25× and run at 1× is 4× short,
+   which is what accelerated mode does to every such loop anyway.
+   A pinned speed and turbo are the user's choice and are not held (turbo runs the
+   authentic CPI, so its counts are right).
 
 Below 1× the governor is what keeps a host that cannot emulate a whole frame-unit
 per VBL period on the real-time clock: fewer instructions per frame-unit, the
