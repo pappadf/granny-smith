@@ -40,8 +40,9 @@ asks:
 
 - **Resume** — the machine continues from its last checkpoint, as if it had
   never stopped.
-- **Start fresh** — the checkpoint is discarded and you get the Home
-  screen.
+- **Start fresh** — the saved machine is deleted, with everything the Mac
+  wrote to its disks, and you get the Home screen. The images in the
+  **Images** tab stay as they were loaded.
 
 A machine you **Shut down** is not offered: shutting down discards its
 automatic checkpoint along with the machine. To come back to it later, use
