@@ -70,7 +70,7 @@ local function av_ethertalk_chooser(model)
 end
 
 if mac.have_media(av_hd) then
-    -- --- Quadra 840AV: list, Guest, mount, and copy 410 KB off the volume ---
+    -- --- Quadra 840AV: list, Guest, mount, copy 410 KB off the volume and back ---
     av_ethertalk_chooser("q840av")
     gclick(380, 111) -- Shared Folders
     machine.scheduler.run(10000000)
@@ -125,6 +125,25 @@ if mac.have_media(av_hd) then
     assert(appletalk.afp.stats.open_forks == 0, "the copy left a fork open")
     assert(machine.debug.mac.globals.read("DSErrCode") == 0, "system error during the copy")
     echo(F"av-ethertalk-afp: ${payload_size} bytes copied over EtherTalk (${appletalk.stats.elap_rx} frames in, ${appletalk.stats.elap_tx} out)")
+
+    -- And back: with the host's file gone, drag the copy onto the volume's
+    -- window.  Each write's data comes in the answer to the server's
+    -- WriteContinue, a request to the guest at its real network number.
+    files.rm(F"${vars.WORK_DIR}/share/payload.image")
+    machine.input.mouse.move(300, 400, "global")
+    machine.scheduler.run(20000000)
+    machine.input.mouse.click(true)
+    machine.scheduler.run(10000000)
+    for _, p in ipairs({{310, 380}, {280, 200}, {200, 150}}) do
+        machine.input.mouse.move(p[1], p[2], "global")
+        machine.scheduler.run(20000000)
+    end
+    machine.input.mouse.click(false)
+    local written0 = appletalk.afp.stats.bytes_written
+    mac.wait_until(function()
+        return appletalk.afp.stats.bytes_written - written0 >= payload_size and appletalk.afp.stats.open_forks == 0
+    end, 20000000, 1000000000, "the copy to the volume")
+    assert(files.path_size(F"${vars.WORK_DIR}/share/payload.image") == payload_size, "the copy on the volume is not whole")
 
     -- --- Centris/Quadra 660AV: the same switch, the same lookup ------------
     av_ethertalk_chooser("q660av")

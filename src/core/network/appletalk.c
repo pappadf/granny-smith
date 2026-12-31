@@ -1094,8 +1094,13 @@ void ddp_header_to(const atalk_conn_t *c, ddp_header_t *ddp, const atalk_socket_
     ddp->len = (uint16_t)(payload_len + DDP_SHORT_HEADER_SIZE);
     ddp->dst_net = dest->net; // on the wire only in an extended header (EtherTalk)
     ddp->port = c ? c->ddp_port : ATALK_PORT_LOCALTALK;
-    if (ddp->port == ATALK_PORT_ETHER)
+    if (ddp->port == ATALK_PORT_ETHER) {
         ddp->llap.type = LLAP_DDP_EXTENDED;
+        // A node on "this network" (0) has a real network number there, and a
+        // guest does not take a request addressed to it by 0
+        if (ddp->dst_net == 0 && dest->node != 0xFF)
+            ddp->dst_net = c->ether.net;
+    }
     ddp->dst_socket = dest->socket;
     ddp->src_socket = src_socket;
     ddp->type = type;

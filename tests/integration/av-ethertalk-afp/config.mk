@@ -15,7 +15,7 @@
 # repeats the switch and the lookup.
 
 TEST_NAME := AppleShare from the AV Quadras over EtherTalk
-TEST_DESC := 840AV and 660AV, System 7.1: Network -> EtherTalk Built In (.ENET's MACE loopback self-tests through PSC channels 1/2), Chooser -> AppleShare lists Shared Folders over Ethernet; the 840AV logs in, mounts the volume and copies a 410 KB file off it.
+TEST_DESC := 840AV and 660AV, System 7.1: Network -> EtherTalk Built In (.ENET's MACE loopback self-tests through PSC channels 1/2), Chooser -> AppleShare lists Shared Folders over Ethernet; the 840AV logs in, mounts the volume and copies a 410 KB file off it and back.
 
 TEST_ROM := roms/q840av-q660av-5bf10fd1.rom
 
