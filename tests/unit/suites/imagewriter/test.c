@@ -438,6 +438,29 @@ TEST(test_top_of_form_after_job) {
     ASSERT_EQ_INT(g_pages, 0);
 }
 
+// Paper put in between jobs starts at its top of form, whatever the last job
+// left, and its sheets are as long as it is
+TEST(test_new_paper_starts_at_its_top) {
+    setup(IW_MODEL_IW2);
+    g_cfg.tof_offset_144 = 80;
+    FEED("\n\n\n\x1bG0001\x01\r\n");
+    iw_interp_end_job(&g_in);
+    ASSERT_EQ_INT(g_pages, 1);
+    g_cfg.paper_width_in = 8.27;
+    g_cfg.paper_height_in = 11.69;
+    iw_interp_new_paper(&g_in);
+    ASSERT_EQ_INT(g_in.st.y, g_in.st.tof);
+    ASSERT_EQ_INT(g_in.st.y - g_in.st.page_top, 80);
+    ASSERT_EQ_INT(g_in.st.page_len, 1683);
+    ASSERT_EQ_INT(g_in.page.h, 3366);
+    // The driver's own form length, before anything is printed, is the sheet's
+    FEED("\x1bH1680");
+    ASSERT_EQ_INT(g_in.page.h, 3360);
+    // A sheet with something on it keeps its length
+    FEED("\x1bG0001\x01\r\x1bH1584");
+    ASSERT_EQ_INT(g_in.page.h, 3360);
+}
+
 TEST(test_reverse_clamped_at_sheet_top) {
     setup(IW_MODEL_IW2);
     FEED("\x1br\x1bT50\n");
@@ -685,6 +708,7 @@ int main(void) {
     RUN(test_backspace_overprint);
     RUN(test_form_feed_and_pages);
     RUN(test_top_of_form_after_job);
+    RUN(test_new_paper_starts_at_its_top);
     RUN(test_reverse_clamped_at_sheet_top);
     RUN(test_perforation_skip);
     RUN(test_colour);

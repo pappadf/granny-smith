@@ -240,6 +240,10 @@ void iw_interp_power_on(iw_interp_t *in);
 // enumeration in range.  A restore refuses a state that does not.
 bool iw_state_valid(const iw_state_t *st);
 
+// Other paper was put in (cfg's), between jobs: the print line is at its top
+// of form, and the form is as long as the sheet.
+void iw_interp_new_paper(iw_interp_t *in);
+
 // The configuration changed (paper, resolution): re-set the sheet.  A sheet
 // in progress is dropped.
 void iw_interp_reconfigure(iw_interp_t *in);

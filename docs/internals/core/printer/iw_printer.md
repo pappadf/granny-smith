@@ -82,7 +82,10 @@ backspace overprinting and "print, CR, print again" behave as on the printer.
 `tof` is top of form; `page_top` the top edge of the sheet being printed.
 Power-on puts the print line `tof_offset` (default 80/144 in) below the
 sheet's top edge — where both the Lisa and the Macintosh drivers expect it —
-and a sheet is the form length long. A sheet is finished lazily, when a line
+and a sheet is the form length long; a form length set while the sheet is
+blank (`ESC H`) is that sheet's. Setting `paper` puts new paper in: the print
+line is at its top of form again, and the form length is the paper's
+(`iw_interp_new_paper`). A sheet is finished lazily, when a line
 is committed below it or the job ends, so reverse feeds within a sheet work;
 the paper cannot roll back above the sheet being printed. Blank sheets are
 never emitted. Perforation skip and cut-sheet mode follow imagewriter.md §5.2.
