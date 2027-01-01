@@ -11,6 +11,8 @@
 #   lc-71-hd        System 7.1 HD, 10 MB in 24-bit mode ("Macintosh LC";
 #                   the 24-bit map leaves the RAM above 8 MB unused)
 #   lc-753-hd-addr32  System 7.5.3 HD, 10 MB in 32-bit mode
+#   lc-753-hd-beep  System 7.5.3 HD in 24-bit mode: audible alerts, then a
+#                   restart without a shutdown, back to the Finder
 #   lc-12in-checkpoint  System 7.0.1 floppy on the 12" RGB (512x384) at
 #                   6 MB, then a checkpoint round-trip through an LC II boot
 #

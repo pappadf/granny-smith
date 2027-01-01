@@ -69,6 +69,34 @@ static void image_entries_each(const machine_desc_t *d, image_entry_fn fn, void 
     desc_walk(d, entries_visit, &w);
 }
 
+// Whether the file an ejected medium continues is gone: nothing at its path,
+// or another disk.  A disk that needs no file (a whole delta) never is, and
+// any other failure to open it is an error, not an absence.
+static bool ejected_base_gone(const image_medium_t *m) {
+    if (!m->key || !*m->key || !m->name || !*m->name || m->whole)
+        return false;
+    int err = 0;
+    source_t *s = source_open_path(m->name, GS_FORK_DATA, &err);
+    if (!s)
+        return err == -ENOENT || err == -ENOTDIR;
+    bool same = source_key_same_source(m->key, source_key(s));
+    source_release(s);
+    return !same;
+}
+
+// Drop from the list every ejected medium whose file is gone.  Its delta
+// stays in the machine directory: an earlier quick checkpoint may name it.
+static void ejected_drop_gone(machine_desc_t *d) {
+    for (int i = ejected_count(d) - 1; i >= 0; i--) {
+        image_medium_t m;
+        if (ejected_get(d, i, &m) && ejected_base_gone(&m)) {
+            LOG(1, "the file of the ejected disk '%s' is gone; what the machine wrote to it is not kept", m.name);
+            ejected_remove(d, i);
+        }
+        image_medium_clear(&m);
+    }
+}
+
 // === Saving =================================================================
 
 struct media_save {
@@ -149,7 +177,9 @@ media_save_t *media_save_begin(config_t *cfg, checkpoint_t *cp) {
     // The ejected media.  A quick save commits each one's delta (reopened at
     // its current state, committed, closed cleanly) and records the new
     // generation in its entry; a consolidated one keeps each open to carry
-    // its disk (media_save_end).
+    // its disk (media_save_end).  A disk whose file is gone is dropped: an
+    // ejected disk's file is the user's to delete, rename or replace.
+    ejected_drop_gone(cfg->desc);
     int n = ejected_count(cfg->desc);
     if (ms->consolidated && n) {
         ms->ejected = calloc((size_t)n, sizeof *ms->ejected);
@@ -311,6 +341,11 @@ image_t *media_restore_image(checkpoint_t *cp, const image_medium_t *m, const ch
 
 void media_restore_ejected(machine_desc_t *d, checkpoint_t *cp) {
     bool consolidated = checkpoint_get_kind(cp) == CHECKPOINT_KIND_CONSOLIDATED;
+    // A quick checkpoint's ejected disk is its file plus the delta: without
+    // the file the machine comes back without it.  A consolidated one carries
+    // the disk.
+    if (!consolidated)
+        ejected_drop_gone(d);
     int n = ejected_count(d);
     for (int i = 0; i < n && !checkpoint_has_error(cp); ++i) {
         image_medium_t e;
@@ -429,7 +464,7 @@ bool media_probe(checkpoint_t *cp, const machine_desc_t *d) {
             checkpoint_set_error(cp);
             break;
         }
-        if (w.quick)
+        if (w.quick && !ejected_base_gone(&m)) // one that is gone is dropped by the restore
             probe_one(cp, &m);
         image_medium_clear(&m);
     }

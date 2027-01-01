@@ -772,6 +772,10 @@
       "instr": 342661997,
       "tolerance": 0.2
     },
+    "suite-lc/lc-753-hd-beep": {
+      "instr": 488719266,
+      "tolerance": 0.2
+    },
     "suite-lisa/lisa-checkpoint": {
       "instr": 55108750,
       "tolerance": 0.2
