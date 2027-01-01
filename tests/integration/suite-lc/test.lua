@@ -44,6 +44,44 @@ row{label = "lc-753-hd-addr32", hd = hd_753, system = "7.5.3", addr32 = true, w 
     feature = "hd-boot about addr32", boot = {config = "{\"options\":{\"addressing\":\"32\"}}"},
     finder = "goldens/lc-753-hd-addr32-640x480x1-finder.png", about = "goldens/lc-753-hd-addr32-640x480x1-about.png"}
 
+-- System 7.5.3 in the default 24-bit mode, where the ROM's SwapMMUMode writes
+-- the sound chip's interrupt status back to it at every switch of the map:
+-- an audible alert (a click outside the Finder's Find dialog) plays and the
+-- Mac runs on, and a restart without a shutdown, which puts up an alert of
+-- its own, reaches the Finder again.
+mac.row("lc-753-hd-beep", function()
+    mac.boot_finder(mac.with(ROW, {label = "lc-753-hd-beep", hd = hd_753, w = 640, h = 480, d = 1}))
+    mac.assert_addr(false)
+    local function ticks() return machine.debug.mac.globals.read("Ticks") end
+    machine.input.keyboard.down("Command")
+    machine.scheduler.run(2000000)
+    machine.input.keyboard.press("f")
+    machine.scheduler.run(2000000)
+    machine.input.keyboard.up("Command")
+    machine.scheduler.run(90000000) -- the dialog opens; its caret blinks, so the screen never settles
+    machine.sound.capture.start()
+    for i = 1, 3 do
+        local t0 = ticks()
+        machine.input.mouse.move(40, 440, "global")
+        machine.scheduler.run(1000000)
+        machine.input.mouse.click(true)
+        machine.scheduler.run(600000)
+        machine.input.mouse.click(false)
+        mac.wait_until(function() return ticks() > t0 + 60 end, 1000000, 100000000,
+            F"lc-753-hd-beep: the Mac froze at alert ${i}")
+    end
+    machine.sound.capture.stop()
+    assert(machine.sound.capture.peak > 0, "lc-753-hd-beep: the alerts made no sound")
+    machine.restart()
+    machine.scheduler.run(50000000)
+    mac.wait_until(function() return mac.finder_current() and ticks() > 600 end, 5000000, 1500000000,
+        "lc-753-hd-beep: the Finder did not come back after the restart")
+    local back = ticks()
+    mac.wait_until(function() return ticks() > back + 60 end, 1000000, 100000000,
+        "lc-753-hd-beep: the restarted Mac stands still")
+    mac.report_perf("suite-lc/lc-753-hd-beep", machine.scheduler.instr_count)
+end)
+
 -- The LC on the 12" RGB (sense 010, 512x384) at 6 MB (4 MB of SIMMs below
 -- the soldered 2 MB), then a checkpoint round-trip: save, boot an LC II,
 -- load, re-match.  Covers the RAM decode with SIMMs, the restored monitor

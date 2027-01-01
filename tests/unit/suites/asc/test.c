@@ -884,6 +884,24 @@ TEST(test_fifo_only_mono_interrupt) {
     ASSERT_TRUE(!s_cb1); // A drained below half again
 }
 
+// Channel B's latched status bits do not reach a mono block's interrupt
+// either: the LC ROM writes back the status it read, whose level bits always
+// report B empty.
+TEST(test_fifo_only_mono_latched_b) {
+    fresh();
+    asc_set_fifo_only(g_asc, true);
+    asc_power_on(g_asc);
+    for (int i = 0; i < 600; i++)
+        wr(0x000, 0x80);
+    ASSERT_TRUE(s_cb1); // released: A is above half
+    wr(0x804, 0x0C); // both of B's bits
+    ASSERT_TRUE(s_cb1); // still released
+    wr(0x804, 0x0D); // A's half-empty bit with them
+    ASSERT_TRUE(!s_cb1); // asserted
+    (void)rd(0x804);
+    ASSERT_TRUE(s_cb1); // read-clear releases it
+}
+
 // ============================================================================
 // 5. The Enhanced ASC (343S1036)
 // ============================================================================
@@ -1032,6 +1050,7 @@ int main(void) {
     RUN(test_restore_running_chip_schedules_no_drain);
     RUN(test_fifo_only_level_interrupt);
     RUN(test_fifo_only_mono_interrupt);
+    RUN(test_fifo_only_mono_latched_b);
     RUN(test_easc_registers);
     RUN(test_easc_level_interrupt);
     RUN(test_easc_playback_scale);

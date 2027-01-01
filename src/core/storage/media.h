@@ -31,7 +31,9 @@
 // Saving.  media_save_begin brings the description's media up to the
 // moment: a quick save commits each writable medium -- the attached images'
 // deltas and each ejected one's (reopened, committed, closed cleanly) -- and
-// records the generation the checkpoint's disk is at in its entry.
+// records the generation the checkpoint's disk is at in its entry.  An
+// ejected medium whose file is gone (deleted, renamed or replaced) is dropped
+// from the list, and the save goes on.
 // media_save_end writes the files a consolidated checkpoint carries its
 // media in (with `cp`, after the description and before any block): each
 // read-only attached disk once, and each ejected disk.  NULL (having said
@@ -48,14 +50,16 @@ void media_save_published(void);
 // source and geometry it was saved with, and a reused delta must exist and
 // keep the commit generation the checkpoint recorded; nothing is opened
 // writable.  False (the checkpoint flagged, the reason printed) when one is
-// not.
+// not.  An ejected medium whose file is gone does not fail it: the restore
+// drops it.
 bool media_probe(checkpoint_t *cp, const machine_desc_t *d);
 
 // A restore, after the destroy and before the build: bring each ejected
 // medium the description lists to the checkpoint's state -- a quick
 // checkpoint's delta rolled back to the commit it recorded, a consolidated
 // one's built afresh and filled from its file (its new instance recorded in
-// the entry).  Touches no object.  Fails via checkpoint_set_error.
+// the entry).  A quick checkpoint's medium whose file is gone is dropped from
+// the list.  Touches no object.  Fails via checkpoint_set_error.
 void media_restore_ejected(machine_desc_t *d, checkpoint_t *cp);
 
 // Build the image a restore's description names at `path` (an image entry):

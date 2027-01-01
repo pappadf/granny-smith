@@ -314,13 +314,16 @@ static bool easc_irq_wanted(const asc_t *asc);
 // bit is set (latch-on-transition).  A FIFO-only block (V8) drives it from
 // the FIFO levels as well: while a FIFO it plays holds fewer than 512 bytes
 // in FIFO mode, matching the level status its FIFO_IRQ register reports.  A
-// mono block plays FIFO A alone and FIFO B's level does not reach the output:
-// Sound Manager 3 fills only channel A there and answers only its bit.  The
-// Sound Manager on those machines starts a sound by waiting for that
-// interrupt on a FIFO that was never filled past half.  The EASC's is
-// level-sensitive and maskable per channel (easc_irq_wanted).
+// mono block plays FIFO A alone and neither FIFO B's level nor its latched
+// bits reach the output: Sound Manager 3 fills only channel A there and
+// answers only its bit, and the LC ROM's SwapMMUMode writes the status it read,
+// B's level bits included, back to the register.  The Sound Manager on those
+// machines starts a sound by waiting for that interrupt on a FIFO that was
+// never filled past half.  The EASC's is level-sensitive and maskable per
+// channel (easc_irq_wanted).
 static void asc_update_irq(asc_t *asc) {
-    bool should_assert = (asc->fifo_irq_status != 0);
+    uint8_t played = asc->mono ? (FIFO_IRQ_A_HALF | FIFO_IRQ_A_FULL) : 0xFF; // the channels that reach the output
+    bool should_assert = (asc->fifo_irq_status & played) != 0;
     if (asc->fifo_only && asc->mode == MODE_FIFO &&
         (asc->fifo_count[0] < FIFO_HALF_THRESHOLD || (!asc->mono && asc->fifo_count[1] < FIFO_HALF_THRESHOLD)))
         should_assert = true;

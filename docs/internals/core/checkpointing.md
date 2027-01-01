@@ -539,6 +539,14 @@ from its geometry), fills it from the file, closes it cleanly and records the
 new instance in the entry. Either way this happens after the destroy and
 before the build, and the entry is on the new machine's list.
 
+An ejected disk's file is free: it can be deleted, renamed or replaced. A
+save, quick or consolidated, first drops from the list every entry whose
+file is gone (nothing at its path, or another source key), and a quick
+restore does the same with the description it reads, whose probe does not
+refuse such an entry. What the machine wrote to that disk is then no longer
+continued; its delta stays in the machine directory. An attached disk whose
+file is gone still fails the probe.
+
 ### 3.7 The browser: OPFS
 
 Each machine owns a directory under `/opfs/checkpoints/`:

@@ -180,6 +180,53 @@ test.describe('checkpoint save → reload → resume', () => {
     expect(await gsEvalInPage(page, 'machine.floppy.drive[0].image.source')).toBe('/opfs/images/fd/System_6_0_5.dsk');
   });
 
+  test('deleting the file of an ejected floppy costs neither the saves nor Resume', async ({
+    page,
+  }) => {
+    // The guest's writes to an ejected floppy are kept with the machine; its
+    // file in Images is the user's again.
+    test.setTimeout(240_000);
+    const FLOPPY = '/opfs/images/fd/System_6_0_5.dsk';
+    const ejected = async () =>
+      ((await gsEvalInPage(page, 'machine.ejected')) as { source: string }[]).map((e) => e.source);
+    const resume = async () => {
+      await reloadWeb2(page);
+      await expect(resumeModal(page)).toBeVisible({ timeout: 30_000 });
+      await page.getByRole('button', { name: 'Resume' }).click();
+      await expect(
+        page.locator('.toast .msg').filter({ hasText: 'Resumed from saved checkpoint' }),
+      ).toBeVisible({ timeout: 60_000 });
+    };
+    await gotoWeb2(page);
+    await stageOpfsFile(page, FLOPPY, SYSTEM_605);
+    await uploadRomViaWelcome(page, PLUS_ROM);
+    await startMachine(page, 'plus');
+    await gsCallInPage(page, 'machine.floppy.drive[0].insert', { path: FLOPPY, writable: true });
+    // Once the Finder is up, Command-E writes the floppy and ejects it; a
+    // press before that does nothing.
+    await expect(async () => {
+      await gsCallInPage(page, 'machine.input.keyboard.down', ['Command']);
+      await page.waitForTimeout(200);
+      await gsCallInPage(page, 'machine.input.keyboard.press', ['e']);
+      await page.waitForTimeout(200);
+      await gsCallInPage(page, 'machine.input.keyboard.up', ['Command']);
+      await page.waitForTimeout(2_000);
+      expect(await gsEvalInPage(page, 'machine.floppy.drive[0].present')).toBe(false);
+    }).toPass({ timeout: 90_000 });
+    expect(await ejected()).toEqual([FLOPPY]);
+    await createCheckpoint(page);
+
+    // With the file still there the disk stays listed
+    await resume();
+    expect(await ejected()).toEqual([FLOPPY]);
+
+    // The file goes: Resume and the saves work, without the disk
+    await gsCallInPage(page, 'files.rm', [FLOPPY]);
+    await resume();
+    expect(await gsEvalInPage(page, 'checkpoint.snapshot', ['after'])).toBe(true);
+    expect(await ejected()).toEqual([]);
+  });
+
   test('Start fresh discards the checkpoint and a second reload does not re-prompt', async ({
     page,
   }) => {
