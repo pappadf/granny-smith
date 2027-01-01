@@ -212,10 +212,15 @@ typedef struct image_medium {
     char *name; // the path it was opened from, a hint (NULL for a blank)
     char *key; // the base's source key (source.h); NULL: no base
     // The delta holds every block: the disk opens from its delta alone, never
-    // from its base (a consolidated restore rebuilt it without the file).
+    // from its base (a consolidated restore rebuilt it without the file, or
+    // it is an ejected floppy).
     // `key` still names the source it continues, so an insert of that file
     // continues it.
     bool whole;
+    // A fingerprint of a writable floppy's file as it was inserted (0: none
+    // taken).  The key is a path, a size and, natively, a time: another disk
+    // stored under the same name can have the same one.
+    uint64_t base_crc;
     uint8_t kind; // image_kind_t
     bool writable;
     uint64_t sectors; // the storage's 512-byte sectors (a wrapper's prefix not counted)

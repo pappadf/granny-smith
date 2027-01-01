@@ -675,6 +675,40 @@ describe('an archive that cannot be opened', () => {
   });
 });
 
+// A good archive of a program or documents is not a damaged one.
+describe('an archive with no disk or ROM in it', () => {
+  const member = 'Read Me.txt';
+  const arrive = async (damaged: boolean) => {
+    bridge.reply('files.identify', (a: unknown) => {
+      const path = (a as [string])[0];
+      return { ...fakeIdentify(path), ...(path.endsWith('.zip') ? { archive: 'zip' } : {}) };
+    });
+    bridge.reply('files.list', (a: unknown) =>
+      (a as [string])[0].startsWith('/opfs/images/')
+        ? []
+        : [{ name: member, kind: 'file', size: 5000 }],
+    );
+    bridge.reply('files.path_size', 5000);
+    // A damaged member fails where its data does, not at its first byte
+    bridge.reply('files.xfer_read', (a: unknown) =>
+      damaged && (a as [string, number])[1] > 4000 ? { error: 'read failed' } : 1,
+    );
+    await acceptFiles([new File([new Uint8Array(3000).fill(0x50)], 'Notes.zip')]);
+  };
+
+  it('is said to hold no media', async () => {
+    await arrive(false);
+    expect(toastText()).toEqual(["'Notes.zip' has no mountable media inside"]);
+  });
+
+  it('is said to be damaged when a member does not read to its end', async () => {
+    await arrive(true);
+    expect(toastText()).toEqual([
+      "'Notes.zip' is incomplete or damaged: download or copy it again",
+    ]);
+  });
+});
+
 // The same disk loaded again, under another name or from
 // another place, is the copy stored already -- nothing new is stored, and the
 // user is told so.

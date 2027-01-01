@@ -91,7 +91,15 @@ image_t *mac_checkpoint_restore_one_image(checkpoint_t *cp);
 // closed.  The image is gone
 // either way, and so is the bay's `image` object (its description entry
 // with it).
+//
+// A listed floppy is made whole first (every block in its delta), so it needs
+// its file no more; only one that cannot be (a MOOF capture, a file that does
+// not read) still does, and a save drops it once the file is gone.
 void ejected_release(struct config *cfg, image_t *image);
+
+// `from` (a file or a directory) is now at `to`: an ejected medium of the
+// running machine whose file moved is listed, and matched, at its new path.
+void ejected_moved(const char *from, const char *to);
 
 // The description's entries, oldest first.
 int ejected_count(const machine_desc_t *d);
@@ -110,9 +118,9 @@ image_t *ejected_open(const machine_desc_t *d, int i);
 
 // A bay's insert of `path` as `o` asks (image_open_kind): a writable insert
 // of a fresh instance whose source and kind match an entry of the machine's
-// list continues the newest such disk, at its current state, and drops the
-// entry; anything else opens afresh.  NULL (the reason in `err`) when the
-// file cannot be opened.
+// list (a floppy's bytes too: image_medium_t.base_crc) continues the newest
+// such disk, at its current state, and drops the entry; anything else opens
+// afresh.  NULL (the reason in `err`) when the file cannot be opened.
 image_t *media_insert_open(struct config *cfg, const char *path, const image_open_opts_t *o, char *err, size_t err_cap);
 
 // === The drive-activity lights ===============================================

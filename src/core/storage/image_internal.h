@@ -57,6 +57,7 @@ struct image {
     // Built with no base, its delta the whole disk, yet continuing the
     // source `source_key` names (image_medium_t.whole)
     bool whole_in_delta;
+    uint64_t base_crc; // image_medium_t.base_crc
     image_kind_t kind; // What the opening device presents it as (image_open_kind); IMAGE_KIND_NONE unheld
     // The format a drive last laid down on the medium (image_laid_format), or
     // -1: none since it was made, so its size-implied layout stands.
@@ -141,7 +142,10 @@ image_t *image_resume_with_geometry(const char *base_path, const char *instance_
 // `block_count` sectors of the geometry's blocks, every block reading back as
 // zeros until written (image_create_blank_kind).  Its delta is a fresh
 // instance in `delta_dir` (NULL: the scratch root), or the existing
-// `instance` stem (a checkpoint restore), so it survives like any other.
-image_t *image_create_blank(uint64_t block_count, image_geometry_t geom, const char *delta_dir, const char *instance);
+// `instance` stem (a checkpoint restore), so it survives like any other;
+// `resume` continues that instance where it was cleanly closed rather than at
+// its last commit.
+image_t *image_create_blank(uint64_t block_count, image_geometry_t geom, const char *delta_dir, const char *instance,
+                            bool resume);
 
 #endif // IMAGE_INTERNAL_H

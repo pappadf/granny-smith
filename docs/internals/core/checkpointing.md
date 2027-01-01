@@ -539,13 +539,23 @@ from its geometry), fills it from the file, closes it cleanly and records the
 new instance in the entry. Either way this happens after the destroy and
 before the build, and the entry is on the new machine's list.
 
-An ejected disk's file is free: it can be deleted, renamed or replaced. A
-save, quick or consolidated, first drops from the list every entry whose
-file is gone (nothing at its path, or another source key), and a quick
-restore does the same with the description it reads, whose probe does not
-refuse such an entry. What the machine wrote to that disk is then no longer
-continued; its delta stays in the machine directory. An attached disk whose
-file is gone still fails the probe.
+An ejected disk's file is free: it can be deleted, renamed or replaced. So
+a floppy is made `whole` at its eject (every block copied into its delta,
+at most 1.4 MB): saves, restores and `machine.export_ejected` need its file
+no more. Its entry carries `base_crc`, a fingerprint of the file's bytes
+taken at the insert, because a key is a path and a size (in the browser no
+time) and another disk can have the same one: an insert continues the entry
+only when the bytes match too, as an ordinary disk over its file; a
+different disk opens as it is and the entry stays listed. `files.mv` gives
+the entry its file's new path (`ejected_moved`).
+
+Some entries still need their file: a floppy with a bit-level capture
+(MOOF), whose unwritten tracks are read from it, one whose file did not
+read at the eject, and a hard disk. Once that file is gone (nothing at its
+path, or another source key) a save, quick or consolidated, drops the entry
+from the list, and a quick restore does the same with the description it
+reads, whose probe does not refuse it. Its delta stays in the machine
+directory. An attached disk whose file is gone still fails the probe.
 
 ### 3.7 The browser: OPFS
 

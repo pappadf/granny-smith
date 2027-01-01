@@ -275,7 +275,7 @@ static void setup(void) {
     line_connect(scsi_53c96_irq_line(chip), irq_cb, NULL, NULL);
     irq_level = line_get(scsi_53c96_irq_line(chip)); // the receiver's copy, taken at connect
     scsi_53c96_attach_bus(chip, (struct scsi *)&mb);
-    wr(R_COMMAND, 0x00); // NOP: the chip is locked after reset until one is written
+    wr(R_COMMAND, 0x00); // NOP: as the manual asks after a reset
 }
 static void teardown(void) {
     scsi_53c96_delete(chip);
@@ -832,17 +832,16 @@ TEST(short_read_tail_drained_through_the_fifo_register) {
     check_short_read_tail(true);
 }
 
-// After a hard reset or Reset Chip the chip executes nothing until a NOP is
-// written; the reset clears Config 1's mode bits but keeps its bus ID.
-TEST(reset_chip_locks_until_nop) {
+// Reset Chip clears Config 1's mode bits but keeps its bus ID, and the chip
+// takes the next command with no NOP between: Open Firmware 1.0.5 writes
+// Reset Chip, Flush FIFO, Select.
+TEST(reset_chip_then_select_without_nop) {
     setup();
     wr(0x8, 0x47); // Config 1: bus ID 7, parity
     wr(R_COMMAND, 0x02); // Reset Chip
     ASSERT_EQ_INT(0x07, rd(0x8)); // My Bus ID kept, parity bit cleared
     wr(R_STATUS, 0);
-    wr(R_COMMAND, 0x42); // a select, while locked
-    ASSERT_EQ_INT(MB_free, mb.phase); // ...not executed
-    wr(R_COMMAND, 0x00); // NOP unlocks
+    wr(R_COMMAND, 0x01); // Flush FIFO
     wr(R_COMMAND, 0x42);
     ASSERT_EQ_INT(MB_command, mb.phase);
     teardown();
@@ -891,7 +890,7 @@ int main(void) {
     RUN(short_transfer_ignores_a_pump_that_stopped_on_its_own);
     RUN(status_reflects_live_phase);
     RUN(flush_preserves_paused_select);
-    RUN(reset_chip_locks_until_nop);
+    RUN(reset_chip_then_select_without_nop);
     RUN(terminal_count_leads_the_drain_cpu);
     RUN(terminal_count_leads_the_drain_bus_master);
     RUN(terminal_count_set_at_once_for_a_fifo_sized_read);

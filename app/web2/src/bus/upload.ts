@@ -949,10 +949,19 @@ async function probeArchive(
     if (parts.length) break;
   }
   // Nothing found: because a member cannot be read, in a damaged archive?
-  if (!parts.length)
-    for (const inner of members)
-      if (!(await xferRead(inner, 0, 1).catch(() => null))) return DAMAGED;
+  if (!parts.length) for (const inner of members) if (!(await memberReads(inner))) return DAMAGED;
   return joinParts(parts);
+}
+
+// Whether an archive's member decodes to its end: reading its last byte makes
+// the core decode all before it, and check it.
+async function memberReads(path: string): Promise<boolean> {
+  const size = await gsEval('files.path_size', [path]);
+  if (typeof size !== 'number') return false;
+  return xferRead(path, Math.max(0, size - 1), 1).then(
+    () => true,
+    () => false,
+  );
 }
 
 const DAMAGED: FileOutcome = {

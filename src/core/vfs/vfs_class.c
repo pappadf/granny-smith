@@ -27,7 +27,7 @@
 #include "image_vfs.h"
 #include "image_volume.h"
 #include "image_wrap.h"
-#include "media.h" // system_find_media
+#include "media.h" // system_find_media, ejected_moved
 #include "object.h"
 #include "object_order.h"
 #include "out.h"
@@ -325,9 +325,16 @@ static int work_export_raw(io_leaf_t *j) {
     return vfs_export_raw_image(j->a, j->b, j->err, sizeof j->err);
 }
 
-// The answer of a leaf whose method returns nothing (files.rm, files.mv).
+// The answer of a leaf whose method returns nothing (files.rm).
 static value_t answer_none(io_leaf_t *j) {
     (void)j;
+    return val_none();
+}
+
+// files.mv's answer, on the emulator thread once the move is done: a disk the
+// machine ejected follows its file.
+static value_t answer_mv(io_leaf_t *j) {
+    ejected_moved(j->a, j->b);
     return val_none();
 }
 
@@ -660,7 +667,7 @@ static DEF_METHOD(files_method_mv) {
     if (!j)
         return val_err("files.mv: out of memory");
     j->work = work_mv;
-    j->answer = answer_none;
+    j->answer = answer_mv;
     return io_leaf_dispatch(j);
 }
 
@@ -1046,20 +1053,18 @@ static int work_xfer_write(io_leaf_t *j) {
 
 static int work_xfer_read(io_leaf_t *j) {
     xfer_job_t *x = (xfer_job_t *)j->ud;
-    FILE *f = fopen(j->a, "rb");
-    if (!f) {
-        int e = errno ? errno : EIO;
-        snprintf(j->err, sizeof j->err, "cannot open '%s': %s", j->a, strerror(e));
-        return -e;
+    vfs_file_t *f = NULL;
+    const vfs_backend_t *be = NULL;
+    // Through the VFS: the path may be a member of an archive or an image
+    int rc = vfs_open(j->a, &f, &be);
+    if (rc < 0) {
+        snprintf(j->err, sizeof j->err, "cannot open '%s': %s", j->a, strerror(-rc));
+        return rc;
     }
     x->got = 0;
-    bool ok = fseeko(f, (off_t)x->offset, SEEK_SET) == 0;
-    if (ok) {
-        x->got = fread(files_xfer_window(), 1, (size_t)x->len, f);
-        ok = !ferror(f);
-    }
-    fclose(f);
-    if (!ok) {
+    rc = be->read(f, x->offset, files_xfer_window(), (size_t)x->len, &x->got);
+    be->close(f);
+    if (rc < 0) {
         // A failed read is an error, not the end of the file: a download
         // must not end short and look whole.
         snprintf(j->err, sizeof j->err, "read of '%s' at %llu failed", j->a, (unsigned long long)x->offset);

@@ -986,7 +986,8 @@ image_t *image_resume_with_geometry(const char *base_path, const char *instance_
     return image_open_path(base_path, geom, OPEN_RESUME, instance_path);
 }
 
-image_t *image_create_blank(uint64_t block_count, image_geometry_t geom, const char *delta_dir, const char *instance) {
+image_t *image_create_blank(uint64_t block_count, image_geometry_t geom, const char *delta_dir, const char *instance,
+                            bool resume) {
     uint32_t block_size = STORAGE_BLOCK_SIZE + geom.tag_bytes;
     if (block_count == 0)
         return NULL;
@@ -1034,6 +1035,7 @@ image_t *image_create_blank(uint64_t block_count, image_geometry_t geom, const c
     config.journal_path = image->journal_path;
     config.block_count = block_count;
     config.block_size = block_size;
+    config.resume = resume;
     config.transient = image->scratch_instance;
     status_t err = storage_new(&config, &image->storage);
     if (err != STATUS_OK) {
@@ -1907,6 +1909,7 @@ bool image_medium_of(const image_t *image, image_medium_t *out) {
     // the whole disk.
     out->key = dup_or_null(image->source_key, &ok);
     out->whole = image->whole_in_delta;
+    out->base_crc = image->base_crc;
     out->kind = (uint8_t)image->kind;
     out->writable = image->writable;
     // The geometry: the storage's own (a wrapper's prefix is not stored), so
