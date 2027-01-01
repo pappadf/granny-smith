@@ -7,13 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-- **Floppies with the same name and size** — inserting a different disk under the name of an ejected one opens the new disk as it is, where the two could be mixed. An ejected floppy's writes now survive its file being moved, renamed or deleted.
-- **Rhapsody DR2 on the 8500** — the installer's restart finds the CD, where the screen stayed black.
-- **Archives without a disk or ROM** — a good zip is no longer reported as damaged.
-- **Firefox shows the Mac's screen** — it stayed black while the Mac ran.
-- **WebKit on Linux** — the start-up check no longer takes WebGL away from the emulator. Starting there still needs WebKit features that Linux browsers leave switched off.
-
 ## [v0.11.0] — 2027-01-01
 
 ### Added
@@ -49,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Disk corruption in Faster on 68K Macs** — SCSI writes could lose bytes (Finder error 41, A/UX hangs, a blinking "?" after a restart).
 - **Saving is crash-safe** — a crash, power cut or full storage during an automatic save no longer costs the disks or the Resume; pausing or switching off the Mac saves too, and large saved states load in seconds.
 - **Damaged disk images start, or say why they cannot** — missing boot blocks, drivers or partition maps are repaired in memory; the image file is never changed.
+- **Firefox shows the Mac's screen** — it stayed black while the Mac ran.
+- **Ejected floppies** keep what the Mac wrote to them when their file is moved, renamed or deleted.
 - **Two tabs** no longer crash on Resume, delete each other's autosave, or change images the other is using.
 - **Restart** works on the Plus and with Mac OS on the G3; the Lisa Office System installer's **Start Up** restarts the Lisa.
 - **MacWorks XL 3.0 starts from a ProFile hard disk too** — it stopped with error 23; starting from floppies already worked.
