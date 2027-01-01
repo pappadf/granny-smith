@@ -104,7 +104,7 @@ For build, test, and contribution instructions, see [CONTRIBUTING.md](CONTRIBUTI
 ## Known Limitations
 
 - **Safari** - starts and runs (v0.9.0 fixed startup on static hosts and mouse grabbing), but known rendering and audio issues remain
-- **Firefox** - works partially; some compatibility problems remain
+- **Firefox** - works, but is tested less than the Chromium-based browsers
 - **Ethernet** - the AV machines' built-in Ethernet (MACE) carries EtherTalk to the emulated AppleTalk network (choose "EtherTalk Built In" in the Network control panel); the Quadras' SONIC, the PCI Power Macs' MACE and the beige G3's BMAC are modeled at the register level but have no cable; nothing is bridged to a host network, and everywhere else networking is AppleTalk over LocalTalk (serial)
 - **Sound input** - modeled on the AV machines (Singer): the browser microphone reaches the guest's Sound control panel and PlainTalk speech recognition. The PDM and TNT machines' AWACS plays sound but its input is not modeled, and the Quadras' EASC runs as an ASC-compatible core
 

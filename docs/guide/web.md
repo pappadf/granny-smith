@@ -246,17 +246,18 @@ Entry point: [`app/web2/src/main.ts`](../../app/web2/src/main.ts).
    - Auto-pick panel orientation from viewport size if no persisted
      value.
 2. **Graphics check.** [`lib/gpuDiagnostics.ts`](../../app/web2/src/lib/gpuDiagnostics.ts)
-   checks each link the renderer needs, in order: WebGL at all, WebGL 2 on
-   an off-DOM canvas, OffscreenCanvas transfer, and WebGL 2 on an
-   OffscreenCanvas inside a worker
-   ([`lib/gpuProbe.worker.ts`](../../app/web2/src/lib/gpuProbe.worker.ts)),
-   as the emulator renders. Getting a context is not enough: each context
+   asks a worker first
+   ([`lib/gpuProbe.worker.ts`](../../app/web2/src/lib/gpuProbe.worker.ts))
+   for WebGL 2 on an OffscreenCanvas, as the emulator renders. Getting a context is not enough: each context
    is probed ([`lib/gpuProbe.ts`](../../app/web2/src/lib/gpuProbe.ts)) for
    being lost already and for drawing a known colour that reads back
    right, because a browser whose GPU process is stuck (seen in Safari,
    cleared only by a browser restart) hands out contexts that are lost from
-   the start or draw nothing. On a failure the app renders a full-page
-   error via [`lib/webglErrorPage.ts`](../../app/web2/src/lib/webglErrorPage.ts)
+   the start or draw nothing. If the worker draws, the page opens no WebGL
+   context of its own: in WebKitGTK that would take WebGL away from every
+   worker after it. If not, the page checks WebGL, WebGL 2 and
+   OffscreenCanvas itself to name what is missing. On a failure the app
+   renders a full-page error via [`lib/webglErrorPage.ts`](../../app/web2/src/lib/webglErrorPage.ts)
    that names the failure (`data-failure`) and lists what to try, usually
    quitting and restarting the browser, and does **not** mount Svelte. The
    error page is vanilla DOM so it survives a degraded framework runtime.

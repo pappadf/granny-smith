@@ -57,7 +57,7 @@ const TEXT: Record<GraphicsFailure, FailureText> = {
   'worker-no-webgl2': {
     headline: 'WebGL 2 is unavailable in background workers',
     blurb:
-      'The emulator draws its screen from a background worker (WebGL 2 on an OffscreenCanvas). This browser offers WebGL 2 to the page but refused it to a worker. If the emulator worked in this browser before, its graphics process is stuck; otherwise the browser is too old.',
+      'The emulator draws its screen from a background worker (WebGL 2 on an OffscreenCanvas). This browser offers WebGL 2 to the page but refused it to a worker. If the emulator worked in this browser before, its graphics process is stuck; otherwise the browser is too old, or has this feature switched off.',
     steps: [RESTART, UPDATE],
   },
   'worker-context-lost': {

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Firefox shows the Mac's screen** — it stayed black while the Mac ran.
+- **WebKit on Linux** — the start-up check no longer takes WebGL away from the emulator. Starting there still needs WebKit features that Linux browsers leave switched off.
 
 ## [v0.11.0] — 2027-01-01
 
