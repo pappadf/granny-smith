@@ -276,6 +276,20 @@ describe('bus/media: one attach helper over the core verbs', () => {
     expect(await noDriveFor('rom', '/x.rom')).toBeNull();
   });
 
+  // A partitioned hard disk also "fits" a CD-ROM drive: the advice leads with
+  // the Hard Disk section, and speaks of the CD-ROM one only for a CD image.
+  it('sends a hard disk that finds no free place to Images › Hard Disk', async () => {
+    plus();
+    const advice = 'not stored. Add it in Images › Hard Disk to use it in New Machine';
+    expect((await noDriveFor('hd', '/x.img'))?.endsWith(advice)).toBe(true);
+    bridge.reply('find', findReply({ scsi_device: ['machine.scsi.device[3]'] }));
+    bridge.reply('machine.scsi.device[3].type', 'cd');
+    bridge.reply('files.identify', { opens: true, fits: ['hd', 'cd'] });
+    expect(await noDriveFor('hd', '/x.img')).toContain(
+      `${advice}. If it is a CD image, add it in Images › CD-ROM`,
+    );
+  });
+
   // The running machine's ROM file (machine.config's root params).
   it("finds the running machine's ROM under a path", async () => {
     bridge.reply('machine.config', {
