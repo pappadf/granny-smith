@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **Floppies with the same name and size** — inserting a different disk under the name of an ejected one opens the new disk as it is, where the two could be mixed. An ejected floppy's writes now survive its file being moved, renamed or deleted.
+- **Rhapsody DR2 on the 8500** — the installer's restart finds the CD, where the screen stayed black.
+- **Archives without a disk or ROM** — a good zip is no longer reported as damaged.
 - **Firefox shows the Mac's screen** — it stayed black while the Mac ran.
 - **WebKit on Linux** — the start-up check no longer takes WebGL away from the emulator. Starting there still needs WebKit features that Linux browsers leave switched off.
 

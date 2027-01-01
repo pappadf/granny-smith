@@ -10,11 +10,13 @@
 
 #include "checkpoint.h"
 #include "checkpoint_machine.h"
+#include "codec.h"
 #include "common.h"
 #include "drive_catalog.h"
 #include "floppy.h"
 #include "image.h"
 #include "image_class.h"
+#include "image_internal.h"
 #include "image_kind.h"
 #include "image_moof.h"
 #include "image_wrap.h"
@@ -543,6 +545,68 @@ void ejected_remove(machine_desc_t *d, int i) {
     l->list.len--;
 }
 
+// A fingerprint of a file's bytes, never 0; 0 when it cannot be read.
+static uint64_t file_fingerprint(const char *path) {
+    source_t *s = source_open_path(path, GS_FORK_DATA, NULL);
+    if (!s)
+        return 0;
+    uint64_t size = source_size(s), crc = codec_crc64(0, &size, sizeof size);
+    uint8_t buf[4096];
+    bool ok = true;
+    for (uint64_t at = 0; ok && at < size; at += sizeof buf) {
+        size_t n = size - at < sizeof buf ? (size_t)(size - at) : sizeof buf;
+        ok = source_read_exact(s, at, buf, n) == 0;
+        if (ok)
+            crc = codec_crc64(crc, buf, n);
+    }
+    source_release(s);
+    crc &= INT64_MAX; // a description's integers are signed
+    return !ok ? 0 : crc ? crc : 1;
+}
+
+// Copy a floppy's every block into its delta, so the disk needs its file no
+// more.  False, the disk as good as before, when a block cannot be read or
+// written.
+static bool make_whole(image_t *img) {
+    uint8_t unit[STORAGE_MAX_BLOCK_SIZE];
+    uint64_t n = disk_size(img) / STORAGE_BLOCK_SIZE;
+    for (uint64_t b = 0; b < n; b++)
+        if (!image_block_in_delta(img, b) && (!disk_read_units(img, b, unit, 1) || !disk_write_units(img, b, unit, 1)))
+            return false;
+    img->whole_in_delta = true;
+    return true;
+}
+
+void ejected_moved(const char *from, const char *to) {
+    config_t *cfg = system_config();
+    machine_desc_t *d = cfg ? cfg->desc : NULL;
+    size_t len = strlen(from);
+    for (int i = d ? ejected_count(d) - 1 : -1; i >= 0; i--) {
+        image_medium_t e;
+        char path[CHECKPOINT_MAX_PATH];
+        // The file itself, or one in the directory that moved
+        bool hit = ejected_get(d, i, &e) && e.name && e.key && strncmp(e.name, from, len) == 0 &&
+                   (e.name[len] == '\0' || e.name[len] == '/') &&
+                   snprintf(path, sizeof path, "%s%s", to, e.name + len) < (int)sizeof path;
+        // Another disk stored under its name since is not the one to follow
+        hit = hit && (!e.base_crc || file_fingerprint(path) == e.base_crc);
+        source_t *s = hit ? source_open_path(path, GS_FORK_DATA, NULL) : NULL;
+        char *name = s ? strdup(path) : NULL, *key = s ? strdup(source_key(s)) : NULL;
+        source_release(s);
+        if (name && key) {
+            free(e.name);
+            free(e.key);
+            e.name = name;
+            e.key = key;
+            ejected_set(d, i, &e);
+        } else {
+            free(name);
+            free(key);
+        }
+        image_medium_clear(&e);
+    }
+}
+
 void ejected_release(config_t *cfg, image_t *image) {
     if (!image)
         return;
@@ -558,6 +622,12 @@ void ejected_release(config_t *cfg, image_t *image) {
         image_close(image);
         return;
     }
+    // A floppy's file is the user's again once it is out: to delete, rename or
+    // replace.  So the disk is kept whole.  A bit-level capture (MOOF) cannot
+    // be: its tracks are read from the file wherever the delta holds nothing.
+    if (cfg && image_is_writable(image) && image_get_kind(image) == IMAGE_KIND_FLOPPY && image->source_key &&
+        !image_capture(image) && !make_whole(image))
+        LOG(1, "'%s' could not be copied whole at its eject; it still needs its file", image->filename);
     image_medium_t m;
     // Only a disk an insert can match again is kept: one with a base (its
     // source key) and a delta that holds something (a writable blank, with
@@ -590,6 +660,7 @@ image_t *ejected_open(const machine_desc_t *d, int i) {
 image_t *media_insert_open(config_t *cfg, const char *path, const image_open_opts_t *o, char *err, size_t err_cap) {
     bool fresh = o && o->writable && !(o->instance && *o->instance) && !o->delta_dir;
     machine_desc_t *d = cfg ? cfg->desc : NULL;
+    uint64_t crc = fresh && path && o->kind == IMAGE_KIND_FLOPPY ? file_fingerprint(path) : 0;
     if (fresh && path && ejected_count(d)) {
         source_t *s = source_open_path(path, GS_FORK_DATA, NULL);
         char *key = s ? strdup(source_key(s)) : NULL;
@@ -598,13 +669,20 @@ image_t *media_insert_open(config_t *cfg, const char *path, const image_open_opt
             image_medium_t e;
             if (!ejected_get(d, i, &e))
                 continue;
-            if (e.kind != (uint8_t)o->kind || !e.key || !source_key_same_source(e.key, key)) {
+            // The same file by its key, and by its bytes when both are known: a
+            // different disk under that name opens as it is, and this one stays
+            // listed
+            if (e.kind != (uint8_t)o->kind || !e.key || !source_key_same_source(e.key, key) ||
+                (e.base_crc && crc && e.base_crc != crc)) {
                 image_medium_clear(&e);
                 continue;
             }
             // The disk as it was ejected, under the path it is inserted by
             char *name = e.name;
             e.name = (char *)path;
+            // Its file is there and proven: an ordinary disk over it again
+            if (e.base_crc && e.base_crc == crc)
+                e.whole = false;
             char why[256];
             image_t *img = image_medium_open(&e, IMAGE_MEDIUM_RESUME, NULL, NULL, why, sizeof why);
             if (!img) {
@@ -624,7 +702,10 @@ image_t *media_insert_open(config_t *cfg, const char *path, const image_open_opt
         }
         free(key);
     }
-    return image_open_kind(path, o, err, err_cap);
+    image_t *img = image_open_kind(path, o, err, err_cap);
+    if (img)
+        img->base_crc = crc;
+    return img;
 }
 
 // ============================================================================

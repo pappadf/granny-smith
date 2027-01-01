@@ -37,6 +37,7 @@ const PLUS_ROM = path.resolve(__dirname, '../../data/roms/plus-v3-4d1f8172.rom')
 const SE30_ROM = path.resolve(__dirname, '../../data/roms/iix-iicx-se30-97221136.rom');
 const SE30_VROM = path.resolve(__dirname, '../../data/roms/builtin-se30-video-4f71ff1a.vrom');
 const SYSTEM_605 = path.resolve(__dirname, '../../data/systems/System_6_0_5.dsk');
+const SYSTEM_OTHER = path.resolve(__dirname, '../../data/systems/System_6_0_3.dsk');
 
 // Open the New Machine dialog, pick a model, and start it.
 async function startMachine(page: Page, modelId: string): Promise<void> {
@@ -180,13 +181,14 @@ test.describe('checkpoint save → reload → resume', () => {
     expect(await gsEvalInPage(page, 'machine.floppy.drive[0].image.source')).toBe('/opfs/images/fd/System_6_0_5.dsk');
   });
 
-  test('deleting the file of an ejected floppy costs neither the saves nor Resume', async ({
+  test('an ejected floppy outlives its file, and another disk under its name is not mixed with it', async ({
     page,
   }) => {
     // The guest's writes to an ejected floppy are kept with the machine; its
     // file in Images is the user's again.
     test.setTimeout(240_000);
     const FLOPPY = '/opfs/images/fd/System_6_0_5.dsk';
+    const OTHER = '/opfs/images/fd/other.dsk';
     const ejected = async () =>
       ((await gsEvalInPage(page, 'machine.ejected')) as { source: string }[]).map((e) => e.source);
     const resume = async () => {
@@ -199,6 +201,7 @@ test.describe('checkpoint save → reload → resume', () => {
     };
     await gotoWeb2(page);
     await stageOpfsFile(page, FLOPPY, SYSTEM_605);
+    await stageOpfsFile(page, OTHER, SYSTEM_OTHER);
     await uploadRomViaWelcome(page, PLUS_ROM);
     await startMachine(page, 'plus');
     await gsCallInPage(page, 'machine.floppy.drive[0].insert', { path: FLOPPY, writable: true });
@@ -220,11 +223,21 @@ test.describe('checkpoint save → reload → resume', () => {
     await resume();
     expect(await ejected()).toEqual([FLOPPY]);
 
-    // The file goes: Resume and the saves work, without the disk
+    // The file goes: Resume and the saves work, and the disk is still there
     await gsCallInPage(page, 'files.rm', [FLOPPY]);
     await resume();
     expect(await gsEvalInPage(page, 'checkpoint.snapshot', ['after'])).toBe(true);
-    expect(await ejected()).toEqual([]);
+    expect(await ejected()).toEqual([FLOPPY]);
+
+    // Another disk of the same size under its name opens as it is (in the
+    // browser a file's key is its path and size alone); the Mac stands still,
+    // so it writes nothing to either
+    await gsCallInPage(page, 'machine.scheduler.stop');
+    await gsCallInPage(page, 'files.mv', [OTHER, FLOPPY]);
+    await gsCallInPage(page, 'machine.floppy.drive[0].insert', { path: FLOPPY, writable: true });
+    await gsCallInPage(page, 'machine.floppy.drive[0].image.export', ['/opfs/upload/out.img']);
+    expect(await gsEvalInPage(page, 'files.path_compare', ['/opfs/upload/out.img', FLOPPY])).toBe(-1);
+    expect(await ejected()).toEqual([FLOPPY]);
   });
 
   test('Start fresh discards the checkpoint and a second reload does not re-prompt', async ({

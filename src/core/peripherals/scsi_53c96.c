@@ -122,10 +122,6 @@ struct scsi_53c96 {
     uint32_t xfer_residual; // bytes held back in the FIFO at INT time (odd = 1)
     uint8_t xfer_int_done; // completion INT already posted for this transfer
     uint8_t msg_skip; // ATN message bytes of a DMA select still to come through the aperture
-    // Locked after a hard reset or Reset Chip until a NOP is written: the
-    // reset command still sits at the top of the command FIFO (ch. 2, "Chip
-    // Reset"), and other commands are not executed
-    bool locked;
 
     // ---- not saved: construction parameters and wiring ----
     struct scheduler *sched;
@@ -357,7 +353,10 @@ static uint8_t fifo_pop(scsi_53c96_t *c) {
 // (bits 2-0) "is not changed by any reset" (Config 1 register description,
 // data manual p. 33); the clock conversion factor returns to 2, the
 // synchronous period to 5; time-out, transfer count and destination ID
-// survive.  The chip then stays locked until a NOP is written.
+// survive.  The manual has the chip stay locked until a NOP is written; the
+// model takes the next command whatever it is, because the Power Macintosh
+// 8500's Open Firmware 1.0.5 writes none (Reset Chip, Flush FIFO, Select) and
+// starts from a disc on this chip.
 static void chip_reset(scsi_53c96_t *c) {
     fifo_flush(c);
     c->status = 0;
@@ -369,7 +368,6 @@ static void chip_reset(scsi_53c96_t *c) {
     c->config2 = 0;
     c->config3 = 0;
     c->clock_conv = 2; // reset value of the clock conversion factor
-    c->locked = true; // until a NOP
     c->sel_enabled = false;
     c->xfer_mode = XFER_IDLE;
     if (c->bus)
@@ -405,16 +403,8 @@ static void execute_command(scsi_53c96_t *c, uint8_t cmd) {
         }
     }
 
-    // After a reset the chip executes nothing but a NOP (which unlocks it) and
-    // another Reset Chip
-    if (c->locked && code != 0x00 && code != 0x02) {
-        LOG_OBJ(scsi_bus_controller_object(c->bus), 1, "53C96 command $%02X ignored: chip locked until a NOP", cmd);
-        return;
-    }
-
     switch (code) {
     case 0x00: // NOP
-        c->locked = false;
         if (dma) {
             c->xfer_counter = c->xfer_count; // DMA NOP loads the counter
             c->status &= (uint8_t)~ST_TC; // loading clears terminal count

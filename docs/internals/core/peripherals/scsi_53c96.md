@@ -45,8 +45,10 @@ the board bus-masters — come from the board as parameters and a sink.
 - Reset Chip (and the hardware reset) follows the manual's reset table:
   Config 1's mode bits and Config 2 and 3 clear (Config 1's bus ID, bits
   2–0, survives every reset), the clock conversion factor returns to
-  2, the synchronous period to 5, and the chip stays **locked until a NOP**
-  is written — any other command is ignored (and logged) until then.
+  2, the synchronous period to 5.  The manual's lock until a NOP is
+  written is **not modelled**: the 8500's Open Firmware 1.0.5 writes Reset
+  Chip, Flush FIFO and a select with no NOP, and starts from a disc on
+  this chip, so the next command is taken whatever it is.
 - During a DMA read the transfer counter is the chip's SCSI-side count:
   in asynchronous initiator data-in it decrements as each byte comes off
   the bus into the FIFO, not as the byte leaves it, so the chip runs up
@@ -179,7 +181,7 @@ itself alone.
 ## 6. Testing
 
 - `tests/unit/suites/scsi96` drives the chip against the shared bus: the
-  reset values and the NOP lock, select timeout, READ(6) in single, multi
+  reset values, a select after Reset Chip with no NOP, select timeout, READ(6) in single, multi
   and partial blocks, the FIFO residual, the DMA preload, the short-transfer
   rule, terminal count, and short-read tails through the aperture and the
   FIFO register.

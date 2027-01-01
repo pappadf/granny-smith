@@ -191,7 +191,7 @@ image_t *image_open_kind(const char *path, const image_open_opts_t *o, char *err
 }
 
 image_t *image_create_blank_kind(image_kind_t kind, uint64_t blocks, const char *instance) {
-    image_t *img = image_create_blank(blocks, kind_desc(kind)->geom, image_delta_dir(NULL), instance);
+    image_t *img = image_create_blank(blocks, kind_desc(kind)->geom, image_delta_dir(NULL), instance, false);
     if (img)
         img->kind = kind;
     return img;
@@ -200,10 +200,12 @@ image_t *image_create_blank_kind(image_kind_t kind, uint64_t blocks, const char 
 // === A medium from its parameters ==========================================
 
 // An image with no base, of the medium's geometry: over its existing
-// `instance`, or a fresh one in `delta_dir`.  It keeps the medium's name as
+// `instance` (`resume`: where it was cleanly closed, else at its last
+// commit), or a fresh one in `delta_dir`.  It keeps the medium's name as
 // a hint (what it is shown as) and whether it is writable.
-static image_t *blank_of(const image_medium_t *m, const char *instance, const char *delta_dir) {
-    image_t *img = image_create_blank(m->sectors, (image_geometry_t){.tag_bytes = m->tag_bytes}, delta_dir, instance);
+static image_t *blank_of(const image_medium_t *m, const char *instance, const char *delta_dir, bool resume) {
+    image_t *img =
+        image_create_blank(m->sectors, (image_geometry_t){.tag_bytes = m->tag_bytes}, delta_dir, instance, resume);
     if (!img)
         return NULL;
     img->units_in_file = m->units_in_file;
@@ -278,7 +280,7 @@ image_t *image_medium_open(const image_medium_t *m, image_medium_how_t how, cons
                 *from_base = true;
         }
         if (!img)
-            img = blank_of(m, NULL, delta_dir);
+            img = blank_of(m, NULL, delta_dir, false);
         if (!img) {
             set_err(err, err_cap, "cannot build %s again", what);
             return NULL;
@@ -301,7 +303,7 @@ image_t *image_medium_open(const image_medium_t *m, image_medium_how_t how, cons
             return NULL;
         }
     } else if (m->instance && *m->instance) {
-        img = blank_of(m, m->instance, NULL);
+        img = blank_of(m, m->instance, NULL, how == IMAGE_MEDIUM_RESUME);
         if (!img) {
             set_err(err, err_cap, "cannot open the delta of %s again", what);
             return NULL;
@@ -336,6 +338,7 @@ image_t *image_medium_open(const image_medium_t *m, image_medium_how_t how, cons
     }
     img->kind = (image_kind_t)m->kind;
     img->laid_format = m->laid_format;
+    img->base_crc = m->base_crc;
     // The wrapper again, from what the attach found: the disk is not read.
     if (m->wrap.kind != IMAGE_WRAP_NONE && image_wrap_apply(img, &m->wrap) != 0) {
         set_err(err, err_cap, "cannot wrap %s again", what);
@@ -350,7 +353,8 @@ image_t *image_medium_open(const image_medium_t *m, image_medium_how_t how, cons
 // The map a description holds for an image (its entry's parameters) and for
 // an ejected medium: source, key, whole, kind, writable, sectors, tag_bytes,
 // units_in_file, wrap {kind, base, volume_blocks, entry}, instance,
-// generation, capture_crc, laid_format (absent: -1).  An absent string is "".
+// generation, capture_crc, base_crc (absent: 0), laid_format (absent: -1).
+// An absent string is "".
 
 #define MEDIUM_STRING_MAX CHECKPOINT_MAX_PATH
 
@@ -383,6 +387,7 @@ value_t image_medium_value(const image_medium_t *m) {
     val_map_put(b, "source", str_or_empty(m->name));
     val_map_put(b, "key", str_or_empty(m->key));
     val_map_put(b, "whole", val_bool(m->whole));
+    val_map_put(b, "base_crc", val_int((int64_t)m->base_crc));
     val_map_put(b, "kind", val_str(image_kind_name((image_kind_t)m->kind)));
     val_map_put(b, "writable", val_bool(m->writable));
     val_map_put(b, "sectors", val_int((int64_t)m->sectors));
@@ -499,6 +504,12 @@ bool image_medium_from_value(const value_t *v, image_medium_t *m) {
     m->wrap.kind = (uint8_t)wk;
     m->wrap.base = (uint64_t)wbase;
     m->wrap.volume_blocks = (uint64_t)wblocks;
+    int64_t base_crc = 0;
+    if (value_map_get(v, "base_crc") && !medium_int(v, "base_crc", 0, INT64_MAX, &base_crc)) {
+        image_medium_clear(m);
+        return false;
+    }
+    m->base_crc = (uint64_t)base_crc;
     // The format a drive laid down: absent from a medium that never had one
     int64_t laid = -1;
     if (value_map_get(v, "laid_format") && !medium_int(v, "laid_format", -1, 255, &laid)) {
