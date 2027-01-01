@@ -32,12 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Period-correct Apple CD-ROM drives per model.
 
 ### Changed
-- **Checkpoints and saved states from earlier versions cannot be loaded** — start the machine again from its disks. Stored ROMs and images are kept.
+- **Checkpoints and saved states from earlier versions cannot be loaded** — start the machine again from its disks. Stored ROMs and images are kept, but what the Mac wrote to its disks is only in the automatic save of 0.10.1, and starting any Mac in 0.11.0 overwrites that save. To keep those changes, first resume the Mac in [v0.10.1](https://pappadf.github.io/gs-pages/v0.10.1/) and copy the files out through the Shared folder.
 - **The old shell script language and `.script` files are gone** (no compatibility) — `scripts/script-to-lua.py` converts them. Command lines such as `ls /tmp` work as before.
 - **One tree of objects per machine** — some paths changed, and `storage=` and `startup=` in links now name a drive by its path (`machine.scsi.bus.device[0]:hd`); links in the old form stop with a message.
 - PCI display cards take their monitor from the machine's display setting; the `monitor=` card option is gone. NuBus slots on the 7100, 8100 and 9150 are numbered as Apple labels them.
 - **Performance** — a faster 68K core, and floating point in the PowerPC JIT; compressed images decode up to 4× faster, and large file copies in the browser take a fraction of the time. Breakpoints and logpoints no longer slow the machine down.
-- **Each monitor has its own colour response**, the same on every Mac and card; on many Macs the 16" and 21" now show bluish grays until "Page-White Gamma" is chosen, as Apple's software sets them up.
+- **Each monitor has its own colour response**, the same on every Mac and card at up to 256 colours (most show Thousands and Millions without it); on many Macs the 16" and 21" now show bluish grays until "Page-White Gamma" is chosen, as Apple's software sets them up.
 - New Machine groups models by family, lists a card once per video ROM (real or generic), and opens on the 7500 for the ROM it shares with the 8500 and 9500.
 - The AppleTalk ImageWriter II is always in the Chooser, beside a serial ImageWriter, instead of one or the other.
 - Loading a checkpoint over a running Mac asks first; **Save to computer…** on a disk in use includes what the Mac wrote to it.
@@ -49,7 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Two tabs** no longer crash on Resume, delete each other's autosave, or change images the other is using.
 - **Restart** works on the Plus and with Mac OS on the G3; the Lisa Office System installer's **Start Up** restarts the Lisa.
 - **MacWorks XL 3.0 starts from a ProFile hard disk too** — it stopped with error 23; starting from floppies already worked.
-- **Display cards** — the 24AC and 8•24 GC with 32-bit addressing, at Thousands and Millions, and after a restart; the 12" and 16" monitors on the Quadra 700, 900 and 950; Thousands on the PCI Power Macs' built-in video.
+- **Display cards** — the 24AC and 8•24 GC with 32-bit addressing, at Thousands and Millions, and after a restart; the 12" monitor on the Quadra 700, 900 and 950, and the 16" on the 700 and 900; Thousands on the PCI Power Macs' built-in video.
 - **Power Macintosh** — sound on the G3, serial ports under Mac OS 8.1, Mac OS 9 from an ATA disk on the G3, and mouse movement during file copies on the 6100, 7100 and 8100.
 - **AV Quadras** — the date, the whole boot chime, and speech recognition's loudness; a notice when the camera or microphone goes away.
 - **Sharing and printing** — folders and copies on the Shared folder from System 7, AppleTalk speed, and LaserWriter printing from Mac OS 9 on the G3 and from System 3.2.
