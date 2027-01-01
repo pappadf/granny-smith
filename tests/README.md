@@ -27,6 +27,7 @@ tests/
 └── e2e/                            # Browser Playwright tests (tests/e2e/README.md)
     ├── playwright.web2.config.ts  #   Main config (testDir → web2-specs/)
     ├── playwright.prod-smoke.config.ts # Production-bundle boot smoke
+    ├── playwright.firefox.config.ts      # screen-shows.spec.ts in Firefox
     ├── playwright.webkit-local.config.ts # upload.spec.ts on WebKit (macOS)
     ├── playwright.gallery.config.ts # Component-gallery screenshots
     ├── web2-specs/                #   Functional suite (checkpoint, drop, url-boot, …)

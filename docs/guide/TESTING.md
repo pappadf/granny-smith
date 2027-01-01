@@ -439,8 +439,10 @@ one shared helper is `tests/e2e/helpers/web2-fs.ts`. See
 `tests/e2e/web2-specs/` with what it tests; the Hygiene workflow
 (`scripts/check-doc-inventories.py`) fails if a spec is missing from it.
 
-Two more configs run separately: `ui-prod-smoke/` (production-bundle boot
-smoke, no data) and `playwright.webkit-local.config.ts`, which runs
+Three more configs run separately: `ui-prod-smoke/` (production-bundle boot
+smoke, no data), `playwright.firefox.config.ts`, which runs
+`web2-specs/screen-shows.spec.ts` in Firefox (headed: headless Firefox has no
+WebGL without a GPU), and `playwright.webkit-local.config.ts`, which runs
 `web2-specs/upload.spec.ts` on WebKit (macOS only: Linux WebKitGTK has no
 OPFS).
 

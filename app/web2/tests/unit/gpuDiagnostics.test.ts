@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { probeGlContext } from '@/lib/gpuProbe';
-import { rendererFailure } from '@/lib/gpuDiagnostics';
+import { diagnoseGraphics, rendererFailure } from '@/lib/gpuDiagnostics';
 import { renderWebGLErrorPage } from '@/lib/webglErrorPage';
 import { dispatchCoreEvent, onRendererFailure } from '@/bus/emulator';
 import { EVT_STATE } from '@/bus/mailbox';
@@ -106,6 +106,45 @@ describe('probeGlContext', () => {
     const r = probeGlContext(fakeGl({ pixel: [0, 0, 0, 255] }));
     expect(!r.ok && r.reason).toBe('broken');
     expect(!r.ok && r.detail).toMatch(/0,0,0/);
+  });
+});
+
+// WebKitGTK refuses workers a WebGL context once the page has had one, so
+// the page's own check may run only after the worker's has failed.
+describe('diagnoseGraphics', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  // A browser whose worker probe answers `answer`; returns the page's
+  // getContext, which offers the page no WebGL.
+  function browser(answer: unknown) {
+    vi.stubGlobal('OffscreenCanvas', class {});
+    HTMLCanvasElement.prototype.transferControlToOffscreen ??= () => ({}) as OffscreenCanvas;
+    vi.stubGlobal(
+      'Worker',
+      class {
+        onmessage: ((ev: { data: unknown }) => void) | null = null;
+        constructor() {
+          queueMicrotask(() => this.onmessage?.({ data: answer }));
+        }
+        terminate() {}
+      },
+    );
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    return vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  }
+
+  it('opens no context on the page when the worker draws', async () => {
+    const getContext = browser({ ok: true, renderer: 'Fake GPU' });
+    expect(await diagnoseGraphics()).toEqual({ ok: true, renderer: 'Fake GPU' });
+    expect(getContext).not.toHaveBeenCalled();
+  });
+
+  it('names the page failure when neither the worker nor the page has WebGL', async () => {
+    browser({ ok: false, reason: 'no-webgl2', detail: 'null' });
+    expect(await diagnoseGraphics()).toMatchObject({ ok: false, failure: 'no-webgl' });
   });
 });
 

@@ -3,17 +3,22 @@
 // failure modes it is in, so the error page can say what to do.
 //
 // The emulator renders with WebGL 2 on an OffscreenCanvas transferred to
-// its worker (src/platform/wasm/em_video.c).  Each step below checks one
-// link of that chain, in order:
+// a thread of its own (src/platform/wasm/em_video.c), so the check asks a
+// worker first, for WebGL 2 on an OffscreenCanvas, alive and drawing.  If
+// that works nothing else is tried.  If not, each link of the chain is
+// checked from the page, to name the one that is missing:
 //
 //   1. a canvas and WebGL at all            (no-canvas / no-webgl / no-webgl2)
 //   2. a WebGL 2 context on the page that is alive and draws
 //                                           (context-lost / gpu-broken)
 //   3. OffscreenCanvas transfer to workers  (no-offscreencanvas)
-//   4. WebGL 2 on an OffscreenCanvas in a worker, alive and drawing
-//                                           (worker-no-webgl2 /
+//   4. what the worker said                 (worker-no-webgl2 /
 //                                            worker-context-lost /
 //                                            worker-gpu-broken)
+//
+// The page must not open a WebGL context before the worker has answered: in
+// WebKitGTK, once the page has had one, workers are refused theirs
+// (getContext returns null), and the emulator with them.
 //
 // A lost or non-drawing context almost always means the browser's GPU
 // process is stuck, which only quitting and restarting the browser clears
@@ -51,7 +56,7 @@ export type GraphicsDiagnosis =
 // A healthy browser answers in tens of milliseconds.
 const WORKER_PROBE_TIMEOUT_MS = 5000;
 
-// Steps 1 and 2: WebGL 2 on an off-DOM canvas on the page.
+// Links 1 and 2: WebGL 2 on an off-DOM canvas on the page.
 export function diagnosePageWebGL(): GraphicsDiagnosis {
   let canvas: HTMLCanvasElement;
   try {
@@ -97,10 +102,10 @@ export function diagnosePageWebGL(): GraphicsDiagnosis {
   }
 }
 
-// Steps 3 and 4: OffscreenCanvas transfer, and WebGL 2 inside a worker.
-// Resolves ok when the probe cannot run or does not answer in time: the
-// check must never keep a working browser from starting.
-export async function diagnoseWorkerWebGL(): Promise<GraphicsDiagnosis> {
+// Links 3 and 4: OffscreenCanvas transfer, and WebGL 2 inside a worker.
+// Null when the probe cannot run or does not answer in time: the check must
+// never keep a working browser from starting.
+export async function diagnoseWorkerWebGL(): Promise<GraphicsDiagnosis | null> {
   if (
     typeof OffscreenCanvas === 'undefined' ||
     typeof HTMLCanvasElement.prototype.transferControlToOffscreen !== 'function'
@@ -119,7 +124,7 @@ export async function diagnoseWorkerWebGL(): Promise<GraphicsDiagnosis> {
     });
   } catch (e) {
     console.warn('[graphics] the WebGL worker probe could not start; skipped:', e);
-    return { ok: true, renderer: '' };
+    return null;
   }
 
   const answer = await new Promise<WorkerProbeAnswer | null>((resolve) => {
@@ -141,7 +146,8 @@ export async function diagnoseWorkerWebGL(): Promise<GraphicsDiagnosis> {
   });
   worker.terminate();
 
-  if (!answer || answer.ok) return { ok: true, renderer: answer?.renderer ?? '' };
+  if (!answer) return null;
+  if (answer.ok) return { ok: true, renderer: answer.renderer };
   const failure: GraphicsFailure =
     answer.reason === 'no-offscreencanvas'
       ? 'no-offscreencanvas'
@@ -153,11 +159,16 @@ export async function diagnoseWorkerWebGL(): Promise<GraphicsDiagnosis> {
   return { ok: false, failure, detail: withRenderer(answer.detail, answer.renderer) };
 }
 
-// The whole check, page first (cheap, and it names the commonest failures).
+// The whole check: the worker first, and the page only when the worker did
+// not draw.  The page's own failure is the one to name then (without WebGL
+// on the page there is none in a worker either).
 export async function diagnoseGraphics(): Promise<GraphicsDiagnosis> {
-  const page = diagnosePageWebGL();
-  const result = page.ok ? await diagnoseWorkerWebGL() : page;
-  const final = result.ok && page.ok ? { ok: true as const, renderer: page.renderer } : result;
+  const worker = await diagnoseWorkerWebGL();
+  let final = worker;
+  if (!final?.ok) {
+    const page = diagnosePageWebGL();
+    final = page.ok && worker ? worker : page;
+  }
   // For bug reports and automation: what the check saw (window.__gsGraphics).
   exposeDebug('__gsGraphics', final);
   if (!final.ok) console.error(`[graphics] ${final.failure}: ${final.detail}`);
