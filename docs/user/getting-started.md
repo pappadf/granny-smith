@@ -6,8 +6,8 @@ points you at the rest of the documentation.
 ## 1. What you need
 
 1. **A Chromium-based browser** — Google Chrome, Microsoft Edge, Brave and
-   similar. Firefox works too, but is tested less; Safari currently has
-   rendering and audio problems and is not supported. The browser needs WebGL 2 (hardware
+   similar. Firefox and Safari start and run too, but are tested less, and
+   Safari may have sound problems. The browser needs WebGL 2 (hardware
    acceleration turned on) and must allow the site to store data — private
    or incognito windows may refuse it.
 2. **A ROM image** for the machine you want to emulate. The ROM is the
