@@ -19,6 +19,7 @@ focused on the C/WebAssembly sources.
 tests/e2e/
 ├── playwright.web2.config.ts        # Main functional config (testDir → web2-specs/)
 ├── playwright.prod-smoke.config.ts  # Production-bundle boot smoke (ui-prod-smoke/)
+├── playwright.firefox.config.ts     # web2-specs/screen-shows.spec.ts in Firefox (headed)
 ├── playwright.webkit-local.config.ts# web2-specs/upload.spec.ts on WebKit (macOS)
 ├── playwright.gallery.config.ts     # UI gallery screenshots (gallery/), Vite dev server
 ├── package.json                     # Node dependencies (Playwright)
@@ -78,6 +79,7 @@ tests/e2e/
 │   ├── rom-upload-listing.spec.ts       # A Welcome-page ROM upload shows up in an already-open Filesystem tab
 │   ├── scheduler-accelerated.spec.ts    # Accelerated mode: faster CPU, real-time timebase
 │   ├── screen-keys.spec.ts              # While the screen has the keyboard, F5 / Ctrl-D are suppressed; leaving asks
+│   ├── screen-shows.spec.ts             # The Mac's picture reaches the page; also run in Firefox
 │   ├── screen-scroll.spec.ts            # A zoomed screen larger than the display scrolls to every edge
 │   ├── shell-prompt.spec.ts             # Terminal: prompt state, Tab completion, history across reloads, scrollback, paste
 │   ├── system-edit.spec.ts              # SYSTEM tab: edit machine.cpu.d0 (literal / expression / error), echo, Copy path

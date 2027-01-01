@@ -254,7 +254,7 @@ LDFLAGS := $(MODE_CFLAGS) -Wno-pthreads-mem-growth \
            -sALLOW_TABLE_GROWTH \
            -sOFFSCREENCANVAS_SUPPORT \
            -sOFFSCREEN_FRAMEBUFFER \
-           -sOFFSCREENCANVASES_TO_PTHREAD='\#screen' \
+           -sOFFSCREENCANVASES_TO_PTHREAD="''" \
            -s EXPORTED_RUNTIME_METHODS=['FS','stringToUTF8','UTF8ToString','HEAP16','HEAP32','HEAPU8','wasmMemory'] \
            -s EXPORTED_FUNCTIONS="['_main','_get_mailbox','_get_breadcrumbs']" \
            -sINCOMING_MODULE_JS_API=canvas,locateFile,mainScriptUrlOrBlob,onAbort,print,printErr \
@@ -264,6 +264,10 @@ LDFLAGS := $(MODE_CFLAGS) -Wno-pthreads-mem-growth \
            -s USE_WEBGL2=1 \
            $(EXTRA_CFLAGS) $(EXTRA_LDFLAGS)
 
+# OFFSCREENCANVASES_TO_PTHREAD is empty (its default is '#canvas', the
+# module's canvas): the emulator's thread gets no canvas.  em_video_init has
+# the page hand #screen straight to the render thread instead; passed through
+# the emulator's thread, the picture never reaches the page in Firefox.
 # INITIAL_MEMORY: the static data and the 5 MB stack had grown to within
 # 2 KB of wasm-ld's 16 MB default, so any addition failed the link ("initial
 # memory too small"); 32 MB leaves room, and the heap grows past it anyway.

@@ -594,6 +594,22 @@ jobs:
           # shellcheck disable=SC2086 -- one spec path per word
           npx playwright test --config=playwright.web2.config.ts --project=serial --output=test-results/serial $specs
 
+      # The screen in Firefox, on one shard.  Headed on a virtual display:
+      # headless Firefox has no WebGL without a GPU.
+      - name: web2 e2e in Firefox (Playwright)
+        if: always() && matrix.shard == 1 && steps.fetch-data.outputs.has_test_data == 'true' && steps.e2e-parallel.outcome != 'skipped'
+        env:
+          CI: true
+          DISPLAY: ":99"
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          # Firefox refuses a HOME that another user owns (container job)
+          HOME: /root
+        working-directory: tests/e2e
+        run: |
+          npx playwright install --with-deps firefox
+          Xvfb :99 -screen 0 1600x1100x24 &
+          npx playwright test --config=playwright.firefox.config.ts --output=test-results/firefox
+
       # Per-test durations (the github reporter prints none).
       - name: Upload e2e report
         if: always() && steps.fetch-data.outputs.has_test_data == 'true'

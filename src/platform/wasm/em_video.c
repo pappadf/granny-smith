@@ -921,9 +921,11 @@ static void log_refused_formats(void) {
 // ============================================================================
 
 // Start the render thread and hand it the canvas; a second call is a no-op.
-// The canvas goes by its element id ("screen", no '#'): that is the key
-// under which this thread holds it (-sOFFSCREENCANVASES_TO_PTHREAD gave it
-// to the core's thread), and a pthread can pass on only a canvas it holds.
+// The canvas goes by its selector ("#screen"): this thread holds no canvas
+// (the Makefile's empty -sOFFSCREENCANVASES_TO_PTHREAD), so Emscripten has
+// the page create the thread, find the element and transfer it there.  One
+// transfer, never two: a canvas first given to this thread and passed on
+// draws without an error in Firefox, but nothing shows on the page.
 void em_video_init(void) {
     static bool started;
     if (started)
@@ -936,7 +938,7 @@ void em_video_init(void) {
     }
     pthread_attr_t attr;
     pthread_attr_init(&attr);
-    emscripten_pthread_attr_settransferredcanvases(&attr, "screen");
+    emscripten_pthread_attr_settransferredcanvases(&attr, "#screen");
     pthread_t thread;
     int rc = pthread_create(&thread, &attr, render_thread_main, NULL);
     pthread_attr_destroy(&attr);

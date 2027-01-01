@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Firefox shows the Mac's screen** — it stayed black while the Mac ran.
+
 ## [v0.11.0] — 2027-01-01
 
 ### Added

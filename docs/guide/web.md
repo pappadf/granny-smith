@@ -17,10 +17,12 @@ input, and compositing.
   (delta/journal/checkpoint), shell command execution, all object-model
   dispatch.
 - **Render thread:** a pthread of its own owns the canvas and the WebGL2
-  context (`em_video.c`).  Emscripten transfers the canvas to the emulator
-  thread at boot (`OFFSCREENCANVASES_TO_PTHREAD='#screen'`), and
-  `em_video_init` passes it on to the render thread (by element id,
-  `"screen"`: a pthread can only pass on a canvas it holds, keyed so).
+  context (`em_video.c`).  `em_video_init` creates it with the canvas'
+  selector (`"#screen"`) as its transferred canvas, and Emscripten has the
+  page transfer the element straight to it.  The emulator thread never
+  holds the canvas (`OFFSCREENCANVASES_TO_PTHREAD` is empty): a canvas
+  transferred twice, page to emulator thread to render thread, stays black
+  in Firefox.
   The emulator thread publishes frames into a shared slot once per tick;
   the render thread draws the newest one on every animation frame.  A
   canvas drawn from a worker presents only when that worker returns to
@@ -297,9 +299,9 @@ Module = await createModule({
 Both URLs resolve against the document, not the site root, so the build
 works under any deploy path.
 
-The canvas reference is passed once; Emscripten transfers it to the
-worker via `transferControlToOffscreen` and resolves the `#screen` DOM
-id from `OFFSCREENCANVASES_TO_PTHREAD`. After `createModule` returns,
+The canvas reference is passed once; when the core starts its render
+thread, Emscripten finds `#screen` and transfers it to that thread with
+`transferControlToOffscreen` (see "Threading model"). After `createModule` returns,
 JS calls `Module._get_mailbox()` to resolve the mailbox's control
 block, verifies its MAGIC and VERSION, waits for `READY`, then
 `await gsEval('machine.register', …)` to activate the per-machine
