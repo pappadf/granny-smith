@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [v0.11.0] — 2026-12-31
+## [v0.11.0] — 2027-01-01
 
 ### Added
 - **32 more Macs** — each boots to the Finder on its original ROM:
