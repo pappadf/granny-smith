@@ -374,6 +374,30 @@ describe('a gzipped floppy', () => {
   });
 });
 
+// Padding after the last member, which the browser's inflate refuses.
+describe('a gzipped floppy padded at its end', () => {
+  it('is unpacked by the core', async () => {
+    const gz = Buffer.concat([gzipSync(new Uint8Array(819200).fill(0xa5)), Buffer.alloc(700)]);
+    const list = [{ name: 'data', kind: 'file' }];
+    bridge.reply('files.list', (a: unknown) => (/\.gz$/.test((a as [string])[0]) ? list : []));
+    bridge.reply('files.cp', (a: unknown) => {
+      const [from, to] = a as [string, string];
+      files.set(to, from.endsWith('/data') ? new Uint8Array(819200).fill(0xa5) : files.get(from)!);
+      return true;
+    });
+    const { opfs } = await import('@/bus/opfs');
+    const read = vi
+      .spyOn(opfs, 'readFile')
+      .mockImplementation(async (p) => new Blob([files.get(p)!]));
+    await acceptFiles([new File([gz], 'sys608.dsk.gz')]);
+    read.mockRestore();
+    expect([...files.keys()].filter((p) => p.startsWith('/opfs/images/'))).toEqual([
+      '/opfs/images/fd/sys608.dsk',
+    ]);
+    expect(scratchLeft()).toEqual([]);
+  });
+});
+
 // Adding a file stored already leaves it as it is (copying it over itself
 // fails, "could not be stored", once a drive has held it); a different file
 // of that name is stored beside it.

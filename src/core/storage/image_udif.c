@@ -411,8 +411,23 @@ static int udif_decode_run(const cm_run_t *r, const uint8_t *in, uint8_t *buf, s
     return udif_decode_chunk(&c, in, (size_t)r->in_len, buf, cap);
 }
 
-bool udif_source_detect(const uint8_t *tail, size_t len) {
-    return len >= UDIF_TRAILER_SIZE && udif_detect(tail + len - UDIF_TRAILER_SIZE, UDIF_TRAILER_SIZE);
+const uint8_t *udif_find_trailer(const uint8_t *tail, size_t len, uint64_t size) {
+    if (!tail || len < UDIF_TRAILER_SIZE || len > size)
+        return NULL;
+    const uint8_t *last = tail + len - UDIF_TRAILER_SIZE;
+    if (udif_detect(last, UDIF_TRAILER_SIZE))
+        return last;
+    // One with bytes added after it: its property list ends where it starts.
+    // That tells it from a .dmg stored on the volume of a raw disk.
+    for (const uint8_t *p = last; p-- > tail;) {
+        if (p[0] != KOLY_SIGNATURE_STR[0] || !udif_detect(p, UDIF_TRAILER_SIZE))
+            continue;
+        uint64_t at = size - len + (uint64_t)(p - tail);
+        uint64_t xml = RD_BE64(p + KOLY_OFF_XML_OFFSET), xlen = RD_BE64(p + KOLY_OFF_XML_LENGTH);
+        if (xlen != 0 && xlen <= at && xml == at - xlen)
+            return p;
+    }
+    return NULL;
 }
 
 // Largest decoded chunk a foreign UDIF is read in place with (each miss
@@ -445,12 +460,20 @@ int udif_load(source_t *data, udif_trailer_t *tr, char **xml, size_t *xml_len, u
     if (!data)
         return -EINVAL;
     uint64_t dsize = source_size(data);
-    uint8_t trailer[UDIF_TRAILER_SIZE];
+    size_t tail_len = dsize < UDIF_TAIL_SCAN ? (size_t)dsize : UDIF_TAIL_SCAN;
+    uint8_t *tail = malloc(tail_len ? tail_len : 1);
+    if (!tail) {
+        *why = "out of memory";
+        return -ENOMEM;
+    }
+    const uint8_t *trailer = source_read_exact(data, dsize - tail_len, tail, tail_len) == 0
+                                 ? udif_find_trailer(tail, tail_len, dsize)
+                                 : NULL;
+    int rc = trailer ? udif_parse_trailer(trailer, UDIF_TRAILER_SIZE, tr) : 0;
+    free(tail);
     // No trailer at all: not UDIF, nothing to explain.
-    if (dsize < UDIF_TRAILER_SIZE || source_read_exact(data, dsize - UDIF_TRAILER_SIZE, trailer, sizeof(trailer)) ||
-        !udif_detect(trailer, sizeof(trailer)))
+    if (!trailer)
         return -EINVAL;
-    int rc = udif_parse_trailer(trailer, sizeof(trailer), tr);
     if (rc != 0) {
         *why = UDIF_NO_TRAILER;
         return rc;
@@ -570,7 +593,7 @@ source_t *udif_source_open_bounded(source_t *data, size_t max_chunk, int *err) {
 // ---- The format registry's row ----
 
 static bool udif_detect_probe(const format_probe_t *p) {
-    return udif_source_detect(p->p.tail, p->p.tail_len);
+    return udif_find_trailer(p->p.tail, p->p.tail_len, p->p.size) != NULL;
 }
 
 static int udif_unwrap(const format_probe_t *p, source_t **data, source_t **rsrc) {

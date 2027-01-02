@@ -52,7 +52,6 @@
 // progress view that stands in for Welcome (components/display/UrlBootView).
 
 import { gsEval, gsEvalWithProgress, gsErrorText, isGsObject, isModuleReady } from './emulator';
-import { xferReadAll } from './xfer';
 import { reconcileUiWithMachine, prepareFreshMachine, recordRecentBoot } from './boot';
 import { showNotification } from '@/state/toasts.svelte';
 import { routePrintLine } from './logSink';
@@ -123,8 +122,13 @@ import {
   insertFloppy,
   type MediaResult,
 } from './media';
-import { importImage, storedDmgName, type DiskCategory, type ImportSource } from './importImage';
-import { decompressor } from '@/lib/zipStream';
+import {
+  importImage,
+  unpackGzip,
+  storedDmgName,
+  type DiskCategory,
+  type ImportSource,
+} from './importImage';
 
 export interface UrlMediaParams {
   rom: string | null;
@@ -1139,15 +1143,14 @@ async function fetchAndStage(
       // A gzip body: what it holds (a floppy, a ROM).  Not a zip, though its
       // Content-Type ("application/gzip") says "zip" too.
       updateUrlFile(slot, { status: 'unpacking' });
-      const gz = await xferReadAll(staged);
-      const body = new ReadableStream<Uint8Array>({
-        start(c) {
-          c.enqueue(gz);
-          c.close();
-        },
-      }).pipeThrough(decompressor('gzip'));
-      await rmPath(staged);
-      if (!(await streamToOpfs(staged, body))) return null;
+      const unpacked = `${staged}.unpacked`;
+      try {
+        await unpackGzip(staged, unpacked);
+        await rmPath(staged);
+        await gsEval('files.mv', [unpacked, staged]);
+      } finally {
+        await rmPath(unpacked);
+      }
       // Stored and listed as what it holds: System_6_0_5.dsk, not .dsk.gz.
       shown = storeAs.replace(/\.gz$/i, '') || storeAs;
     } else if (archive === 'zip' || /\bzip/i.test(ct)) {

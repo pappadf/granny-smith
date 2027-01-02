@@ -8,7 +8,7 @@ import { bridge } from '../helpers/bridgeMock';
 import { fakeHeap, installFakeCoreFs } from '../helpers/fakeCoreFs';
 import { tree } from '../helpers/configTree';
 import type { MachineProfile } from '@/bus/profile';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { makeZip } from '../helpers/zipWriter';
 
 const heap = fakeHeap();
@@ -191,6 +191,14 @@ describe('URL media: an unvalidated download is rejected, never attached from sc
         (args as [string])[0],
         f && f[0] === 0x1f && f[1] === 0x8b ? { archive: 'gz' } : {},
       );
+    });
+    // The core lists the gzip as an archive of one file, and copies it out.
+    bridge.reply('files.list', [{ name: 'data', kind: 'file' }]);
+    bridge.reply('files.cp', (args: unknown) => {
+      const [from, to] = args as [string, string];
+      const gz = files.get(from.replace(/\/data$/, ''))!;
+      files.set(to, new Uint8Array(from.endsWith('/data') ? gunzipSync(gz) : gz));
+      return true;
     });
     await processUrlMedia(new URLSearchParams('rom=plus.rom&fd0=sys.dsk.gz'));
     const stored = [...files.keys()].find((p) => p.startsWith('/opfs/images/fd/'));

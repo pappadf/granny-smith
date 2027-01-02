@@ -266,8 +266,13 @@ int udif_load(source_t *data, udif_trailer_t *tr, char **xml, size_t *xml_len, u
 // emulator wrote (udif_writer.h).
 bool udif_xml_is_gs_profile(const char *xml, size_t len);
 
-// True when the last 512 bytes (`tail`, `len` of them) are a UDIF trailer.
-bool udif_source_detect(const uint8_t *tail, size_t len);
+// How much of a file's end is searched for the trailer.
+#define UDIF_TAIL_SCAN (64u * 1024u)
+
+// The 'koly' trailer in `tail`, the last `len` bytes of a file of `size`
+// bytes: at its end, or before bytes something added after it.  NULL when the
+// file is no UDIF.
+const uint8_t *udif_find_trailer(const uint8_t *tail, size_t len, uint64_t size);
 
 // The format registry's row (format_registry.h).
 struct format;
