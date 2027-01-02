@@ -39,6 +39,7 @@ the script rather than blocking the thread.
 | `gs_lua.h` | The runners (`gs_lua_run_file`, `gs_lua_run_source`, `gs_lua_run_line`), `vars`, the interrupt, the error reporter, the terminal's classification, conditions and templates |
 | `gs_lua.c` | The state, the node proxies, the value conversions, the `gs` module's C half, `require`, the hooks, job tasks (`job_glue_task_*`) |
 | `gs_lua_lib.lua` | The library's Lua half (`gs.try`, `F"…"`, templates), the terminal's command form (`gs.shell_line`), the shell spelling of conditions and templates; embedded by `gs_lua.mk` through `scripts/bin2c.py` |
+| `lib/<name>.lua` | The libraries, one file each: `gs.<name>`, loaded on first use (§3.7); embedded the same way |
 | `gs_lua.mk` | The rule for the embedded header, included by both builds and the `lua_bridge` unit suite |
 
 Entry points: every `REQ_SCRIPT` -- a terminal or daemon line, a headless
@@ -114,6 +115,7 @@ modules (`package.cpath` is empty and `package.loadlib` removed).
 | `gs.node(path)` | what a path names (a proxy, or an attribute's value); `gs.path(p)`, `gs.is_node(x)` |
 | `gs.list(x)`, `gs.map(t)` | a collection or list read as a sequence; a table tagged as a map value (so a call passes it positionally, and `gs.str` renders it `{}` when empty) |
 | `gs.fmt(path)` | the attribute's plain text |
+| `gs.aevt` | the guest's applications, asked for things and told to do things with Apple events (§3.7.1) |
 | `gs.none`, `gs.is_none(v)` | the in-list spelling of none |
 | `gs.quit_signal`, `gs.interrupt_signal` | the values `quit()` and Ctrl-C raise; `gs.try` re-raises them, a plain `pcall` that swallows one is re-interrupted at the next hook |
 
@@ -231,6 +233,67 @@ running chunk at its next instruction-count hook with
 job's record stream; stderr outside one) as its message, and a traceback
 when a file's code was running, and `script=` exits 1.
 
+### 3.7 Libraries
+
+`src/core/lua/lib/<name>.lua` is the library `gs.<name>`.  The file is a chunk
+that returns a table.  The build embeds every file of the folder
+(`gs_lua.mk`), and `gs`'s `__index` (`gs_index`) runs the one a script first
+names and keeps the result as `gs.<name>`; a name without a file is `nil`.
+Adding a library is adding a file.
+
+What belongs in one: combining what the tree already offers, for any script to
+use.  A device, anything that must be fast, and state the emulator owns or
+checkpoints is C, with its place in the tree; a helper only our tests use is in
+`tests/integration/lib/`.  Users' scripts rely on a library's names, so each
+is documented and tested, and its names are not changed lightly.
+`help` and completion read the tree and do not show `gs.*`.
+
+**Waiting for the guest.**  A library called from the browser's terminal
+usually finds the machine running, and must leave it so:
+`machine.scheduler.run(n)` replaces the run in progress and the machine stops
+when `n` is spent.  `gs._yield()` gives up the rest of the script's slice, so a
+loop around it lets the machine run on and looks again after the next frame;
+`gs._can_wait()` says whether the script can be suspended at all (not in a
+condition, a template or a coroutine the script made).  A stopped machine,
+which is what a headless script has, is run in slices and is stopped again at
+the end.
+
+#### 3.7.1 `gs.aevt`
+
+`lib/aevt.lua`, over the transport of
+[ppc_appleevents.md](../network/ppc_appleevents.md).
+
+```lua
+local finder = gs.aevt.app("Finder")
+finder.startup_disk.name:get()                    --> "Macintosh HD"
+finder.startup_disk.items.every.name:get()        --> a list
+finder.startup_disk.items["SimpleText"]:open()    -- launches it
+```
+
+| Name | Meaning |
+|---|---|
+| `gs.aevt.app(port [, machine])` | The application as a reference; browses when the port is not known yet. `machine` is needed when several Macs have one |
+| `ref.<property>`, `ref:prop(code)` | A property, by name or by four-character code |
+| `ref.<class>[n]`, `["name"]`, `.every`; `ref:elements(code)` | Elements: by number (-1 is the last), by name, all of them. `ref.<class>(x)` is `[x]` for an element called `every` or `count` |
+| `ref.<class>.count` | How many (`core/cnte`) |
+| `ref:get()`, `ref:set(v)`, `ref:open()` | `core/getd`, `core/setd`, `aevt/odoc` |
+| `gs.aevt.quit(port [, machine])`, `gs.aevt.restart([machine])`, `gs.aevt.shutdown([machine])` | `aevt/quit`; the Finder's `fndr/rest` and `fndr/shut` |
+| `gs.aevt.ask(port, event [, {budget, machine}])` | Any event as text (ppc_appleevents.md §3.4.2): the reply map and its `errn`. `budget` is in guest instructions |
+| `gs.aevt.browse()` | Look again: a list of `{name, machine, type, auth_required}` |
+
+- A reference holds an object specifier; making one sends nothing. `.count`,
+  the methods and the functions send one event each and wait for its reply.
+- `get` answers plain values: strings, numbers, booleans; of `.every` always a
+  list; an object as a reference; a point as `{x, y}`, a rectangle as
+  `{left, top, right, bottom}`, a version as its short string; any other bytes
+  as `{type, hex}`. `set` takes the same, except a rectangle and a version.
+- A failure raises an error whose text names the reference; its `errn` is the
+  guest's error number. `ask` raises only when there was no reply.
+- The names (`CLASSES`, `PROPS`) are those the System 7.5 Finder was seen to
+  answer. Where there are none to answer for, `.every` is error -1728.
+- Each event is forgotten once it has settled, whatever the outcome, so the
+  connection's 256 places do not run out.
+
 ## 4. Object-model / shell surface
 
 **Root children are globals.** `machine`, `files`, `shell`, `log`,
@@ -286,7 +349,10 @@ process state, not machine state; a checkpoint carries none of them.
 
 `tests/unit/suites/lua_bridge` attaches a probe class to the root and runs
 chunks against it: both value directions, named arguments, errors, the
-globals rule, `vars`, the library, quit and interrupt.
+globals rule, `vars`, the library, quit and interrupt; `gs.aevt` against a
+network and a machine made of Lua tables, both its waits included.
+`tests/integration/aevt-objects` runs it against a System 7.5 Finder, and
+`tests/e2e/web2-specs/terminal-aevt.spec.ts` in the browser's terminal.
 `tests/unit/suites/shell_highlight` checks the classification and the
 colouring of both forms.  `tests/integration/shell-terminal` drives the
 terminal's forms through `shell.run`; `object-logpoint`, `object-debug` and

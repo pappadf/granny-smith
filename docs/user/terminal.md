@@ -144,6 +144,9 @@ Down** on a Mac that can), the Terminal prints `machine powered off`, and
 | `appletalk.afp.volumes.add "<name>" "<folder>"` | Share another folder with the Mac as an AppleShare volume |
 | `log.set class=scsi_bus level=3` | Raise a class's log level (or a role's, or a path's) ([Logs](logs.md) §5.2) |
 
+To have the Mac's own applications do things (open a document, rename a disk,
+list a folder), see [Scripting the Mac](scripting-the-mac.md).
+
 ## 4. Saving a screenshot to your computer
 
 ```

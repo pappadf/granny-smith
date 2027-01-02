@@ -38,6 +38,7 @@ disk images.
 |---|---|
 | [URL parameters](url-parameters.md) | Booting a machine straight from a link: every parameter, with examples |
 | [The terminal](terminal.md) | The built-in command shell for everyday tasks |
+| [Scripting the Mac](scripting-the-mac.md) | Asking the Finder and other applications for things, and having them do things, from the Terminal |
 | [Debugger and logs](debugger.md) | Pausing, stepping, breakpoints, memory, and the log panel |
 | [Logs](logs.md) | What each part of the machine is doing: step-by-step tasks, levels, the four views, profiles, logpoints, exports, alerts, troubleshooting |
 | [Troubleshooting](troubleshooting.md) | Symptom → fix, and current limitations |

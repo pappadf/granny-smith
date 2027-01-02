@@ -43,7 +43,7 @@ LOG_CLASS(aevt);
 // Constants and Macros
 // ============================================================================
 
-#define AEVT_MAX_EVENTS 256 // events remembered per run (append-only, §8)
+#define AEVT_MAX_EVENTS 256 // events remembered per connection, until forgotten (§8)
 #define AEVT_MAX_INBOX  32
 
 #define AEVT_HLE_HEADER_SIZE 36 // HighLevelEventMsg (§5.1)
@@ -78,6 +78,7 @@ typedef struct {
     uint32_t return_id; // correlates the reply (§5.1)
     aevt_state_t state;
     char target[ATALK_NBP_TEXT_CAP];
+    char machine[ATALK_NBP_TEXT_CAP]; // whose port; "" when the sender named none
     char tag[33];
     char class4[5];
     char id4[5];
@@ -140,7 +141,8 @@ typedef struct {
 struct aevt_link {
     struct atalk_conn *conn; // the connection its sessions are on
     aevt_event_t events[AEVT_MAX_EVENTS];
-    int event_count; // append-only high-water mark
+    int event_count; // high-water mark of the slots used
+    int next_slot; // where the next event looks for a free slot first
     aevt_inbox_t inbox[AEVT_MAX_INBOX];
     int inbox_count;
     uint32_t next_return_id;
@@ -171,20 +173,34 @@ static bool aevt_dispatch(aevt_event_t *ev, char *err, size_t err_len);
 static aevt_state_t aevt_effective_state(aevt_event_t *ev);
 
 static aevt_event_t *aevt_alloc_event(aevt_link_t *link) {
-    // Events are append-only for the life of the connection so the VK_OBJECT a
-    // send returns stays valid while a script holds it (§8).
-    if (!link || link == &s_no_link || link->event_count >= AEVT_MAX_EVENTS)
+    // An event keeps its slot until a script forgets it, so the VK_OBJECT a
+    // send returns stays valid while the script holds it (§8).
+    if (!link || link == &s_no_link)
         return NULL;
     // Expire what has waited past its budget, so an event nobody reads still
     // gives its session back before a new one is opened.
     for (int i = 0; i < link->event_count; i++)
         if (link->events[i].in_use)
             aevt_effective_state(&link->events[i]);
-    aevt_event_t *ev = &link->events[link->event_count];
+    // Free slots are taken round the table, not lowest first: events stay in
+    // the order they were sent until the table wraps, and a forgotten slot is
+    // left alone as long as can be.
+    int slot = -1;
+    for (int i = 0; i < AEVT_MAX_EVENTS && slot < 0; i++) {
+        int at = (link->next_slot + i) % AEVT_MAX_EVENTS;
+        if (!link->events[at].in_use)
+            slot = at;
+    }
+    if (slot < 0)
+        return NULL;
+    link->next_slot = (slot + 1) % AEVT_MAX_EVENTS;
+    if (slot >= link->event_count)
+        link->event_count = slot + 1;
+    aevt_event_t *ev = &link->events[slot];
     memset(ev, 0, sizeof(*ev));
     ev->link = link;
     ev->in_use = true;
-    ev->slot = link->event_count++;
+    ev->slot = slot;
     ev->return_id = link->next_return_id++;
     ev->reply = val_none();
     ev->request = val_none();
@@ -213,10 +229,11 @@ static void aevt_fail(aevt_event_t *ev, const char *reason) {
 
 // A pending event expires against retired instructions, not wall time (§7),
 // and it is evaluated lazily: reading the state is what notices.
+// An event still waiting for its session expires too, counted from the send.
 static aevt_state_t aevt_effective_state(aevt_event_t *ev) {
     if (!ev)
         return AEVT_STATE_ERROR;
-    if (ev->state == AEVT_STATE_SENT && ev->timeout_instr > 0) {
+    if ((ev->state == AEVT_STATE_SENT || ev->state == AEVT_STATE_QUEUED) && ev->timeout_instr > 0) {
         uint64_t now = cpu_instr_count();
         if (now > ev->sent_at_instr && now - ev->sent_at_instr > ev->timeout_instr) {
             ev->state = AEVT_STATE_TIMEOUT;
@@ -555,8 +572,9 @@ void atalk_aevt_deliver(ppc_session_t *session, const char *sender, const char *
 // the send simply never gets a reply.  Observed against both the 7.1 and the
 // 7.5 Finder: the first event on a session is answered, every later one is
 // not, and a fresh session is answered again.
-static ppc_session_t *aevt_session_for(aevt_link_t *link, const char *port, char *err, size_t err_len) {
-    return atalk_ppc_open(atalk_conn_ppc(link->conn), port, &s_session_client, NULL, err, err_len);
+static ppc_session_t *aevt_session_for(aevt_event_t *ev, char *err, size_t err_len) {
+    return atalk_ppc_open(atalk_conn_ppc(ev->link->conn), ev->machine, ev->target, &s_session_client, NULL, err,
+                          err_len);
 }
 
 // An event has reached a final state, so its session has done its job.
@@ -597,7 +615,8 @@ static void aevt_flush_session(ppc_session_t *s) {
 // Start an event on its way, queueing it if the session is still opening.
 static void aevt_begin(aevt_event_t *ev) {
     char err[192] = "";
-    ppc_session_t *s = aevt_session_for(ev->link, ev->target, err, sizeof(err));
+    ev->sent_at_instr = cpu_instr_count(); // the budget covers the wait for a session too
+    ppc_session_t *s = aevt_session_for(ev, err, sizeof(err));
     if (!s) {
         aevt_fail(ev, err);
         return;
@@ -667,6 +686,7 @@ void atalk_aevt_link_unplug(aevt_link_t *link) {
             aevt_event_free_contents(&link->events[i]);
     memset(link->events, 0, sizeof(link->events));
     link->event_count = 0;
+    link->next_slot = 0;
     aevt_inbox_clear(link);
 }
 
@@ -713,6 +733,10 @@ static DEF_GETTER(aevt_event_attr_target) {
     aevt_event_t *ev = aevt_obj_event(self);
     return val_str(ev ? ev->target : "");
 }
+static DEF_GETTER(aevt_event_attr_machine) {
+    aevt_event_t *ev = aevt_obj_event(self);
+    return val_str(ev ? ev->machine : "");
+}
 static DEF_GETTER(aevt_event_attr_tag) {
     aevt_event_t *ev = aevt_obj_event(self);
     return val_str(ev ? ev->tag : "");
@@ -756,45 +780,68 @@ static DEF_GETTER(aevt_event_attr_return_id) {
     return val_uint(4, ev ? ev->return_id : 0);
 }
 
+// Free the event's slot for a later one.  Only a finished event: a pending one
+// would lose its reply, and one still being delivered owns its session.
+static DEF_METHOD(aevt_event_method_forget) {
+    aevt_event_t *ev = aevt_obj_event(self);
+    if (!ev)
+        return val_err("no such event");
+    aevt_state_t st = aevt_effective_state(ev);
+    if (st == AEVT_STATE_QUEUED || st == AEVT_STATE_SENT)
+        return val_err("the event is still waiting for its reply");
+    if (ev->session)
+        return val_err("the event is still being delivered");
+    aevt_event_free_contents(ev);
+    return val_none();
+}
+
 static const member_t aevt_event_members[] = {
     {.kind = MK_ATTR,
      .name = "state",
      .doc = "queued, sent, replied, error or timeout",
-     .attr = {.type = VK_ENUM, .enum_values = AEVT_STATE_NAMES, .get = aevt_event_attr_state}                                },
+     .attr = {.type = VK_ENUM, .enum_values = AEVT_STATE_NAMES, .get = aevt_event_attr_state}                                                                 },
     {.kind = MK_ATTR,
      .name = "target",
      .doc = "The program-linking port this event was addressed to",
-     .attr = {.type = VK_STRING, .get = aevt_event_attr_target}                                                              },
+     .attr = {.type = VK_STRING, .get = aevt_event_attr_target}                                                                                               },
     {.kind = MK_ATTR,
      .name = "tag",
      .doc = "Lookup key given at send time, if any",
-     .attr = {.type = VK_STRING, .get = aevt_event_attr_tag}                                                                 },
-    {.kind = MK_ATTR, .name = "class", .doc = "Event class",        .attr = {.type = VK_STRING, .get = aevt_event_attr_class}},
-    {.kind = MK_ATTR, .name = "id",    .doc = "Event ID",           .attr = {.type = VK_STRING, .get = aevt_event_attr_id}   },
+     .attr = {.type = VK_STRING, .get = aevt_event_attr_tag}                                                                                                  },
+    {.kind = MK_ATTR,   .name = "class", .doc = "Event class",                                       .attr = {.type = VK_STRING, .get = aevt_event_attr_class}},
+    {.kind = MK_ATTR,   .name = "id",    .doc = "Event ID",                                          .attr = {.type = VK_STRING, .get = aevt_event_attr_id}   },
     {.kind = MK_ATTR,
      .name = "text",
      .doc = "The request in text form",
-     .attr = {.type = VK_STRING, .get = aevt_event_attr_text}                                                                },
+     .attr = {.type = VK_STRING, .get = aevt_event_attr_text}                                                                                                 },
     {.kind = MK_ATTR,
      .name = "request",
      .doc = "The request as a map",
-     .attr = {.type = VK_MAP, .get = aevt_event_attr_request}                                                                },
+     .attr = {.type = VK_MAP, .get = aevt_event_attr_request}                                                                                                 },
     {.kind = MK_ATTR,
      .name = "reply",
      .doc = "The reply as a map; empty until one arrives",
-     .attr = {.type = VK_MAP, .get = aevt_event_attr_reply}                                                                  },
+     .attr = {.type = VK_MAP, .get = aevt_event_attr_reply}                                                                                                   },
     {.kind = MK_ATTR,
      .name = "errn",
      .doc = "keyErrorNumber from the reply; 0 means success",
-     .attr = {.type = VK_INT, .get = aevt_event_attr_errn}                                                                   },
+     .attr = {.type = VK_INT, .get = aevt_event_attr_errn}                                                                                                    },
     {.kind = MK_ATTR,
      .name = "error",
      .doc = "Why the event failed, when it did",
-     .attr = {.type = VK_STRING, .get = aevt_event_attr_error}                                                               },
+     .attr = {.type = VK_STRING, .get = aevt_event_attr_error}                                                                                                },
     {.kind = MK_ATTR,
      .name = "return_id",
      .doc = "The return ID that correlates the reply",
-     .attr = {.type = VK_UINT, .width = 4, .get = aevt_event_attr_return_id}                                                 },
+     .attr = {.type = VK_UINT, .width = 4, .get = aevt_event_attr_return_id}                                                                                  },
+    {.kind = MK_ATTR,
+     .name = "machine",
+     .doc = "The machine named at send time, if any",
+     .attr = {.type = VK_STRING, .get = aevt_event_attr_machine}                                                                                              },
+    {.kind = MK_METHOD,
+     .name = "forget",
+     .doc = "Drop a finished event, making room for another; its place may then hold a later event",
+     .method = {.args = NULL, .nargs = 0, .result = VK_NONE, .fn = aevt_event_method_forget, .ui_flags = MM_MUTATE}                                           },
 };
 
 static const class_desc_t aevt_event_class = {
@@ -1021,15 +1068,18 @@ static DEF_SETTER(aevt_attr_set_auto_reply) {
 
 // Shared head of send and send_raw: a fresh event addressed to `target`, or
 // NULL with the reason in *err.
-static aevt_event_t *aevt_new_send(const char *target, value_t *err) {
+static aevt_event_t *aevt_new_send(const char *target, const value_t *machine, value_t *err) {
     aevt_event_t *ev = aevt_alloc_event(aevt_obj_link());
     if (!ev) {
         *err = aevt_obj_link() == &s_no_link
                    ? val_err("no machine is connected to the network")
-                   : val_err("no room for another event on this connection (limit %d)", AEVT_MAX_EVENTS);
+                   : val_err("no room for another event on this connection (limit %d): forget() a finished one",
+                             AEVT_MAX_EVENTS);
         return NULL;
     }
     snprintf(ev->target, sizeof(ev->target), "%s", target);
+    const char *name = machine ? val_as_str(machine) : NULL;
+    snprintf(ev->machine, sizeof(ev->machine), "%s", name ? name : "");
     ev->timeout_instr = AEVT_DEFAULT_TIMEOUT_INSTR;
     return ev;
 }
@@ -1074,7 +1124,7 @@ static DEF_METHOD(aevt_method_send) {
         }
     }
     value_t failure;
-    aevt_event_t *ev = aevt_new_send(target, &failure);
+    aevt_event_t *ev = aevt_new_send(target, argc > 5 ? &argv[5] : NULL, &failure);
     if (!ev) {
         value_free(&request);
         return failure;
@@ -1129,7 +1179,7 @@ static DEF_METHOD(aevt_method_send_raw) {
         return val_err("the stream is larger than an event can be (%d bytes)", AEVT_MAX_STREAM);
     }
     value_t failure;
-    aevt_event_t *ev = aevt_new_send(target, &failure);
+    aevt_event_t *ev = aevt_new_send(target, argc > 4 ? &argv[4] : NULL, &failure);
     if (!ev) {
         value_free(&request);
         return failure;
@@ -1180,6 +1230,10 @@ static const arg_decl_t aevt_send_args[] = {
      .validation_flags = OBJ_ARG_OPTIONAL,
      .default_value = &aevt_def_mode,
      .doc = "\"wait\" or \"no_reply\""},
+    {.name = "machine",
+     .kind = VK_STRING,
+     .validation_flags = OBJ_ARG_OPTIONAL,
+     .doc = "The machine whose port it is, as `ppc.ports` shows it; needed when several have one of that name"},
 };
 
 static const arg_decl_t aevt_send_raw_args[] = {
@@ -1187,6 +1241,7 @@ static const arg_decl_t aevt_send_raw_args[] = {
     {.name = "stream", .kind = VK_BYTES, .doc = "A pre-flattened event stream"},
     {.name = "class", .kind = VK_STRING, .validation_flags = OBJ_ARG_NONEMPTY, .doc = "Event class"},
     {.name = "id", .kind = VK_STRING, .validation_flags = OBJ_ARG_NONEMPTY, .doc = "Event ID"},
+    {.name = "machine", .kind = VK_STRING, .validation_flags = OBJ_ARG_OPTIONAL, .doc = "The machine whose port it is"},
 };
 
 static const member_t aevt_members[] = {

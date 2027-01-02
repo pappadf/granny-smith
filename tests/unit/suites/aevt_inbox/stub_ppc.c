@@ -23,6 +23,7 @@ static const ppc_client_t *g_dial_client;
 static void *g_dial_ctx;
 int stub_ppc_blocks;
 int stub_ppc_closes;
+char stub_ppc_open_machine[64];
 const ppc_session_t *stub_ppc_last_block_session;
 
 ppc_session_t *stub_ppc_dial(void) {
@@ -73,9 +74,10 @@ void atalk_ppc_set_inbound_client(const ppc_client_t *client, void *ctx) {
     (void)ctx;
 }
 
-ppc_session_t *atalk_ppc_open(ppc_link_t *link, const char *port_name, const ppc_client_t *client, void *ctx, char *err,
-                              size_t err_len) {
+ppc_session_t *atalk_ppc_open(ppc_link_t *link, const char *machine, const char *port_name, const ppc_client_t *client,
+                              void *ctx, char *err, size_t err_len) {
     (void)link;
+    snprintf(stub_ppc_open_machine, sizeof stub_ppc_open_machine, "%s", machine ? machine : "");
     if (port_name && !strcmp(port_name, "Finder") && g_dial_state == PPC_SESSION_FREE) {
         g_dial_state = PPC_SESSION_CONNECTING;
         g_dial_client = client;

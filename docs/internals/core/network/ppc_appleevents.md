@@ -195,7 +195,8 @@ carries the rejection reason (`SREJ`/`UREJ`) or is unused (`SAPT`).
 
 1. Find the target port in the port table a prior `ppc.browse()` filled
    (the NBP lookup of `PPCToolBox` entities and their port lists happened
-   then); a port not discovered yet cannot be opened.
+   then); a port not discovered yet cannot be opened, nor one whose name
+   several machines offer unless the send says which (`machine`).
 2. Open an ADSP connection to it (`ADSP` open dialog, appletalk.md §9.4).
 3. Write the session-request block, EOM.
 4. Read one block and dispatch on its first longword:
@@ -594,6 +595,13 @@ open, not what is installed.
 | Script Editor | no (`aedt` only) | no | not a target, but it is the obvious way to make a guest send events *to* our host port and exercise the inbox |
 | Note Pad, Stickies, Scrapbook, Jigsaw Puzzle, Calculator, Key Caps | no | — | desk accessories; nothing to script |
 
+A port's application must be running, so no event can start an application by
+being sent to it; the Finder starts one, and opens a document or a folder, when
+it is sent `aevt/odoc` with the item's object specifier. The 7.5 Finder also
+takes `core/setd` (a disk's or a file's name, comment and label, a window's
+position), `core/clos`, and `fndr/rest` and `fndr/shut`, its Restart and Shut
+Down. The 'FNDR' suite its own terminology lists is ignored.
+
 So a test that wants structured data from the guest wants the Finder. A test
 that wants a *second* peer — to prove more than one session, say — can launch
 Find File and speak the required suite to it.
@@ -617,9 +625,10 @@ appletalk
   aevt
     enabled      rw bool     register the host port and accept sessions
     port_name    rw string   the host port's NBP object name
-    send(target, event, timeout:, tag:, mode:)  -> the event object
-    send_raw(target, stream, class, id)         -> the event object
-    events       collection  state, text, class, id, reply, errn, tag
+    send(target, event, timeout:, tag:, mode:, machine:)  -> the event object
+    send_raw(target, stream, class, id, machine:)         -> the event object
+    events       collection  state, text, class, id, reply, errn, tag, machine
+      forget()               on a finished event: free its place
     inbox        collection  received events: class, id, sender, event, text, error
       clear()                forget them all, making room for more
     auto_reply   rw string   text-form template answering inbox events
@@ -634,6 +643,9 @@ The ADSP layer under the sessions has its own branch:
 | `appletalk.adsp.connections[i]` | `state` (`closed`/`listening`/`opening`/`established`/`open`), `role`, `local_socket`, `remote_node`, `remote_socket`, `local_cid`, `remote_cid`, the five sequencing variables, `unacked`, `bytes_in`/`bytes_out`, `retransmits`, and `close()` |
 | `appletalk.adsp.stats` | `packets_in`/`packets_out`, `bytes_in`/`bytes_out`, `opens`, `open_denials`, `retransmits`, `out_of_sequence`, `forward_resets`, `attentions_in`/`attentions_out`, `timeouts` |
 
+Scripts normally use the library over this surface, `gs.aevt`
+([lua.md](../lua/lua.md) §3.7.1), which writes the events, waits and decodes.
+
 `send` is **non-blocking**: replies only arrive while the guest runs, and the
 script owns the scheduler. The idiom is
 
@@ -647,13 +659,20 @@ Named arguments go in a trailing table from Lua (`{timeout = …, tag = …,
 mode = …}`) and as `name=value` words on a terminal command line — not a
 `name:` spelling.
 
-Event objects are append-only for the life of the machine's connection to
-the network, so the object a `send` returns stays valid in a `local`.
+The budget (`timeout`) runs from the send, the wait for a session included.
+
+An event keeps its place for the life of the machine's connection to the
+network, so the object a `send` returns stays valid in a `local`, until the
+script calls its `forget()`. Places are used in turn, round the table, so
+events stay in the order they were sent until the 256th; `return_id` gives the
+order always. A forgotten event's name may later mean another event.
 
 **Limits.** A connection holds **256 events** and an inbox of **32**.
 
-- The 257th `send` (or `send_raw`) is an error: "no room for another event
-  on this connection (limit 256)". With no machine plugged into the network
+- The 257th event not forgotten is an error: "no room for another event
+  on this connection (limit 256): forget() a finished one". `forget()` refuses
+  an event that still waits for its reply, and a `no_reply` one the guest has
+  not acknowledged. With no machine plugged into the network
   a `send` is the error "no machine is connected to the network". A
   call that produces an error raises it, which stops the
   script at that line ([lua.md](../lua/lua.md), "The tree from Lua"), so a
@@ -661,7 +680,7 @@ the network, so the object a `send` returns stays valid in a `local`.
   `local e = gs.try(function() return appletalk.aevt.send(…) end, nil)` and
   tests `e`.
   There is no `events.clear()`: it would invalidate — or silently re-point —
-  the event objects scripts hold.
+  the event objects other scripts hold.
 - An event a guest sends to a full inbox is still **answered** — its
   `AESend` completes — but not kept, and counts in `stats.dropped`.
   `inbox.clear()` makes room; inbox entries are never handed out as
@@ -685,10 +704,13 @@ connection has none, as for AFP ([appletalk_server.md](appletalk_server.md)
 
 ## 6. Testing
 
-- `tests/unit/suites/aevt`, `aevt_inbox` and `adsp` cover the codec, the
-  inbox and the transport.
-- `appletalk-ppc`, `aevt-finder`, `aevt-inbox` and `aevt-stress` run the
-  stack against a System 7.5 guest (§3.5.1).
+- `tests/unit/suites/aevt`, `aevt_inbox`, `ppc_ports` and `adsp` cover the
+  codec, the inbox and the sent events, the ports of several machines, and the
+  transport.
+- `appletalk-ppc`, `aevt-finder`, `aevt-inbox`, `aevt-stress` and
+  `aevt-objects` (`gs.aevt`) run the stack against a guest (§3.5.1).
+  `aevt-finder` turns program linking on by hand; the others but
+  `appletalk-ppc` start from an image where it is on.
 
 ## 7. Known debts
 
