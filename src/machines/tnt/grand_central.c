@@ -79,7 +79,7 @@ _Static_assert(offsetof(tnt_gc_t, mio) == 0, "the mac-io core must come first");
 #define OFF_BOXID     0x1A000u // machine-identification register (LE)
 #define OFF_RADACAL   0x1B000u // RAMDAC colormap bank
 #define OFF_LCDGB     0x1C000u // GBUS device 3: ANS front-panel LCD (lcd.c)
-#define OFF_BREG2     0x1E000u // ANS Board Register 2: environment (gbus.c)
+#define OFF_BREG2     0x1E000u // Board Register 2: ANS environment (gbus.c) / the AV boards' TV-out sense
 #define OFF_NVPORT    0x1D000u // NVRAM bank-select port
 #define OFF_NVDATA    0x1F000u // NVRAM data window: byte j at +j*$10
 
@@ -125,6 +125,22 @@ uint32_t tnt_gc_boxid(tnt_gc_t *gc) {
         id |= tnt_gbus_boxid_bits(gc->gbus);
     return id;
 }
+
+// ============================================================
+// Board Register 2 on the AV boards ($F301E000, a little-endian halfword)
+// ============================================================
+// The TV-out jacks' plug sense, one bit per jack, pulled high while the jack
+// is empty: bit 7 composite, bit 6 S-video.  Apple's Control driver
+// (.Display_Video_Apple_Control in the shipping ROMs) loads the halfword
+// with lhzx and masks it with $C000 (the bus view); both bits set means no
+// television, and it then never gives the "sixty6" node the "canRun"
+// property without which the TV-out driver refuses to open.  Reading 0 says
+// two televisions are plugged in, and Mac OS extends the desktop onto a
+// second 512x384 screen nobody can see.
+#define BREG2_TV_NO_COMPOSITE 0x0080u
+#define BREG2_TV_NO_SVIDEO    0x0040u
+// No television is modeled, so both jacks are always empty.
+#define BREG2_TV_EMPTY (BREG2_TV_NO_COMPOSITE | BREG2_TV_NO_SVIDEO)
 
 // ============================================================
 // Interrupt fabric
@@ -315,6 +331,11 @@ static bool gc_has_gbus(config_t *cfg) {
     return tnt_board(cfg)->has_gbus;
 }
 
+// The 8500 and 8600 have the TV-out jacks.
+static bool gc_has_tv_out(config_t *cfg) {
+    return tnt_board(cfg)->has_tv_out;
+}
+
 // MESH is absent on the Network Servers (board delta #4): the aperture
 // decodes nothing there.
 static bool gc_has_mesh(config_t *cfg) {
@@ -430,6 +451,12 @@ static uint8_t gc_boxid_read8(void *owner, uint32_t win_off, uint32_t addr) {
     return b;
 }
 
+// The AV boards' Board Register 2: the TV-out plug sense.
+static uint8_t gc_tv_sense_read(void *owner, uint32_t win_off, uint32_t addr) {
+    (void)owner, (void)addr;
+    return le_lane8(BREG2_TV_EMPTY, win_off);
+}
+
 // The RAMDAC cells: RaDACal behind Control, or the Catalyst board's DACula
 // (the video chip's tnt_dac_ops_t, joined by the board's connect).
 static uint8_t gc_ramdac_read(tnt_gc_t *gc, uint32_t off) {
@@ -521,6 +548,8 @@ static const board_io_range_t gc_io_ranges[] = {
      .write_at = gc_nvport_write},
     {OFF_BREG2, OFF_BREG2 + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "breg2", .read_at = gc_gbus_read,
      .write_at = gc_gbus_write, .peek_at = gc_gbus_peek, .present = gc_has_gbus},
+    {OFF_BREG2, OFF_BREG2 + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "tv_sense", .read_at = gc_tv_sense_read,
+     .write_at = gc_open_write, .present = gc_has_tv_out},
     {OFF_NVDATA, OFF_NVDATA + 0x1000u, 0, 0, BOARD_IO_NORMAL, NULL, NULL, "nvram_data", .read_at = gc_nvdata_read,
      .write_at = gc_nvdata_write},
     {0}, // sentinel: end == 0
@@ -567,6 +596,8 @@ static uint32_t gc_access32(tnt_gc_t *gc, uint32_t offset, bool peek) {
     // halfword like BoxID) and the Ethernet PROM's byte cells.
     if (gc->desc->has_gbus && ((offset & 0x1F000u) == OFF_BREG2 || (offset & 0x1F000u) == OFF_EPROM))
         return peek ? tnt_gbus_peek32(gc->gbus, offset) : tnt_gbus_read32(gc->gbus, offset);
+    if (gc->desc->has_tv_out && (offset & 0x1F000u) == OFF_BREG2)
+        return TNT_LE32(BREG2_TV_EMPTY);
     // The NVRAM data window's byte cells answering a longword cycle.  The
     // production ANS ROM reads them this way; a byte-wide cell on this
     // big-endian bus drives lane 0, which is the MOST significant byte of

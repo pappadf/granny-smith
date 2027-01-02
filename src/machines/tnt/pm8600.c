@@ -23,6 +23,7 @@ static const tnt_board_desc_t pm8600_board = {
     .boxid = TNT_BOXID_8500, // the 8500's straps (tnt.h)
     .hh_r20 = TNT_HH_R20_7500,
     .bus_hz = 50000000u, // 4:1 bus (200 MHz 604e card)
+    .has_tv_out = true, // composite and S-video jacks, both empty
     .bandit_count = 1, // the 8500's single Bandit
     .l2_kb = 256u, // the 256 KB cache DIMM (ibid., Table 1-4)
 };

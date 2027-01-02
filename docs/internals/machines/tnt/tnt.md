@@ -247,7 +247,9 @@ the machine, not the process (§3.5 of [grand_central.md](grand_central.md)).
 - The 601's RTC input keeps the PDM 7,833,600 Hz value; no row measures it.
 - The 604e (PVR `$0009`, HID1) and the 9600's second processor are not
   modelled (§3.6).
-- No AV hardware (Plan B video-in, Sixty6).
+- No AV hardware (Plan B video-in, Sixty6).  Board Register 2 (`+$1E000`)
+  reports the 8500's and 8600's TV-out jacks as empty, so Mac OS does not
+  open a second, invisible desktop on them.
 - Undriven interrupt sources are marked "not modelled" at their definitions
   in `tnt.h` (`TNT_INT_AWACS`, `ANS_INT_ERROR`).
 

@@ -863,6 +863,19 @@ TEST(test_board_guards) {
     s_board.has_gbus = false;
 }
 
+// Board Register 2 on the boards with TV-out jacks reports both of them
+// empty: the halfword Apple's Control driver masks with $C000 reads $C000.
+// Without the jacks the offset is an unwired hole.
+TEST(test_tv_out_jacks_read_empty) {
+    fixture();
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x1E000u), 0);
+    s_board.has_tv_out = true;
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x1E000u), 0xC0);
+    ASSERT_EQ_INT(tnt_gc_read8(&s_gc, 0x1E001u), 0);
+    ASSERT_EQ_INT((int)reg_read(0x1E000u), 0xC0);
+    s_board.has_tv_out = false;
+}
+
 // Grand Central's destroy takes its device-16 config presence off Bandit
 // 1's bus before freeing the block that holds it.  The bridge is its parent
 // and is destroyed after it; a bus still naming the freed device had
@@ -891,6 +904,7 @@ int main(void) {
     RUN(test_dbdma_island_routing);
     RUN(test_escc_aperture_decodes_channel_regs_only);
     RUN(test_board_guards);
+    RUN(test_tv_out_jacks_read_empty);
     RUN(test_destroy_unseats_config_presence);
     return 0;
 }

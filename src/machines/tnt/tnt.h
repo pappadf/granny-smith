@@ -187,6 +187,9 @@ typedef struct tnt_board_desc {
     // chip selects, idle on a Macintosh, carrying the server's front-panel
     // LCD, board registers, keyswitch, Ethernet PROM and NVRAM ports here.
     bool has_gbus;
+    // The AV boards' TV-out jacks (8500, 8600): Board Register 2 senses
+    // their plugs (grand_central.c).
+    bool has_tv_out;
     // Parity DRAM (delta #7).  Counterintuitively the FASTER configuration:
     // "If parity is detected, 60 ns timing is set.  If parity is not
     // detected, 70 ns timing is set" (ibid., §5).

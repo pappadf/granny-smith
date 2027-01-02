@@ -35,6 +35,7 @@ guards, so each block and its guard are written once for reads and writes:
 | `+$1A000` | BoxID | §3.2 |
 | `+$1B000` | the RAMDAC port | Control's RaDACal ([control.md](control.md)) or Platinum's DACula ([platinum.md](platinum.md)) |
 | `+$1C000`, `+$1E000` | the Network Servers' LCD and Board Register 2 | [gbus.md](gbus.md) |
+| `+$1E000` (8500, 8600) | Board Register 2: the TV-out plug sense, both jacks always empty (byte 0 = `$C0`) | `gc_tv_sense_read` |
 | `+$1D000` / `+$1F000` | NVRAM bank port / data window | §3.3 |
 
 An aperture with no model behind it logs and reads open bus. The

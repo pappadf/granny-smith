@@ -24,6 +24,7 @@ static const tnt_board_desc_t pm8500_board = {
     .hh_r20 = TNT_HH_R20_7500, // the 7500/8500 class; bit 30 clear: not a 9500
     .bus_hz = 40000000u, // 3:1 bus (120 MHz 604 card)
     .l2_kb = 256u, // the 256 KB L2 cache (ibid.)
+    .has_tv_out = true, // composite and S-video jacks, both empty
     .bandit_count = 1, // one Bandit, as on the 7500 (ibid., "Bandit PCI Bridge IC")
 };
 
