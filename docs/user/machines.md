@@ -134,7 +134,7 @@ The LC III and LC III+ have a **VRAM** option: 512 KB, as they shipped, or
 768 KB, which 640×480 in thousands of colours and the 15″ Portrait in 256
 colours need.
 
-The 7500, 7600, 8500 and 8600 have an extra option, **vram**: the built-in
+The 7300, 7500, 7600, 8500 and 8600 have an extra option, **vram**: the built-in
 video's memory, 4 MB (millions of colours on a 21″ monitor, the default) or
 2 MB as they shipped (millions up to a 17″; on the 8500 the screen stays
 black with 2 MB). The 9500 is the 150 MHz model on a
@@ -196,7 +196,7 @@ and System 7.5 and later need no enabler.
 | Power Mac 7500 | `pm7500` | 32 MB; 8–512 MB | built-in, 2 or 4 MB VRAM (12″–21″, 15″/17″/20″ multiple-scan) | internal SCSI bays; CD-ROM | PCI A1–C1 |
 | Power Mac 8500 | `pm8500` | 32 MB; 16–512 MB | built-in, 2 or 4 MB VRAM | internal SCSI bays; CD-ROM | PCI A1–C1 |
 | Power Mac 9500 | `pm9500` | 64 MB; 16–512 MB | PCI graphics card in A1 | internal SCSI bays; CD-ROM | PCI A1–F2 |
-| Power Mac 7300 | `pm7300` | 32 MB; 16–512 MB | built-in | internal SCSI bays; CD-ROM | PCI A1–C1 |
+| Power Mac 7300 | `pm7300` | 32 MB; 16–512 MB | built-in, 2 or 4 MB VRAM | internal SCSI bays; CD-ROM | PCI A1–C1 |
 | Power Mac 7600 | `pm7600` | 32 MB; 16–512 MB | built-in, 2 or 4 MB VRAM | internal SCSI bays; CD-ROM | PCI A1–C1 |
 | Power Mac 8600 | `pm8600` | 32 MB; 16–512 MB | built-in, 2 or 4 MB VRAM | internal SCSI bays; CD-ROM | PCI A1–C1 |
 | Power Mac 9600 | `pm9600` | 64 MB; 16–512 MB | PCI graphics card in A1 | internal SCSI bays; CD-ROM | PCI A1–F2 |

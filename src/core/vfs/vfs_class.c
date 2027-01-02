@@ -354,7 +354,7 @@ static int work_mv(io_leaf_t *j) {
         return 0;
     char err[256] = {0};
     if (shell_cp_to_host(j->a, j->b, true, err, sizeof(err)) < 0) {
-        snprintf(j->err, sizeof j->err, "files.mv: %s", err[0] ? err : "move failed");
+        snprintf(j->err, sizeof j->err, "files.mv: %.240s", err[0] ? err : "move failed");
         return -EIO;
     }
     // The copy succeeded; if the source can't be fully removed the operation

@@ -1,5 +1,4 @@
-// Upload pipeline — port of app/web/js/drop.js + upload-pipeline.js
-// + media.js. Single entry point: `acceptFiles(files)` (called from the
+// Upload pipeline. Single entry point: `acceptFiles(files)` (called from the
 // drag-and-drop overlay, the Upload-ROM button, and the URL-media path).
 //
 // Flow:

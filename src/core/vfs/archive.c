@@ -315,7 +315,7 @@ static int work_archive_import(io_leaf_t *j) {
     peel_err_free(pe);
     pe = NULL;
     if (open_err[0]) {
-        snprintf(j->err, sizeof j->err, "cannot read the archive '%.200s': %s", j->a, open_err);
+        snprintf(j->err, sizeof j->err, "cannot read the archive '%.100s': %.120s", j->a, open_err);
         source_release(arc);
         return -EINVAL;
     }

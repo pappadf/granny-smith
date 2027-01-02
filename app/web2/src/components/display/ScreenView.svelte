@@ -108,8 +108,7 @@
   // …) etc., registered after transferControlToOffscreen). We deliberately
   // do NOT attach JS-side handlers that talk to the core — every such
   // handler would issue a gsEval round-trip per event and saturate the
-  // bridge queue, starving the worker's render tick. See app/web-legacy
-  // for the same pattern.
+  // bridge queue, starving the worker's render tick.
   //
   // The one exception is the grab itself.  Pointer lock needs the click's
   // user gesture, and Safari honours it only on the main thread, while the

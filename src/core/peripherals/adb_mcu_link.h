@@ -168,7 +168,9 @@ void adb_mcu_init(adb_mcu_t *m, void *chip, const adb_mcu_ops_t *ops, struct log
                   struct scheduler *sched);
 // The chip's node: what its events are saved under and its lines logged by
 void adb_mcu_attach(adb_mcu_t *m, struct object *object);
-// Drop the engine's queued events
+// The chip is going: drop the event types registered by the engine and by the
+// chip itself, with whatever is queued, and take the ADB bus's node, a child
+// of the chip's, off it
 void adb_mcu_delete(adb_mcu_t *m);
 void adb_mcu_checkpoint(adb_mcu_t *m, checkpoint_t *cp);
 void adb_mcu_load(adb_mcu_t *m, checkpoint_t *cp);

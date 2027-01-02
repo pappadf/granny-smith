@@ -128,9 +128,6 @@ void laserwriter_job_abort(void);
 // the page count.
 void laserwriter_job_status(char *out, size_t cap);
 
-// Pages shown so far by the running job (as of the last acknowledgement).
-uint32_t laserwriter_job_pages(void);
-
 // Observability for the object model: documents produced, pages and outcome
 // of the last finished job ("" before any job; "ok"; "error: <name> in
 // <command>"; "budget"; "failed: <reason>").

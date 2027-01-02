@@ -28,7 +28,10 @@ LOG_USE_CLASS(machine);
 // ============================================================================
 
 void card_slot_register(struct config *cfg, card_slot_t *s) {
-    if (cfg && s && s->number > 0 && s->number < MACHINE_SLOTS_MAX)
+    if (!cfg || !s)
+        return;
+    s->cfg = cfg;
+    if (s->number > 0 && s->number < MACHINE_SLOTS_MAX)
         cfg->card_slot[s->number] = s;
 }
 

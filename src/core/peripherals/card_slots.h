@@ -64,6 +64,7 @@ typedef struct card_slot_ops {
 
 // One slot's record: the slot node's instance data.
 typedef struct card_slot {
+    struct config *cfg; // the machine it is in (card_slot_register)
     int number; // the slot number, as `slot[N]` indexes it
     int bus; // the bus it is on, by the family's index (0 for NuBus)
     // What the checkpoint's description says about the slot: `described`
@@ -89,8 +90,8 @@ typedef struct card_slot {
 
 // === Operations ===
 
-// Put slot `s` in its machine's list (its construct), or take it out (its
-// destroy).
+// Put slot `s` in the list of the machine it is in (its construct), or take
+// it out (its destroy).
 void card_slot_register(struct config *cfg, card_slot_t *s);
 void card_slot_unregister(struct config *cfg, card_slot_t *s);
 
@@ -146,6 +147,48 @@ void card_slot_destroy(void *state, struct config *cfg);
     PARAM_FIELD(type, plan.seat.card, PARAM_STR, "seat_card"),                                                         \
         PARAM_FIELD(type, plan.seat.empty, PARAM_BOOL, "seat_empty"),                                                  \
         PARAM_FIELD(type, definite, PARAM_BOOL, "definite")
+
+// The fields every bus's card entry carries: its seat.  `type` is the bus's
+// card-params struct, with a `seat` (slot_opts_t).
+#define CARD_SEAT_PARAM_FIELDS(type)                                                                                   \
+    PARAM_FIELD(type, seat.slot, PARAM_INT, "seat_slot"), PARAM_FIELD(type, seat.card, PARAM_STR, "seat_card"),        \
+        PARAM_FIELD(type, seat.video_mode, PARAM_STR, "seat_video_mode"),                                              \
+        PARAM_FIELD(type, seat.rom, PARAM_STR, "seat_rom"),                                                            \
+        PARAM_FIELD(type, seat.monitor, PARAM_STR, "seat_monitor"),                                                    \
+        PARAM_FIELD(type, seat.sense, PARAM_UINT, "seat_sense"),                                                       \
+        PARAM_FIELD(type, seat.connected, PARAM_BOOL, "seat_connected")
+
+// The slot hooks (card_slot_ops_t) every bus answers from its card's own
+// operations the same way: slot_display, slot_reset, slot_power_on and
+// slot_vram, for cards of struct `card_type`, whose `ops` has `display`,
+// `reset`, `power_on` and `vram`.  Each bus's class file stamps them once.
+#define CARD_SLOT_HOOKS(card_type)                                                                                     \
+    /* The display the card produces now (NULL: none) */                                                               \
+    static struct display *slot_display(card_slot_t *s) {                                                              \
+        card_type *card = s->card;                                                                                     \
+        return card->ops && card->ops->display ? card->ops->display(card) : NULL;                                      \
+    }                                                                                                                  \
+    /* The bus's reset line reaches the card */                                                                        \
+    static void slot_reset(card_slot_t *s) {                                                                           \
+        card_type *card = s->card;                                                                                     \
+        if (card->ops && card->ops->reset)                                                                             \
+            card->ops->reset(card, s->cfg);                                                                            \
+    }                                                                                                                  \
+    /* The card's own power-on; a card with no hooks has nothing the power held */                                     \
+    static bool slot_power_on(card_slot_t *s) {                                                                        \
+        card_type *card = s->card;                                                                                     \
+        if (!card->ops)                                                                                                \
+            return true;                                                                                               \
+        if (!card->ops->power_on)                                                                                      \
+            return false;                                                                                              \
+        card->ops->power_on(card, s->cfg);                                                                             \
+        return true;                                                                                                   \
+    }                                                                                                                  \
+    /* The card's VRAM, its buffer in *base (0: none) */                                                               \
+    static size_t slot_vram(card_slot_t *s, uint8_t **base) {                                                          \
+        card_type *card = s->card;                                                                                     \
+        return card->ops && card->ops->vram ? card->ops->vram(card, base) : 0;                                         \
+    }
 
 // The slot node's `number` and `empty` attributes, for each bus's slot class.
 value_t card_slot_attr_number(struct object *self, const struct member *m);

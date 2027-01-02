@@ -779,10 +779,7 @@ void cuda_host_power_cycle(cuda_t *cuda) {
 void cuda_delete(cuda_t *cuda) {
     if (!cuda)
         return;
-    // Its event types and the engine's, removed with whatever is queued
     adb_mcu_delete(&cuda->mcu);
-    scheduler_forget_source(cuda->mcu.sched, cuda);
-    adb_detach_bus(cuda->mcu.adb); // its node is a child of this one's
     object_destroy(&cuda->object);
     free(cuda);
 }

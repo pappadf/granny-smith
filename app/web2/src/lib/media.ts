@@ -1,6 +1,6 @@
 // Media-type descriptor map. Each entry knows where to persist its kind in
 // OPFS, how to validate a candidate file via gsEval, and how to derive its
-// final filename. Mirrors app/web/js/media-types.js.
+// final filename.
 
 import { ROMS_DIR, VROMS_DIR, PROMS_DIR, FD_DIR, HD_DIR, CD_DIR } from './opfsPaths';
 import { isGsObject } from './gsResult';

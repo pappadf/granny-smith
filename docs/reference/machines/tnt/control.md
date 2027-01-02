@@ -5,8 +5,8 @@
 <!-- gs-doc-status: partial -->
 
 Control (Apple 343S1154) is the display controller of the Power Macintosh
-7500, 7600, 8500 and 8600: it generates video timing and addresses the
-frame buffer. It sits on the display (VCI) bus behind the Chaos bridge
+7300, 7500, 7600, 8500 and 8600: it generates video timing and addresses
+the frame buffer. It sits on the display (VCI) bus behind the Chaos bridge
 ([bandit.md](bandit.md) §3.10), and works with the RaDACal, the RAMDAC
 whose byte registers Grand Central decodes at `+$1B000`
 ([grand-central.md](grand-central.md) §2.5). The 7200 has Platinum in its
@@ -27,8 +27,8 @@ The frame buffer is VRAM in four 1 MB SIMM slots, 2 MB or 4 MB fitted
 | Machine | Control | Reference |
 |---|---|---|
 | Power Macintosh 7500, 8500 | yes | [pm7500.md](pm7500.md), [pm8500.md](pm8500.md) |
-| Power Macintosh 7600, 8600 | yes | [pm7600.md](pm7600.md), [pm8600.md](pm8600.md) |
-| Power Macintosh 7300, 9500, 9600 | no onboard video | [pm9500.md](pm9500.md) |
+| Power Macintosh 7300, 7600, 8600 | yes | [pm7300.md](pm7300.md), [pm7600.md](pm7600.md), [pm8600.md](pm8600.md) |
+| Power Macintosh 9500, 9600 | no onboard video | [pm9500.md](pm9500.md) |
 | Power Macintosh 7200 | Platinum instead | [platinum.md](platinum.md) |
 
 ### 1.3 As a PCI function

@@ -581,8 +581,11 @@ void adb_mcu_attach(adb_mcu_t *m, struct object *object) {
 }
 
 void adb_mcu_delete(adb_mcu_t *m) {
-    if (m->sched)
+    if (m->sched) {
         scheduler_forget_source(m->sched, m);
+        scheduler_forget_source(m->sched, m->chip);
+    }
+    adb_detach_bus(m->adb);
 }
 
 void adb_mcu_checkpoint(adb_mcu_t *m, checkpoint_t *cp) {
