@@ -62,7 +62,6 @@ import { onDownloadChunk } from './download';
 import gsAudioWorkletUrl from '@/audio/gsAudio.worklet.ts?worker&url';
 import { audioTargetLatencyFromQuery } from '@/audio/latency';
 import { claimMachine } from '@/lib/machineId';
-import { leaveOtherBuildsMachine, otherBuildText } from './otherBuild';
 import {
   collectLogLines,
   routePrintLine,
@@ -327,6 +326,8 @@ async function bootstrapModule(canvas: HTMLCanvasElement): Promise<void> {
   // runs under an identity of its own (lib/machineId.ts claimMachine), so it
   // is not offered, and cannot clear or overwrite, the other tab's state.
   // A machine another version of the page saved is left to that version.
+  // (Loaded here: otherBuild imports this module.)
+  const { leaveOtherBuildsMachine, otherBuildText } = await import('./otherBuild');
   const build = await gsEval('checkpoint.build');
   const other = typeof build === 'string' ? await leaveOtherBuildsMachine(build) : null;
   const { identity: id, shared } = await claimMachine();

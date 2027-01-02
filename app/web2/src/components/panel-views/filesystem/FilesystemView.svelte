@@ -18,7 +18,7 @@
     type BulkResult,
     type ProgressFn,
   } from '@/bus/fsOps';
-  import { saveFiles, saveRawImage } from '@/bus/saveAttached';
+  import { savedStateText, saveFiles, saveRawImage } from '@/bus/saveAttached';
   import { isExpandable, isInImageSpace, listViaVfs } from '@/lib/diskImage';
   import {
     mountImage,
@@ -151,10 +151,7 @@
       if (!p.startsWith(`${CHECKPOINT_DIR}/`)) continue;
       const dir = p.slice(CHECKPOINT_DIR.length + 1).split('/')[0];
       if (!(await heldByAnotherTab(dir))) continue;
-      showNotification(
-        `Can't ${verb} '${p.split('/').pop()}'. ${OTHER_TAB_REFUSAL}.`,
-        'warning',
-      );
+      showNotification(`Can't ${verb} '${p.split('/').pop()}'. ${OTHER_TAB_REFUSAL}.`, 'warning');
       return true;
     }
     const used = await imageInUseUnder(paths);
@@ -993,7 +990,7 @@
       const r = await saveRawImage(target, showProgress);
       if (r.ok)
         showNotification(
-          `Exported '${name}' as a raw image${r.live ? ', as the machine has it now' : ''}`,
+          `Exported '${name}' as a raw image${r.live ? savedStateText({ live: [name], ejected: [] }) : ''}`,
           'info',
         );
       else if (r.error !== 'cancelled')
@@ -1039,8 +1036,7 @@
       const why = result.firstError ? `: ${result.firstError}` : '';
       showNotification(`Saved ${ok}/${result.total}${why}`, ok ? 'warning' : 'error');
     } else if (files.length === 1) {
-      const live = result.live.length ? ' as the machine has it now' : '';
-      showNotification(`Saving '${files[0].split('/').pop()}'${live}`, 'info');
+      showNotification(`Saving '${files[0].split('/').pop()}'${savedStateText(result)}`, 'info');
     } else {
       showNotification(`Saving ${files.length} files`, 'info');
     }

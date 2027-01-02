@@ -321,7 +321,7 @@ export function startupWarning(
   if (!profile.storage.some((b) => b.mac_os_x)) return null;
   const volume = partitions[positionKey(s)]?.find((p) => p.partition === s.partition);
   if (!volume?.powerpc_booter) return null;
-  return 'Mac OS X starts from an ATA disk only. Add a hard disk on an ATA bus and choose this image there.';
+  return 'Mac OS X starts from an ATA disk only. Remove this disk here, then add a hard disk on an ATA bus and choose the image there.';
 }
 
 // Keep the startup device's partition one its disk has: with the disk's

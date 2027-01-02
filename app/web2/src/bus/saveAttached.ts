@@ -20,7 +20,7 @@ import { callStatement } from '@/lib/typeDescriptor';
 import { consoleEcho } from '@/state/console.svelte';
 import { askText } from '@/state/dialogs.svelte';
 import { showNotification } from '@/state/toasts.svelte';
-import { gsErrorText, isGsError } from './emulator';
+import { gsErrorText, gsEval, isGsError } from './emulator';
 import { downloadFiles, downloadRawImage, type ProgressFn } from './fsOps';
 import { exportImage, imageExportName, imageFileName, writableBays } from './media';
 import { opfs } from './opfs';
@@ -97,34 +97,71 @@ async function saveLive(
   if (!saveBlob(await opfs.readFile(from), as)) throw new Error(`cannot save ${as}`);
 }
 
+// Save the disk stored at `path`, which the machine has ejected with its
+// writes kept, as it was ejected.
+async function saveEjected(path: string): Promise<void> {
+  const as = fileName(path);
+  const dest = scratchPath(sanitizeName(as) || 'disk.img');
+  const ok = await gsEval('machine.export_ejected', [path, dest]);
+  if (ok !== true) {
+    await rmPath(dest);
+    throw new Error(isGsError(ok) ? gsErrorText(ok) : 'the disk could not be exported');
+  }
+  setTimeout(() => void rmPath(dest), KEEP_EXPORT_MS);
+  if (!saveBlob(await opfs.readFile(dest), as)) throw new Error(`cannot save ${as}`);
+}
+
+// The stored files of the disks this machine ejected with writes of its own,
+// which it keeps (machine.ejected).
+async function ejectedPaths(): Promise<Set<string>> {
+  const list = await gsEval('machine.ejected');
+  return new Set(
+    (Array.isArray(list) ? (list as { source?: unknown }[]) : [])
+      .map((e) => e?.source)
+      .filter((s): s is string => typeof s === 'string'),
+  );
+}
+
+// What a notice adds to "Saving 'x'" for a disk saved with the Mac's work in
+// it: a Mac writes to its disks late.
+export function savedStateText(r: { live: string[]; ejected: string[] }): string {
+  if (r.ejected.length) return ' as the Mac left it when it was ejected';
+  return r.live.length
+    ? ' as the Mac has written it so far. To be sure of its latest changes, shut the Mac down first'
+    : '';
+}
+
 const fileName = (path: string) => path.split('/').pop() ?? path;
 
 // Save stored files to the computer (downloadFiles), a disk that is in a
-// drive of this machine with everything the machine wrote to it: `live`
-// names those.
+// drive of this machine with everything the machine wrote to it (`live`
+// names those), and one it has ejected as it was then (`ejected`).
 export async function saveFiles(
   paths: string[],
   onItem?: ProgressFn,
   onProgress?: (done: number, total: number) => void,
-): Promise<Awaited<ReturnType<typeof downloadFiles>> & { live: string[] }> {
+): Promise<Awaited<ReturnType<typeof downloadFiles>> & { live: string[]; ejected: string[] }> {
   const bays = await writableBays();
+  const kept = await ejectedPaths();
   const out = {
     total: paths.length,
     failures: [] as string[],
     firstError: '',
     forkless: [] as string[],
     live: [] as string[],
+    ejected: [] as string[],
   };
   for (const [i, path] of paths.entries()) {
     const name = fileName(path);
     onItem?.(name, i, paths.length);
     const bay = bays.get(path);
-    if (bay) {
+    if (bay || kept.has(path)) {
       try {
-        await saveLive(bay, name, onProgress);
-        out.live.push(name);
+        if (bay) await saveLive(bay, name, onProgress);
+        else await saveEjected(path);
+        (bay ? out.live : out.ejected).push(name);
       } catch (e) {
-        console.error('saving a disk in a drive failed', e);
+        console.error('saving an attached disk failed', e);
         out.failures.push(name);
         out.firstError ||= e instanceof Error ? e.message : String(e);
       }

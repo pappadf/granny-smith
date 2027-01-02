@@ -34,6 +34,7 @@ import { writeToOpfs } from './upload';
 import { findStoredCopy, rmPath, uniquePath } from './vfs';
 import { xferChunkBytes, xferUdifAppend, xferRead } from './xfer';
 import { showNotification } from '@/state/toasts.svelte';
+import { routePrintLine } from './logSink';
 import { bumpImagesRevision } from '@/state/images.svelte';
 import { setActivityCancel, setActivityDetail } from '@/state/activity.svelte';
 import { formatSize } from '@/lib/format';
@@ -288,6 +289,12 @@ async function headOf(
 
 let persistAsked = false;
 
+// Why a file was not stored: as a notice, and in the Terminal, where it stays.
+function refuse(msg: string, severity: 'error' | 'warning'): void {
+  showNotification(msg, severity);
+  routePrintLine(`import: ${msg}`);
+}
+
 // Refuse up front when even the compressed source will not fit, and ask once
 // that the origin's storage not be evicted under pressure (nothing else in
 // the app asks, and an evicted origin loses every image and checkpoint).
@@ -305,7 +312,7 @@ async function preflight(name: string, sourceBytes: number | null): Promise<bool
     // The stored image is at most about the decoded size, at least what the
     // source compresses to; the source's own size is the cheap bound.
     if (free !== null && sourceBytes !== null && free < Math.min(sourceBytes, 64 * 1024 * 1024)) {
-      showNotification(`Not enough browser storage for ${name}: ${formatSize(free)} free`, 'error');
+      refuse(`Not enough browser storage for ${name}: ${formatSize(free)} free`, 'error');
       return false;
     }
     return true;
@@ -365,7 +372,7 @@ async function placeUdif(
     const refused = admit ? await admit(cat, part) : null;
     if (refused) {
       await rmPath(part);
-      showNotification(`'${name}' ${refused}`, 'error');
+      refuse(`'${name}' ${refused}`, 'error');
       return null;
     }
     await gsEval('files.mkdir', [d.persistDir]);
@@ -380,7 +387,7 @@ async function placeUdif(
     const { path: dest } = await uniquePath(d.persistDir, storedDmgName(name));
     const moved = await gsEval('files.mv', [part, dest]);
     if (!gsOk(moved)) {
-      showNotification(`Could not store ${name}: ${gsReason(moved)}`, 'error');
+      refuse(`Could not store ${name}: ${gsReason(moved)}`, 'error');
       await rmPath(part);
       return null;
     }
@@ -393,7 +400,7 @@ async function placeUdif(
     : 'medium of that kind';
   // The reason, when the core has one (a UDIF in a compression it cannot
   // decode), in place of the bare verdict.
-  showNotification(`'${name}' ${reject ?? `is not a valid ${what}`}`, 'error');
+  refuse(`'${name}' ${reject ?? `is not a valid ${what}`}`, 'error');
   return null;
 }
 
@@ -582,7 +589,7 @@ async function importDecoded(
             ),
         );
         // The reason names the staged copy; the user knows the file by its name.
-        if (!isGsObject(r)) throw new Error(gsReason(r).split(staged).join(name));
+        if (!isGsObject(r)) throw new Error(asNamed(gsReason(r), staged, name));
       } finally {
         await rmPath(staged);
       }
@@ -627,6 +634,13 @@ async function importDecoded(
     await rmPath(part);
     await rmPath(`${part}.re`);
   }
+}
+
+// `reason` with the staged copy at `path`, by its path or its name alone,
+// called `name`.
+function asNamed(reason: string, path: string, name: string): string {
+  const file = path.split('/').pop() ?? path;
+  return reason.split(path).join(name).split(file).join(name);
 }
 
 // A Mac archive (StuffIt, Compact Pro, BinHex, MacBinary): staged as it is
@@ -800,11 +814,11 @@ export async function importImage(
       if (first) return first;
       if (member !== null) {
         const shown = tried.slice(0, 5).join(', ');
-        showNotification(
+        refuse(
           `"${member}" is not in ${name}${tried.length ? ` (it has ${shown}${tried.length > 5 ? ', ...' : ''})` : ''}`,
           'error',
         );
-      } else showNotification(`No mountable media inside ${name}`, 'warning');
+      } else refuse(`No mountable media inside ${name}`, 'warning');
       return { handled: true, path: null };
     }
     return await importDecoded(src, name, opts, cancelled, (w) => (live.reader = w));
@@ -814,7 +828,7 @@ export async function importImage(
       showNotification(`Import of ${name} cancelled`, 'info');
     } else {
       const msg = e instanceof Error ? e.message : String(e);
-      showNotification(`Could not import ${name}: ${storageReason(msg)}`, 'error');
+      refuse(`Could not import ${name}: ${storageReason(msg)}`, 'error');
       console.error('[importImage]', e);
     }
     return { handled: true, path: null };

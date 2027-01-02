@@ -78,8 +78,8 @@ function write(m: MachineIdentity): void {
     writeLS(KEY, JSON.stringify(m));
     return;
   }
-  const { [ownBuild]: _old, ...others } = readBuilds();
-  const kept = Object.entries(others).slice(1 - BUILDS_KEPT);
+  const others = Object.entries(readBuilds()).filter(([build]) => build !== ownBuild);
+  const kept = others.slice(1 - BUILDS_KEPT);
   writeLS(KEYS.checkpointMachines, JSON.stringify({ ...Object.fromEntries(kept), [ownBuild]: m }));
 }
 

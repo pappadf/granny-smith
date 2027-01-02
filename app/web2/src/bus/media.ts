@@ -61,7 +61,7 @@ async function sayImageNotice(bay: string, path: string): Promise<void> {
   if (typeof notice !== 'string' || !notice) return;
   showNotification(
     `${path.split('/').pop()}: ${notice}`,
-    notice.includes('cannot start') ? 'warning' : 'info',
+    /cannot start|cannot be used/.test(notice) ? 'warning' : 'info',
     [{ label: 'OK', action: () => {} }],
   );
 }

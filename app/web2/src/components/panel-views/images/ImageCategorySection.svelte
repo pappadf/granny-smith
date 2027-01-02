@@ -30,11 +30,12 @@
   } from '@/bus/media';
   import { pathSize, pathExists, rmPath } from '@/bus/vfs';
   import { savedMacsNeeding, savedMacsText, saveWithoutEjected } from '@/bus/savedUse';
+  import { moveRecentFile } from '@/state/recent.svelte';
   import { showNotification } from '@/state/toasts.svelte';
   import type { OpfsEntry, ImageCategory } from '@/bus/types';
   import { LARGE_IMPORT_BYTES, type MediaTypeId } from '@/lib/media';
   import { formatSize } from '@/lib/format';
-  import { saveFiles, saveRawImage } from '@/bus/saveAttached';
+  import { savedStateText, saveFiles, saveRawImage } from '@/bus/saveAttached';
   import { storedDmgName } from '@/bus/importImage';
   import { startActivity, endActivity, setActivityDetail } from '@/state/activity.svelte';
   import { machine } from '@/state/machine.svelte';
@@ -341,8 +342,8 @@
           `Could not save '${entry.name}'${r.firstError ? `: ${r.firstError}` : ''}`,
           'error',
         );
-      else if (r.live.length)
-        showNotification(`Saving '${entry.name}' as the machine has it now`, 'info');
+      else if (savedStateText(r))
+        showNotification(`Saving '${entry.name}'${savedStateText(r)}`, 'info');
     } finally {
       endActivity();
     }
@@ -354,7 +355,7 @@
       const r = await saveRawImage(entry.path, showProgress);
       if (r.ok)
         showNotification(
-          `Exported '${entry.name}' as a raw image${r.live ? ', as the machine has it now' : ''}`,
+          `Exported '${entry.name}' as a raw image${r.live ? savedStateText({ live: [entry.name], ejected: [] }) : ''}`,
           'info',
         );
       else if (r.error !== 'cancelled')
@@ -406,6 +407,7 @@
       }
       const st = r;
       await rmPath(entry.path);
+      moveRecentFile(entry.path, dest);
       showNotification(
         `'${entry.name}' compacted: ${formatSize(st.bytes_in ?? size ?? 0)} disk in ${formatSize(st.stored_bytes ?? 0)}`,
         'info',

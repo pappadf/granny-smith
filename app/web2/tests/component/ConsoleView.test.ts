@@ -35,6 +35,7 @@ vi.mock('@/bus/emulator', () => ({
   whenModuleReady: async () => {},
   isModuleReady: () => true,
   shellInterrupt: async () => 'nothing',
+  onCoreEvent: () => () => {},
   gsEvalLine: async (line: string) => {
     runs.push(line);
     if (blockRuns) await new Promise<void>((r) => (release = r));

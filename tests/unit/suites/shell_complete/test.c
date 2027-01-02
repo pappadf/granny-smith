@@ -224,6 +224,25 @@ TEST(test_command_line_positions) {
     ASSERT_TRUE(!has("tool."));
 }
 
+// A call written with parentheses: the argument the cursor is in, by its
+// commas; those of a nested call or a string are not this call's.
+TEST(test_call_arguments_have_a_context) {
+    build_tree();
+    complete("tool.copy(");
+    ASSERT_TRUE(g_out.has_context && strcmp(g_out.ctx_method, "tool.copy") == 0);
+    ASSERT_EQ_INT(0, g_out.ctx_arg_index);
+    complete("tool.copy(\"a,b\", ");
+    ASSERT_TRUE(g_out.has_context);
+    ASSERT_EQ_INT(1, g_out.ctx_arg_index);
+    complete("tool.copy(f(1, 2), \"");
+    ASSERT_EQ_INT(1, g_out.ctx_arg_index);
+    complete("tool.copy({src=");
+    ASSERT_TRUE(g_out.has_context);
+    ASSERT_EQ_INT(-1, g_out.ctx_arg_index);
+    complete("tool.copy(1, 2)");
+    ASSERT_TRUE(!g_out.has_context);
+}
+
 // Binding names resolve case-sensitively, so completion matches them the
 // same way: `$P<Tab>` must not offer `$pc`, which would not resolve.
 TEST(test_binding_completion_is_case_sensitive) {
@@ -307,6 +326,7 @@ TEST(test_named_path_argument_completes) {
 
 int main(void) {
     RUN(test_command_line_positions);
+    RUN(test_call_arguments_have_a_context);
     RUN(test_val_path_argument_gets_files);
     RUN(test_argument_named_path_without_flag_gets_none);
     RUN(test_flag_not_name_decides_per_slot);

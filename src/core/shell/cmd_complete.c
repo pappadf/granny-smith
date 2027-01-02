@@ -740,6 +740,19 @@ static void complete_head(const char *partial, struct completion *out) {
     complete_commands(partial, out);
 }
 
+// The argument context: the method's full path and the declared slot.
+static void set_context(node_t cmd, int slot, struct completion *out) {
+    const member_t *m = cmd.member;
+    char path[OBJ_PATH_MAX];
+    object_compute_path(cmd.obj, path, sizeof(path));
+    // A method path too long for the context field gives no context rather
+    // than a cut-short one
+    int cn = snprintf(out->ctx_method, sizeof(out->ctx_method), "%s%s%s", path, path[0] ? "." : "", m->name);
+    out->has_context = cn >= 0 && (size_t)cn < sizeof(out->ctx_method);
+    out->ctx_arg_index = slot;
+    out->ctx_arg_name = slot >= 0 ? m->method.args[slot].name : NULL;
+}
+
 // The arguments of the command statement `st`, whose head ends at
 // `head_end`, with the cursor at `cur`.
 static void complete_arguments(const char *line, const script_stmt_t *st, const char *head_end, const char *cur,
@@ -794,15 +807,7 @@ static void complete_arguments(const char *line, const script_stmt_t *st, const 
     const char *eq = is_named_word(partial, strlen(partial)) ? strchr(partial, '=') : NULL;
     int slot = eq ? script_arg_slot(m, 0, partial, (size_t)(eq - partial)) : script_arg_slot(m, pos, NULL, 0);
 
-    // The argument context: the method's full path and the declared slot.
-    char path[OBJ_PATH_MAX];
-    object_compute_path(cmd.obj, path, sizeof(path));
-    // A method path too long for the context field gives no context rather
-    // than a cut-short one
-    int cn = snprintf(out->ctx_method, sizeof(out->ctx_method), "%s%s%s", path, path[0] ? "." : "", m->name);
-    out->has_context = cn >= 0 && (size_t)cn < sizeof(out->ctx_method);
-    out->ctx_arg_index = slot;
-    out->ctx_arg_name = slot >= 0 ? m->method.args[slot].name : NULL;
+    set_context(cmd, slot, out);
     complete_method_arg(m, slot, partial, out);
 }
 
@@ -828,6 +833,63 @@ static bool is_command_line(const char *line, const char *ls, const char *cur) {
     return cmd;
 }
 
+// Deepest nesting of brackets the call context is looked for through.
+#define CALL_DEPTH_MAX 32
+
+// The start of the tree path that ends at `e` (identifiers, `.`, a leading
+// `$`, `[N]` indices).
+static const char *path_start(const char *ls, const char *e) {
+    while (e > ls && (script_ident_char(e[-1]) || e[-1] == '.' || e[-1] == '$' || e[-1] == '[' || e[-1] == ']'))
+        e--;
+    return e;
+}
+
+// The argument context of a call written with parentheses
+// (`files.create("/a", `): the innermost one the cursor is in, and the
+// argument counted by its commas.  An argument written as a table of named
+// values fills no slot of its own.
+static void call_context(const char *ls, const char *cur, struct completion *out) {
+    struct {
+        const char *open;
+        int commas;
+    } level[CALL_DEPTH_MAX];
+    int depth = 0;
+    script_quote_t q = {0};
+    for (const char *p = ls; p < cur; p++) {
+        if (!q.quote && !q.esc) {
+            if (*p == '(' || *p == '{' || *p == '[') {
+                if (depth == CALL_DEPTH_MAX)
+                    return;
+                level[depth].open = p;
+                level[depth++].commas = 0;
+            } else if ((*p == ')' || *p == '}' || *p == ']') && depth > 0) {
+                depth--;
+            } else if (*p == ',' && depth > 0) {
+                level[depth - 1].commas++;
+            }
+        }
+        script_quote_step(&q, *p);
+    }
+    bool table = false;
+    while (depth > 0 && *level[depth - 1].open != '(') {
+        table = table || *level[depth - 1].open == '{';
+        depth--;
+    }
+    if (depth == 0)
+        return;
+    const char *e = level[depth - 1].open;
+    while (e > ls && blank(e[-1]))
+        e--;
+    const char *s = path_start(ls, e);
+    char head[OBJ_PATH_MAX];
+    if (s == e || *s == '$' || !script_ident_start(*s) || !copy_word(head, sizeof(head), s, e))
+        return;
+    node_t cmd = object_resolve(object_root(), head);
+    if (!node_valid(cmd) || !cmd.member || cmd.member->kind != MK_METHOD)
+        return;
+    set_context(cmd, table ? -1 : script_arg_slot(cmd.member, level[depth - 1].commas, NULL, 0), out);
+}
+
 // A Lua line: complete the path (`machine.cpu.p`, `$p`) that ends at the
 // cursor, outside strings.  A word that is not a path gets nothing.
 static void complete_lua_word(const char *line, const char *ls, const char *cur, struct completion *out) {
@@ -838,9 +900,7 @@ static void complete_lua_word(const char *line, const char *ls, const char *cur,
     if (q.quote)
         return;
     // Back over the path: identifiers, `.`, a leading `$`, and `[N]` indices.
-    const char *w = cur;
-    while (w > ls && (script_ident_char(w[-1]) || w[-1] == '.' || w[-1] == '$' || w[-1] == '[' || w[-1] == ']'))
-        w--;
+    const char *w = path_start(ls, cur);
     if (w > ls && w[-1] == ':')
         return; // a method call on a Lua value (`s:fo`)
     if (w == cur || (*w != '$' && !script_ident_start(*w)))
@@ -894,6 +954,7 @@ void shell_complete(const char *line, int cursor_pos, struct completion *out) {
         ls--;
     // A Lua line: the path under the cursor.
     if (!is_command_line(line, ls, cur)) {
+        call_context(ls, cur, out);
         complete_lua_word(line, ls, cur, out);
         return;
     }
@@ -931,6 +992,10 @@ void shell_complete(const char *line, int cursor_pos, struct completion *out) {
         return;
     }
     // Past the head only a command takes argument-mode words.
+    if (*he == '(') {
+        call_context(ls, cur, out);
+        return;
+    }
     if (st->kind != SCRIPT_STMT_COMMAND || !blank(*he))
         return;
     complete_arguments(line, st, he, cur, out);
