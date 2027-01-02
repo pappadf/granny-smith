@@ -7,7 +7,7 @@
 
 > **See it:** [Demos of PlainTalk speech recognition, A/UX, Marathon, and more](GALLERY.md)
 
-> **Try it:** [Run Granny Smith in your browser](https://pappadf.github.io/gs-pages/v0.10.1/)
+> **Try it:** [Run Granny Smith in your browser](https://pappadf.github.io/gs-pages/v0.11.0/)
 > Use Chromium browser
 
 [![WebAssembly JIT Booting Mac OS X 10.0](https://i.ytimg.com/vi/ZQJO3JfnMM4/hq720.jpg)](https://www.youtube.com/watch?v=ZQJO3JfnMM4)
@@ -89,7 +89,7 @@ Keeping it simple means for users that the emulator runs in the browser with no 
 
 ## Getting Started
 
-1. **[Open Granny Smith](https://pappadf.github.io/gs-pages/v0.10.1/)** in a Chromium-based browser.
+1. **[Open Granny Smith](https://pappadf.github.io/gs-pages/v0.11.0/)** in a Chromium-based browser.
 2. Load a ROM for the machine you want (Granny Smith includes no Apple ROMs) and a disk with system software.
 3. Choose **New Machine**, pick the model and its disks, and click **Start**.
 
