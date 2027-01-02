@@ -590,6 +590,13 @@ bool system_keyboard_report_waiting(void) {
     return adb && adb_keyboard_report_waiting(adb);
 }
 
+// True while a key of an ADB keyboard is held down; the Plus's and the Lisa's
+// keyboards are not covered and answer false.
+bool system_keyboard_key_held(void) {
+    adb_t *adb = input_adb();
+    return adb && adb_keyboard_key_held(adb);
+}
+
 // True while host mouse input still waits for the guest to take it (ADB:
 // motion or a button change not yet reported, or events queued behind one;
 // quadrature: motion counts still to play out).  Lisa and machines without

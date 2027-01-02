@@ -65,8 +65,9 @@ static const uint8_t k_mouse_reg1[8] = {'g', 's', 'm', 's', 0x00, 72, 0x01, 0x01
 // The deltas one report carries on an axis: 7-bit signed.  The extended report
 // has room for 13 bits, but Linux (MkLinux DR3 and 6.1 alike) selects handler
 // $04 and decodes only bits 0-6 of each delta, so a wider one would move its
-// pointer the wrong way.  Longer motion takes several reports.
-#define MOUSE_DELTA_MIN (-64)
+// pointer the wrong way.  A/UX drops a delta of exactly -64, so the range is
+// symmetric.  Longer motion takes several reports.
+#define MOUSE_DELTA_MIN (-63)
 #define MOUSE_DELTA_MAX 63
 
 // ADB command byte bit-field masks
@@ -1103,6 +1104,14 @@ bool adb_keyboard_input_pending(const adb_t *adb) {
 // its own.
 bool adb_keyboard_report_waiting(const adb_t *adb) {
     return adb && ring_count(&adb->kbd_queue) > 0;
+}
+
+// True while the host holds any key down.
+bool adb_keyboard_key_held(const adb_t *adb) {
+    for (int k = 0; adb && k < 128; k++)
+        if (adb->kbd_pressed[k])
+            return true;
+    return false;
 }
 
 // True while host mouse input waits for the guest: motion or a button

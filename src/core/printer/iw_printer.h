@@ -101,6 +101,7 @@ void iw_printer_network_plug(void);
 // Status for the PAP status word and the UI
 bool iw_printer_paper_out(const iw_printer_t *p);
 bool iw_printer_selected(const iw_printer_t *p);
+bool iw_printer_color_ribbon(const iw_printer_t *p);
 bool iw_printer_sheet_feeder(const iw_printer_t *p);
 bool iw_printer_busy(const iw_printer_t *p); // a job is in progress
 const char *iw_printer_name(const iw_printer_t *p);

@@ -73,12 +73,13 @@ and the Finder reports too little memory for everything
 ### 3.4 FPGetVolParms ([afp.md](../../../reference/protocols/afp.md) §4.15)
 
 Bytes Free and Bytes Total come from the host filesystem (`statvfs`), clamped
-to 2 GB − 1 KB. An AFP 2.0 session (System 6) is clamped further, to 65535 ×
-16 KB (just under 1 GB): its client builds an HFS volume record of at most
-65535 allocation blocks, so a larger volume gets 32 KB blocks, and System 6's
-Finder then reports every file as about 2 GB on disk ("16 bytes used,
-2,097,600K on disk"). At 16 KB blocks it reports "16K on disk". System 7.5
-(AFP 2.1) handles 32 KB blocks and keeps the 2 GB figure.
+to 65535 × 16 KB (just under 1 GB, `AFP_VOL_SIZE_CEILING`): a client builds an
+HFS volume record of at most 65535 allocation blocks, so a larger volume gets
+32 KB blocks, and the Finders of System 6 and 7.1 then report every file as 1
+or 2 GB on disk ("16 bytes used, 2,097,600K on disk"). At 16 KB blocks they
+report "16K on disk". System 7.5 handles 32 KB blocks, but negotiates AFP 2.1
+as 7.1 does, so the server cannot tell the two apart and holds every session
+to the same size. A file itself may still grow to 2 GB − 1 KB.
 
 A host volume larger than the ceiling is scaled down whole
 (`afp_volume_space_fit`): Bytes Total is the ceiling and Bytes Free the same
@@ -496,8 +497,9 @@ advertises the single UAM "No User Authent", `FPLogin` accepts only that UAM,
 `FPLoginCont` is unreachable, `FPChangePassword` returns `CallNotSupported`,
 `FPGetUserInfo` reports user and group 0, and `FPMapID` / `FPMapName` answer
 with a fixed "guest" / "staff" pair. Directory access rights are the constant
-`0x07070707` — full Search/Read/Write in all four right bytes — which is what
-makes a guest mount writable.
+`0x87070707` — full Search/Read/Write in all four right bytes, and the caller
+as the owner — which is what makes a guest mount writable, and what makes the
+Finder keep the icon positions of the files in it.
 
 The extension points, should that stance ever change:
 

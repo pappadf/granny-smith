@@ -139,6 +139,10 @@ bool iw_printer_selected(const iw_printer_t *p) {
     (void)p;
     return true;
 }
+bool iw_printer_color_ribbon(const iw_printer_t *p) {
+    (void)p;
+    return false;
+}
 bool iw_printer_sheet_feeder(const iw_printer_t *p) {
     (void)p;
     return false;

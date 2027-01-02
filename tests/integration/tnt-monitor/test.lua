@@ -51,6 +51,14 @@ for _, m in ipairs({{"multiscan_17", 832, 624}, {"multiscan_20", 1152, 870}}) do
     assert(machine.screen.source.height == m[3], F"${m[1]}: ${m[3]} lines (got ${machine.screen.source.height})")
 end
 
+-- The 8500's driver starts the 17" band in Millions inside one 2 MB bank, where
+-- the last row's margin ends past the store: the picture is shown all the same.
+machine.boot{model = "pm8500", ram = 32768, monitor = "multiscan_17", rom = vars.ROM}
+until_screen(832, 624)
+machine.scheduler.run(300000000)
+assert(machine.screen.source.width == 832, F"8500 multiscan_17: 832 across (got ${machine.screen.source.width})")
+assert(machine.screen.source.base ~= 0, "8500 multiscan_17: the raster scans the VRAM, not the blank buffer")
+
 -- The default is still the 13"/14" strap.
 machine.boot{model = "pm7500", ram = 32768, rom = vars.ROM}
 until_screen(640, 480)

@@ -80,6 +80,9 @@ bool adb_keyboard_input_pending(const adb_t *adb);
 // Talk R0 reply included
 bool adb_keyboard_report_waiting(const adb_t *adb);
 
+// True while the host holds any key down
+bool adb_keyboard_key_held(const adb_t *adb);
+
 // === Auto-poll, as the host sees it =======================================
 //
 // Every ADB transceiver -- the VIA-side one, Egret, Cuda, the IIfx's SWIM IOP

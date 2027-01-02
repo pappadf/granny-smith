@@ -186,6 +186,10 @@ bool iw_printer_selected(const iw_printer_t *p) {
     return !p->set.panel_deselected && p->interp.st.selected;
 }
 
+bool iw_printer_color_ribbon(const iw_printer_t *p) {
+    return p->set.icfg.color_ribbon;
+}
+
 bool iw_printer_sheet_feeder(const iw_printer_t *p) {
     return p->set.icfg.sheet_feeder;
 }

@@ -218,7 +218,7 @@ static void tnt_control_update(tnt_control_t *c) {
     // with a height the blank buffer can actually serve, instead of keeping
     // the large geometry over a clamped fill.
     bool blanked = (c->reg[CR_CTRL] & 0x400u) || pitch == 0;
-    display_set_scanout(&c->fb.display, blanked ? NULL : c->fb.vram, TNT_VRAM_SIZE, base, stride, width, height,
+    display_set_scanout(&c->fb.display, blanked ? NULL : c->fb.vram, TNT_VRAM_SCAN_SIZE, base, stride, width, height,
                         c->fb.blank, TNT_VRAM_SIZE);
     blanked = c->fb.display.bits == c->fb.blank;
 
@@ -255,7 +255,7 @@ static void tnt_control_update(tnt_control_t *c) {
 // The composite itself is the shared one (tnt_fb.c), over the scan base
 // update() programmed and the misc $10/$11 X pair.
 static void control_compose(tnt_control_t *c) {
-    tnt_fb_compose(&c->fb, &c->pal, c->rad_ctrl, RD_BE16(c->rad_misc), control_scan_base(c), TNT_VRAM_SIZE);
+    tnt_fb_compose(&c->fb, &c->pal, c->rad_ctrl, RD_BE16(c->rad_misc), control_scan_base(c), TNT_VRAM_SCAN_SIZE);
 }
 
 static struct display *tnt_control_display(tnt_control_t *c) {
