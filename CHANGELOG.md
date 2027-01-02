@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [v0.11.0] — 2027-01-01
+## [v0.11.0] — 2027-01-02
 
 ### Added
 - **32 more Macs** — each boots to the Finder on its original ROM:
@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Macintosh II and LC:** II (optionally with the 68851 PMMU, on a new 68020 core), II FDHD, LC, LC II, LC III, LC III+, LC 475, LC 520, LC 550 and LC 575.
   - **Centris and Quadra:** Centris 610 and 650, Quadra 605, 610, 650 and 800.
   - **Power Macintosh:** 7200, 7300, 7600, 8600 and 9600, and the Workgroup Server 9150/80 and 9150/120.
-- **More operating systems verified** — Rhapsody DR2 and OS/2 Warp PowerPC Edition on the 8500, Mac OS 8.6 and 9 on the 7500, Debian Linux on the IIci and Quadra 950, and A/UX 1.1 (IIx) and 2.0.1 (IIci).
+- **More operating systems verified** — OS/2 Warp PowerPC Edition and Rhapsody DR2 on the 8500 (install Rhapsody on a hard disk at ID 0 of the CD-ROM drive's bus, **SCSI**, not on **Internal fast SCSI**, where New Machine puts it), Mac OS 8.6 and 9 on the 7500, Debian Linux on the IIci and Quadra 950, and A/UX 1.1 (IIx) and 2.0.1 (IIci).
 - **ATI Rage 128 GL** — a PCI card with 2D and 3D acceleration, on the browser's GPU where WebGPU is available; runs Quake III Arena on the G3.
 - **Apple QuickDraw 3D Accelerator Card** — the 1995 PCI card, driven by Apple's own driver and RAVE plug-in.
 - **More cards** — the Macintosh II Video Card (NuBus); the Cirrus 54M30 VGA and Symbios 53C825A SCSI chips of the Network Server as cards for any PCI slot. The Display Card 8•24 GC supports every monitor of Apple's ROM, on the generic ROM too.
