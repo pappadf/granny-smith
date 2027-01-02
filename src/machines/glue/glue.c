@@ -8,6 +8,7 @@
 #include "glue.h"
 
 #include "amu.h"
+#include "common.h"
 
 #include "config_seed.h"
 #include "machine_build.h"
@@ -52,11 +53,11 @@ static void glue_scsi_drq(void *rx, bool level) {
 // no such pair is presented as one bank.
 static void glue_split_ram_banks(uint32_t total, uint32_t *bank_a, uint32_t *bank_b) {
     static const uint32_t legal[] = {64u << 20, 16u << 20, 4u << 20, 1u << 20}; // descending
-    for (size_t i = 0; i < sizeof legal / sizeof legal[0]; i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(legal); i++) {
         if (legal[i] > total)
             continue;
         uint32_t rem = total - legal[i];
-        for (size_t j = i; j < sizeof legal / sizeof legal[0]; j++)
+        for (size_t j = i; j < GS_ARRAY_LEN(legal); j++)
             if (rem == 0 || rem == legal[j]) {
                 *bank_a = legal[i];
                 *bank_b = rem;
@@ -142,7 +143,7 @@ void glue_via2_soft_power(glue_state_t *st, uint8_t level) {
         st->soft_power_armed = true;
     if (st->soft_power_armed && !pb2) {
         st->soft_power_armed = false;
-        m68k_board_power_off(st->cfg, 0);
+        system_power_off();
     }
 }
 
@@ -289,7 +290,7 @@ static const class_desc_t glue_board_class = {
 static void glue_children(const void *params, struct object_emit *e) {
     const machine_build_params_t *p = params;
     const glue_board_t *board = (const glue_board_t *)p->profile->board;
-    m68k_board_core_children_vias(e, p, board->desc, M68K_CORE_VIA2 | M68K_CORE_SCC_PCLK_3672, &board->straps);
+    m68k_board_core_children(e, p, board->desc, M68K_CORE_VIA2 | M68K_CORE_SCC_PCLK_3672, &board->straps);
     object_emit_child(e, "board", &glue_board_class, &p->profile);
     object_emit_with(e, "adb_transceiver", &adb_transceiver_class, &machine_adb_build_ops, 0, NULL);
     // SE/30, IIcx and IIx: an NCR 5380 behind the glue's own decode.

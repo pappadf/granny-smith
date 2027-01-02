@@ -105,11 +105,6 @@ static int gz_parse_header(const uint8_t *p, size_t len, gz_header_t *h) {
     return 0;
 }
 
-bool gz_detect(const uint8_t *src, size_t len) {
-    gz_header_t h;
-    return len >= 18 && gz_parse_header(src, len, &h) == 0;
-}
-
 static bool gz_detect_probe(const peel_probe_t *p) {
     return p->size >= 18 && gz_parse_header(p->head, p->head_len, &(gz_header_t){0}) == 0;
 }

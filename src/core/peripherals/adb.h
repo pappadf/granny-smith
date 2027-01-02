@@ -241,7 +241,5 @@ void adb_bus_made(struct object_emit *e);
 struct object *adb_attach_bus(adb_t *adb, struct object *parent);
 // Take the bus off its parent before the parent's node goes.
 void adb_detach_bus(adb_t *adb);
-// The bus's node, or NULL before it is attached.
-struct object *adb_bus_object(adb_t *adb);
 
 #endif // ADB_H

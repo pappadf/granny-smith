@@ -57,18 +57,6 @@ peel_err_t *make_err(const char *fmt, ...)
 void peel_append_segment(char *dst, size_t cap, size_t *pos, const uint8_t *name, size_t n);
 
 // ============================================================================
-// Extent Checks
-// ============================================================================
-
-// Does [off, off + len) lie inside a buffer of `total` bytes?  Wrap-safe:
-// never forms off + len, which a 32-bit size_t (the wasm32 build) wraps for
-// lengths an archive can simply claim.  Every format locates its forks with
-// lengths read from the archive; this is the one check they all use.
-static inline bool peel_extent_fits(size_t off, uint64_t len, size_t total) {
-    return off <= total && len <= (uint64_t)(total - off);
-}
-
-// ============================================================================
 // Finder flags cleared when a wrapper is decoded
 // ============================================================================
 
@@ -89,8 +77,6 @@ static inline bool peel_extent_fits(size_t off, uint64_t len, size_t total) {
 
 bool hqx_detect(const uint8_t *src, size_t len);
 
-bool bin_detect(const uint8_t *src, size_t len);
-
 bool sit_detect(const uint8_t *src, size_t len);
 
 // A StuffIt signature at offset 0 (sit_detect also finds embedded ones).
@@ -99,8 +85,6 @@ bool sit_detect_at_start(const uint8_t *src, size_t len);
 bool cpt_detect(const uint8_t *src, size_t len);
 
 bool zip_detect(const uint8_t *src, size_t len);
-
-bool gz_detect(const uint8_t *src, size_t len);
 
 bool tar_detect(const uint8_t *src, size_t len);
 

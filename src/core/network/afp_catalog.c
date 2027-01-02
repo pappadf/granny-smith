@@ -433,7 +433,7 @@ bool afp_catalog_path(afp_catalog_t *cat, uint32_t cnid, char *out, size_t cap) 
     const char *parts[AFP_CAT_MAX_PATH / 2];
     size_t n = 0;
     uint32_t cur = cnid;
-    while (cur != AFP_CNID_ROOT && n < sizeof(parts) / sizeof(parts[0])) {
+    while (cur != AFP_CNID_ROOT && n < GS_ARRAY_LEN(parts)) {
         long si = slot_of(cat, cur);
         if (si < 0 || cat->slots[si].dead)
             return false; // a tombstoned entry, or one under a deleted folder, has no path

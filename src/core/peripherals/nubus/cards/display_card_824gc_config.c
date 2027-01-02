@@ -6,6 +6,8 @@
 
 #include "display_card_824gc_config.h"
 
+#include "common.h"
+
 #include <stddef.h>
 
 // The geometry is the genuine v1.1 declaration ROM's (341-0266): the sResources
@@ -31,7 +33,7 @@ static const gc824_config_t s_configs[] = {
 };
 
 const gc824_config_t *gc824_config(unsigned code) {
-    for (size_t i = 0; i < sizeof s_configs / sizeof s_configs[0]; i++)
+    for (size_t i = 0; i < GS_ARRAY_LEN(s_configs); i++)
         if (s_configs[i].code == (code & 0xFu))
             return &s_configs[i];
     return NULL;

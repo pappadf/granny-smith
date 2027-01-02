@@ -241,15 +241,6 @@ static uint8_t bart_reg_peek8(void *ctx, uint32_t offset) {
     return bart_reg_access(ctx, offset, true);
 }
 
-static uint32_t bart_reg_read32(void *ctx, uint32_t offset) {
-    return ((uint32_t)bart_reg_read8(ctx, offset) << 24) | ((uint32_t)bart_reg_read8(ctx, offset + 1) << 16) |
-           ((uint32_t)bart_reg_read8(ctx, offset + 2) << 8) | bart_reg_read8(ctx, offset + 3);
-}
-
-static uint16_t bart_reg_read16(void *ctx, uint32_t offset) {
-    return (uint16_t)((bart_reg_read8(ctx, offset) << 8) | bart_reg_read8(ctx, offset + 1));
-}
-
 static void bart_reg_write8(void *ctx, uint32_t offset, uint8_t value) {
     pdm_bart_t *b = ctx;
     if (offset >= BART_REG_LIMIT) {
@@ -296,16 +287,6 @@ static void bart_reg_write8(void *ctx, uint32_t offset, uint8_t value) {
     }
 }
 
-static void bart_reg_write16(void *ctx, uint32_t offset, uint16_t value) {
-    bart_reg_write8(ctx, offset, (uint8_t)(value >> 8));
-    bart_reg_write8(ctx, offset + 1, (uint8_t)value);
-}
-
-static void bart_reg_write32(void *ctx, uint32_t offset, uint32_t value) {
-    bart_reg_write16(ctx, offset, (uint16_t)(value >> 16));
-    bart_reg_write16(ctx, offset + 2, (uint16_t)value);
-}
-
 // ============================================================
 // Wiring
 // ============================================================
@@ -314,14 +295,8 @@ static void bart_reg_write32(void *ctx, uint32_t offset, uint32_t value) {
 // the slots' claims, so each card's own regions answer the pages they occupy.
 static void bart_decode(pdm_bart_t *b, memory_map_t *map) {
     b->reg_interface.read_uint8 = bart_reg_read8;
-    b->reg_interface.read_uint16 = bart_reg_read16;
-    b->reg_interface.read_uint32 = bart_reg_read32;
     b->reg_interface.write_uint8 = bart_reg_write8;
-    b->reg_interface.write_uint16 = bart_reg_write16;
-    b->reg_interface.write_uint32 = bart_reg_write32;
-    b->reg_interface.peek_uint8 = bart_reg_peek8; // wider peeks compose
-    b->reg_interface.peek_uint16 = NULL;
-    b->reg_interface.peek_uint32 = NULL;
+    b->reg_interface.peek_uint8 = bart_reg_peek8; // the wider accesses compose (memory.h)
 
     // The register file.  Page granularity is ours, not the chip's; inside
     // the page the file answers $00..$87 and faults above it.

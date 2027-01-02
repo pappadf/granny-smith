@@ -47,7 +47,7 @@ static const char *const k_var_names[] = {
     "boot-device", "boot-file", "diag-device", "diag-file", "input-device", "output-device", "oem-banner", "oem-logo",
     "nvramrc", "boot-command"};
 
-#define OF_N_VARS (sizeof(k_var_names) / sizeof(k_var_names[0]))
+#define OF_N_VARS GS_ARRAY_LEN(k_var_names)
 
 // OF 1.0.5, as its format pass writes a blank store on both TNT ROMs; the
 // same values Apple prints as the defaults of a 9500 (Technical Note

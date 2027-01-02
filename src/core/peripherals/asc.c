@@ -31,6 +31,7 @@
 #include "asc.h"
 #include "audio_out.h"
 #include "checkpoint.h"
+#include "common.h"
 #include "log.h"
 #include "machine_profile.h" // machine_object()
 #include "object.h"
@@ -1588,5 +1589,5 @@ static const class_desc_t asc_detail_class = {
     .events = asc_events,
     .name = "asc_registers",
     .members = asc_detail_members,
-    .n_members = sizeof asc_detail_members / sizeof asc_detail_members[0],
+    .n_members = GS_ARRAY_LEN(asc_detail_members),
 };

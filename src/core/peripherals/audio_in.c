@@ -1215,7 +1215,7 @@ const class_desc_t audio_in_class = {
     .role = "audio_in",
     .doc = "The audio input: a WAV source, gain, level and injection into the guest",
     .members = audio_in_members,
-    .n_members = sizeof(audio_in_members) / sizeof(audio_in_members[0]),
+    .n_members = GS_ARRAY_LEN(audio_in_members),
 };
 
 // ---------------------------------------------------------------------------
@@ -1296,7 +1296,7 @@ static const class_desc_t audio_in_capture_class = {
     .name = "audio_in_capture",
     .doc = "Record what the audio-input source delivered to the guest",
     .members = ain_capture_members,
-    .n_members = sizeof(ain_capture_members) / sizeof(ain_capture_members[0]),
+    .n_members = GS_ARRAY_LEN(ain_capture_members),
 };
 
 // ---------------------------------------------------------------------------

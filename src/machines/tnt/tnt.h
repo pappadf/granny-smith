@@ -888,10 +888,6 @@ struct object;
 struct member;
 value_t tnt_gc_attr_control_depth(struct object *self, const struct member *m);
 value_t tnt_gc_attr_control_depth_set(struct object *self, const struct member *m, value_t in);
-// Momentary event on line n (edge-latch only; Levels untouched).
-static inline void tnt_gc_pulse_event(tnt_gc_t *gc, int n) {
-    macio_pulse_event(&gc->mio, n);
-}
 // Recompute the CPU external line for the selected clear mode (macio.h).
 static inline void tnt_gc_recompute(tnt_gc_t *gc) {
     macio_pic_recompute(&gc->mio);

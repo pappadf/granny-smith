@@ -204,8 +204,7 @@ A board with its own decode claims its RAM and ROM windows itself.
 #### 3.2.2 Device Regions
 
 `memory_map_add()` registers a level-1 claim of the pages a device covers
-(the `mapping_t` it keeps is the claim's owner, and what `memory_map_print`
-lists).  Each page it resolves to has:
+(the `mapping_t` it keeps is the claim's owner).  Each page it resolves to has:
 
 - no host sides (not direct-mapped)
 - `dev` = pointer to the device's `memory_interface_t` (read/write callbacks)

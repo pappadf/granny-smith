@@ -9,6 +9,7 @@
 // API and the fast-path aliases.
 
 #include "memory_class.h"
+#include "common.h"
 #include "description.h"
 
 #include "addr_format.h"
@@ -386,7 +387,7 @@ const class_desc_t memory_class = {
     .life = &memory_life,
     .name = "memory",
     .members = memory_members,
-    .n_members = sizeof(memory_members) / sizeof(memory_members[0]),
+    .n_members = GS_ARRAY_LEN(memory_members),
     .doc = "Guest memory: map, peek and poke",
 };
 
@@ -589,7 +590,7 @@ static const class_desc_t mem_peek_class = {
     .name = "peek",
     .doc = "Side-effect-free reads of guest memory by width",
     .members = mem_peek_members,
-    .n_members = sizeof(mem_peek_members) / sizeof(mem_peek_members[0]),
+    .n_members = GS_ARRAY_LEN(mem_peek_members),
 };
 
 // === memory.poke child class ================================================
@@ -673,7 +674,7 @@ static const class_desc_t mem_poke_class = {
     .name = "poke",
     .doc = "Writes to guest memory by width",
     .members = mem_poke_members,
-    .n_members = sizeof(mem_poke_members) / sizeof(mem_poke_members[0]),
+    .n_members = GS_ARRAY_LEN(mem_poke_members),
 };
 
 struct object *memory_object_new(struct object *node, memory_map_t *mem, struct object **peek_out,

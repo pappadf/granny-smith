@@ -40,12 +40,7 @@ struct mmu_state *m68k_board_strap_mmu(config_t *cfg, uint32_t ram_reach, uint32
 
 // The core prefix, as the engine builds it (see the header).
 void m68k_board_core_children(struct object_emit *e, const machine_build_params_t *p, const m68k_board_desc_t *desc,
-                              unsigned flags) {
-    m68k_board_core_children_vias(e, p, desc, flags, NULL);
-}
-
-void m68k_board_core_children_vias(struct object_emit *e, const machine_build_params_t *p,
-                                   const m68k_board_desc_t *desc, unsigned flags, const m68k_core_vias_t *vias) {
+                              unsigned flags, const m68k_core_vias_t *vias) {
     const hw_profile_t *m = p->profile;
     object_emit_child(e, "memory", &memory_class,
                       &(memory_params_t){
@@ -182,10 +177,4 @@ void m68k_board_via1_adb_rtc(adb_xcvr_t *x, rtc_t *rtc, uint8_t port_b) {
     // The ADB ST-transition filter and its port-B shadow live in the transceiver
     adb_xcvr_port_b_output(x, port_b);
     rtc_via1_pb_output(rtc, port_b);
-}
-
-void m68k_board_power_off(void *context, uint32_t word) {
-    (void)context;
-    (void)word;
-    system_power_off(); // the machine is off until it is switched on again
 }

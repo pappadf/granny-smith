@@ -159,11 +159,6 @@ int source_read_partition(source_t *src, uint64_t part_off, uint64_t part_size, 
 // negative errno (-EFBIG over `max`).  An empty source gives *out NULL.
 int source_read_all(source_t *s, size_t max, uint8_t **out, size_t *out_len);
 
-// Read the whole data fork of `path` (through the path opener, so the path
-// may run through an image or an archive) into a malloc'd buffer of at most
-// `max` bytes.  0 or a negative errno.
-int source_read_path(const char *path, size_t max, uint8_t **out, size_t *out_len);
-
 // === Opening a path =========================================================
 //
 // The storage engine and the ROM loader open what the user named.  With the

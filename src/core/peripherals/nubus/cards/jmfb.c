@@ -22,6 +22,7 @@
 
 #include "jmfb.h"
 
+#include "common.h"
 #include "jmfb_family.h"
 #include "monitor_catalog.h"
 
@@ -618,7 +619,7 @@ static const nubus_monitor_t *monitor_for_sense(uint8_t sense) {
         {0x5, "15in_bw" }, // RGB Portrait (same dimensions as B&W Portrait)
         {0x6, "13in_rgb"}, // Standard RGB
     };
-    for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(map); i++) {
         if (map[i].sense != (sense & 7))
             continue;
         for (const nubus_monitor_t *m = mdc_8_24_monitors; m->id; m++) {

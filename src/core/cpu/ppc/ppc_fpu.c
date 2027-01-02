@@ -16,6 +16,7 @@
 // conversion (exact or correctly-rounded IEEE, deterministic on both hosts)
 // only for numeric values.
 
+#include "common.h"
 #include "ppc_ops.h"
 
 #include "ppc_softfp.h"
@@ -334,5 +335,5 @@ const class_desc_t ppc_fpu_class = {
     .name = "ppc_fpu",
     .doc = "The PowerPC floating-point registers and FPSCR",
     .members = ppc_fpu_members,
-    .n_members = sizeof(ppc_fpu_members) / sizeof(ppc_fpu_members[0]),
+    .n_members = GS_ARRAY_LEN(ppc_fpu_members),
 };

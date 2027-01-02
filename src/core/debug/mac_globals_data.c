@@ -4,6 +4,7 @@
 // mac_globals_data.c
 // Mac low-memory global variable definitions for debugging.
 
+#include "common.h"
 #include "debug_data.h"
 #include "debug_mac.h"
 
@@ -508,15 +509,14 @@ const mac_global_info_t mac_global_vars[] = {
     {"LastTxGDevice",      0x0DC4, 4,   "Cached GDevice for text measuring"                          },
 };
 
-const size_t mac_global_vars_count = sizeof(mac_global_vars) / sizeof(mac_global_vars[0]);
+const size_t mac_global_vars_count = GS_ARRAY_LEN(mac_global_vars);
 
 // Table indices sorted by (name, index): the name lookup's binary-search
 // index.  Built once, before main, by build_name_index -- the table is
 // constant, so nothing ever invalidates it, and no thread can race the build.
 #define MAC_GLOBAL_MAX 1024
 static uint16_t s_name_index[MAC_GLOBAL_MAX];
-_Static_assert(sizeof(mac_global_vars) / sizeof(mac_global_vars[0]) <= MAC_GLOBAL_MAX,
-               "grow MAC_GLOBAL_MAX with the globals table");
+_Static_assert(GS_ARRAY_LEN(mac_global_vars) <= MAC_GLOBAL_MAX, "grow MAC_GLOBAL_MAX with the globals table");
 
 // qsort order for s_name_index: by name ignoring case (the lookup's rule),
 // ties by table position

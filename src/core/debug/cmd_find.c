@@ -8,6 +8,7 @@
 // scan, defaulting to the whole address space (g_address_mask).
 
 #include "addr_format.h"
+#include "common.h"
 #include "debug.h"
 #include "memory.h"
 #include "object.h"
@@ -268,6 +269,6 @@ static const member_t find_members[] = {
 const class_desc_t find_class = {
     .name = "find",
     .members = find_members,
-    .n_members = sizeof(find_members) / sizeof(find_members[0]),
+    .n_members = GS_ARRAY_LEN(find_members),
     .doc = "Search guest memory for strings, bytes and integers",
 };

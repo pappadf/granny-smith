@@ -128,7 +128,7 @@ static void q900_swim_iop_irq(void *board, bool active) {
 void q900_wire(mcu_board_state_t *st) {
     line_connect(scsi_53c96_irq_line(st->scsi96_ext), q900_scsi96_ext_irq, st, NULL);
     machine_connect_egret_via1(st->caboose, st->q.core.via1, st->q.core.rtc);
-    pulse_connect(egret_power_off(st->caboose), m68k_board_power_off, st->q.cfg);
+    pulse_connect(egret_power_off(st->caboose), system_power_off_pulse, NULL);
     line_connect(iop_irq(st->scc_iop), q900_scc_iop_irq, st, NULL);
     iop_set_bypass_port(st->scc_iop, &scc_reg_port, st->q.core.scc);
     line_connect(iop_irq(st->swim_iop), q900_swim_iop_irq, st, NULL);

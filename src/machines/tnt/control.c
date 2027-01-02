@@ -518,6 +518,7 @@ static uint8_t *vram_host_page(void *ctx, uint32_t offset) {
     return m >= 0 ? c->fb.vram + m : NULL;
 }
 
+// The VRAM aperture (BAR $18), a byte at a time.
 static uint8_t vram_read8(void *ctx, uint32_t offset) {
     tnt_control_t *c = ctx;
     int64_t m = vram_map(c, offset);
@@ -824,10 +825,6 @@ static uint8_t regs_read8(void *ctx, uint32_t offset) {
     return le_lane8(control_reg_read(c, offset & ~3u), offset);
 }
 
-static uint16_t regs_read16(void *ctx, uint32_t offset) {
-    return (uint16_t)((regs_read8(ctx, offset) << 8) | regs_read8(ctx, offset + 1));
-}
-
 static uint32_t regs_read32(void *ctx, uint32_t offset) {
     return TNT_LE32(control_reg_read(ctx, offset));
 }
@@ -841,35 +838,8 @@ static void regs_write8(void *ctx, uint32_t offset, uint8_t value) {
     control_reg_write(c, reg, v);
 }
 
-static void regs_write16(void *ctx, uint32_t offset, uint16_t value) {
-    regs_write8(ctx, offset, (uint8_t)(value >> 8));
-    regs_write8(ctx, offset + 1, (uint8_t)value);
-}
-
 static void regs_write32(void *ctx, uint32_t offset, uint32_t value) {
     control_reg_write(ctx, offset, TNT_LE32(value));
-}
-
-// --- BAR $18: the VRAM aperture ---
-static uint16_t vram_read16(void *ctx, uint32_t offset) {
-    return (uint16_t)((vram_read8(ctx, offset) << 8) | vram_read8(ctx, offset + 1));
-}
-
-static uint32_t vram_read32(void *ctx, uint32_t offset) {
-    return ((uint32_t)vram_read8(ctx, offset) << 24) | ((uint32_t)vram_read8(ctx, offset + 1) << 16) |
-           ((uint32_t)vram_read8(ctx, offset + 2) << 8) | vram_read8(ctx, offset + 3);
-}
-
-static void vram_write16(void *ctx, uint32_t offset, uint16_t value) {
-    vram_write8(ctx, offset, (uint8_t)(value >> 8));
-    vram_write8(ctx, offset + 1, (uint8_t)value);
-}
-
-static void vram_write32(void *ctx, uint32_t offset, uint32_t value) {
-    vram_write8(ctx, offset, (uint8_t)(value >> 24));
-    vram_write8(ctx, offset + 1, (uint8_t)(value >> 16));
-    vram_write8(ctx, offset + 2, (uint8_t)(value >> 8));
-    vram_write8(ctx, offset + 3, (uint8_t)value);
 }
 
 // ============================================================
@@ -943,17 +913,11 @@ int tnt_control_start(tnt_control_t *c, pci_device_t *dev, config_t *cfg, uint8_
     // Open Firmware assigns the BARs and faults on everything else in the
     // Chaos memory window.
     c->regs_if.read_uint8 = regs_read8;
-    c->regs_if.read_uint16 = regs_read16;
     c->regs_if.read_uint32 = regs_read32;
     c->regs_if.write_uint8 = regs_write8;
-    c->regs_if.write_uint16 = regs_write16;
     c->regs_if.write_uint32 = regs_write32;
     c->vram_if.read_uint8 = vram_read8;
-    c->vram_if.read_uint16 = vram_read16;
-    c->vram_if.read_uint32 = vram_read32;
     c->vram_if.write_uint8 = vram_write8;
-    c->vram_if.write_uint16 = vram_write16;
-    c->vram_if.write_uint32 = vram_write32;
 
     // The two regions back Control's BARs; the bus seats the device on the
     // Chaos bus at the IDSEL the machine's slot table declares.

@@ -1141,7 +1141,7 @@ static const char *exc_68k_vector_name(uint32_t vector, char *buf, size_t cap) {
         snprintf(buf, cap, "User interrupt %u", (unsigned)(vector / 4));
         return buf;
     }
-    if (vector / 4 < sizeof fixed / sizeof fixed[0] && fixed[vector / 4])
+    if (vector / 4 < GS_ARRAY_LEN(fixed) && fixed[vector / 4])
         return fixed[vector / 4];
     snprintf(buf, cap, "Vector %u", (unsigned)(vector / 4));
     return buf;
@@ -2080,7 +2080,7 @@ static const member_t bp_entry_members[] = {
 static const class_desc_t breakpoint_entry_class = {
     .name = "breakpoint",
     .members = bp_entry_members,
-    .n_members = sizeof(bp_entry_members) / sizeof(bp_entry_members[0]),
+    .n_members = GS_ARRAY_LEN(bp_entry_members),
 };
 
 static struct object *make_breakpoint_object(breakpoint_t *bp) {
@@ -2225,7 +2225,7 @@ static const member_t lp_entry_members[] = {
 static const class_desc_t logpoint_entry_class = {
     .name = "logpoint",
     .members = lp_entry_members,
-    .n_members = sizeof(lp_entry_members) / sizeof(lp_entry_members[0]),
+    .n_members = GS_ARRAY_LEN(lp_entry_members),
 };
 
 static struct object *make_logpoint_object(logpoint_t *lp) {
@@ -2296,7 +2296,7 @@ static const member_t wp_entry_members[] = {
 static const class_desc_t watchpoint_entry_class = {
     .name = "watchpoint",
     .members = wp_entry_members,
-    .n_members = sizeof(wp_entry_members) / sizeof(wp_entry_members[0]),
+    .n_members = GS_ARRAY_LEN(wp_entry_members),
 };
 
 static struct object *make_watchpoint_object(logpoint_t *lp) {
@@ -2482,7 +2482,7 @@ static DEF_METHOD(lp_method_add) {
     for (size_t i = 0; fields && i < fields->map.len; i++) {
         const char *k = fields->map.entries[i].key;
         static const char *const reserved[] = {"access", "addr", "value", "size", "pc", "message"};
-        for (size_t r = 0; r < sizeof reserved / sizeof reserved[0]; r++)
+        for (size_t r = 0; r < GS_ARRAY_LEN(reserved); r++)
             if (strcmp(k, reserved[r]) == 0)
                 return val_err("logpoints.add: field '%s' is one every logpoint record has", k);
         if (fields->map.entries[i].val.kind != VK_STRING)
@@ -2513,7 +2513,7 @@ static DEF_METHOD(lp_method_add) {
     if (value_field) {
         static const char *const intrinsic[] = {"addr", "value", "size", "pc"};
         bool found = message && strcmp(value_field, "message") == 0;
-        for (size_t r = 0; r < sizeof intrinsic / sizeof intrinsic[0] && !found; r++)
+        for (size_t r = 0; r < GS_ARRAY_LEN(intrinsic) && !found; r++)
             found = strcmp(value_field, intrinsic[r]) == 0;
         for (size_t i = 0; fields && i < fields->map.len && !found; i++)
             found = strcmp(value_field, fields->map.entries[i].key) == 0;
@@ -2673,7 +2673,7 @@ static const class_desc_t bp_collection_class = {
     .name = "breakpoints",
     .doc = "PC breakpoints: add and clear; entries by id",
     .members = bp_collection_members,
-    .n_members = sizeof(bp_collection_members) / sizeof(bp_collection_members[0]),
+    .n_members = GS_ARRAY_LEN(bp_collection_members),
 };
 
 static const collection_desc_t lp_collection_entries = {
@@ -2702,7 +2702,7 @@ static const class_desc_t lp_collection_class = {
     .doc = "Logpoints: records (class logpoint) emitted when the PC reaches an address or memory is accessed, "
            "without stopping",
     .members = lp_collection_members,
-    .n_members = sizeof(lp_collection_members) / sizeof(lp_collection_members[0]),
+    .n_members = GS_ARRAY_LEN(lp_collection_members),
 };
 
 // --- debug.watchpoints ---------------------------------------------------------
@@ -2814,7 +2814,7 @@ static const class_desc_t wp_collection_class = {
     .name = "watchpoints",
     .doc = "Watchpoints: stop when a memory range is read or written",
     .members = wp_collection_members,
-    .n_members = sizeof(wp_collection_members) / sizeof(wp_collection_members[0]),
+    .n_members = GS_ARRAY_LEN(wp_collection_members),
 };
 
 // `debug.exceptions([filter])` — dump the always-on 256-entry exception ring.
@@ -3184,7 +3184,7 @@ static const member_t debug_members[] = {
 static const class_desc_t debug_class = {
     .name = "debug",
     .members = debug_members,
-    .n_members = sizeof(debug_members) / sizeof(debug_members[0]),
+    .n_members = GS_ARRAY_LEN(debug_members),
     .doc = "Debugger: stepping, breakpoints, logpoints, watchpoints and memory search",
 };
 
@@ -3464,7 +3464,7 @@ static const class_desc_t debug_mac_globals_class = {
     .name = "globals",
     .doc = "Classic Mac OS low-memory globals by name",
     .members = debug_mac_globals_members,
-    .n_members = sizeof(debug_mac_globals_members) / sizeof(debug_mac_globals_members[0]),
+    .n_members = GS_ARRAY_LEN(debug_mac_globals_members),
 };
 
 // === debug.mac — Mac-specific debugging utilities ===========================
@@ -3512,5 +3512,5 @@ static const class_desc_t debug_mac_class = {
     .name = "mac",
     .doc = "Classic Mac OS helpers: low-memory globals and A-trap names",
     .members = debug_mac_members,
-    .n_members = sizeof(debug_mac_members) / sizeof(debug_mac_members[0]),
+    .n_members = GS_ARRAY_LEN(debug_mac_members),
 };

@@ -57,6 +57,7 @@
 #include "card_registry.h"
 #include "card_view.h"
 #include "checkpoint.h"
+#include "common.h"
 #include "config_space.h"
 #include "display.h"
 #include "display_ramdac.h"
@@ -1610,9 +1611,8 @@ static const member_t monitor_members[] = {
      .doc = "The 6-bit extended code the guest's four-step walk assembled",
      .attr = {.type = VK_UINT, .presentation_flags = VFLAG_HEX, OBJ_U8_GET(mach64_t, sense_ext)}},
 };
-static const class_desc_t mach64_monitor_class = {.name = "mach64_monitor",
-                                                  .members = monitor_members,
-                                                  .n_members = sizeof(monitor_members) / sizeof(monitor_members[0])};
+static const class_desc_t mach64_monitor_class = {
+    .name = "mach64_monitor", .members = monitor_members, .n_members = GS_ARRAY_LEN(monitor_members)};
 
 static DEF_GETTER(regs_attr_chip_id) {
     mach64_t *c = node_card(self);
@@ -1674,7 +1674,7 @@ static const member_t regs_members[] = {
      .method = {.args = regs_read_arg, .nargs = 1, .result = VK_UINT, .fn = regs_method_read}                },
 };
 static const class_desc_t mach64_regs_class = {
-    .name = "mach64_regs", .members = regs_members, .n_members = sizeof(regs_members) / sizeof(regs_members[0])};
+    .name = "mach64_regs", .members = regs_members, .n_members = GS_ARRAY_LEN(regs_members)};
 
 static DEF_METHOD(dac_method_read) {
     mach64_t *c = node_card(self);
@@ -1711,7 +1711,7 @@ static const member_t dac_members[] = {
      .method = {.args = dac_read_arg, .nargs = 1, .result = VK_UINT, .fn = dac_method_read}             },
 };
 static const class_desc_t mach64_dac_class = {
-    .name = "dac", .members = dac_members, .n_members = sizeof(dac_members) / sizeof(dac_members[0])};
+    .name = "dac", .members = dac_members, .n_members = GS_ARRAY_LEN(dac_members)};
 
 // The card's views (card_view.h).  The framebuffer node is the generic
 // layer's (the card's object, pci_class.c), with its base from mach64_fb_base.

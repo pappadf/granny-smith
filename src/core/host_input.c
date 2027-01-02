@@ -6,6 +6,7 @@
 #include "host_input.h"
 
 #include "adb.h"
+#include "common.h"
 #include "debug.h"
 #include "debug_mac.h"
 #include "host_keys.h"
@@ -371,7 +372,7 @@ static const class_desc_t keyboard_class = {
     .name = "host_keyboard",
     .doc = "The host keyboard as the guest sees it: press, hold, release and type keys",
     .members = keyboard_members,
-    .n_members = sizeof(keyboard_members) / sizeof(keyboard_members[0]),
+    .n_members = GS_ARRAY_LEN(keyboard_members),
 };
 
 // === The `machine.input` node ================================================

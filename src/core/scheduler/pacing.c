@@ -12,6 +12,7 @@
 // checkpoint.  The platform's run loop owns the one instance
 // (platform_pacing); a weak default serves a build with no run loop.
 
+#include "common.h"
 #include "scheduler.h"
 #include "scheduler_internal.h"
 
@@ -219,7 +220,7 @@ static const member_t pacing_members[] = {
 static const class_desc_t pacing_class = {
     .name = "pacing",
     .members = pacing_members,
-    .n_members = sizeof(pacing_members) / sizeof(pacing_members[0]),
+    .n_members = GS_ARRAY_LEN(pacing_members),
     .doc = "The host's pacing: how fast every machine runs, set with or without one",
 };
 

@@ -10,6 +10,7 @@
 // models.
 
 #include "floppy.h"
+#include "common.h"
 #include "description.h"
 #include "floppy_internal.h"
 #include "log.h"
@@ -1082,7 +1083,7 @@ static const event_decl_t floppy_drive_events[] = {
         .role = "floppy_controller",                                                                                   \
         .role_ops = &floppy_role_ops,                                                                                  \
         .members = floppy_members,                                                                                     \
-        .n_members = sizeof(floppy_members) / sizeof(floppy_members[0]),                                               \
+        .n_members = GS_ARRAY_LEN(floppy_members),                                                                     \
         .doc = class_doc,                                                                                              \
     }
 FLOPPY_CLASS(floppy_iwm_class, "iwm", floppy_iwm_events, "The IWM floppy controller and its drives");
@@ -1200,7 +1201,7 @@ static const member_t floppy_controller_members[] = {
 static const class_desc_t floppy_controller_class = {
     .name = "floppy_controller",
     .members = floppy_controller_members,
-    .n_members = sizeof(floppy_controller_members) / sizeof(floppy_controller_members[0]),
+    .n_members = GS_ARRAY_LEN(floppy_controller_members),
 };
 
 // --- Per-drive entry class -------------------------------------------------
@@ -1443,7 +1444,7 @@ static const class_desc_t floppy_drive_class = {
     .name = "floppy_drive",
     .role = "floppy_drive",
     .members = floppy_drive_members,
-    .n_members = sizeof(floppy_drive_members) / sizeof(floppy_drive_members[0]),
+    .n_members = GS_ARRAY_LEN(floppy_drive_members),
 };
 
 // --- Drives collection: indexed children -----------------------------------

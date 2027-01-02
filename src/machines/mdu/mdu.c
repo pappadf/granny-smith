@@ -109,10 +109,10 @@ static void mdu_children(const void *params, struct object_emit *e) {
     // VIA1's timers run from the CPU clock exactly: the integer divisor
     // rounds, and on this family that rounding is not negligible -- the
     // IIsi lands 1.80% slow, the IIci 0.27% (via_set_exact_clock)
-    m68k_board_core_children_vias(e, p, board->desc, 0,
-                                  &(m68k_core_vias_t){
-                                      .via1_strap_low = {board->via1_strap_low, 0},
-                                        .exact_clock = true
+    m68k_board_core_children(e, p, board->desc, 0,
+                             &(m68k_core_vias_t){
+                                 .via1_strap_low = {board->via1_strap_low, 0},
+                                   .exact_clock = true
     });
     object_emit_child(e, "board", &mdu_board_class, NULL);
     int drives = p->floppies;
@@ -164,7 +164,7 @@ static void mdu_connect(struct object *self, config_t *cfg) {
     // The RBV's soft power-off, and its depth and blank outputs to the
     // built-in video card
     rbv_t *rbv = st->devs.rbv;
-    pulse_connect(rbv_power_off(rbv), m68k_board_power_off, cfg);
+    pulse_connect(rbv_power_off(rbv), system_power_off_pulse, NULL);
     pulse_connect(rbv_mode(rbv), mdu_rbv_mode, st);
     line_connect(rbv_blank(rbv), mdu_rbv_blank, st, NULL);
     card_slots_connect_irq(cfg, mdu_nubus_slot_irq, st); // straight to the RBV's slot-interrupt register

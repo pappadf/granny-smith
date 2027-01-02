@@ -34,6 +34,7 @@
 // (IFR & IER & $7F) is non-zero.
 
 #include "rbv.h"
+#include "common.h"
 #include "description.h"
 
 #include "checkpoint.h"
@@ -473,7 +474,7 @@ const class_desc_t rbv_class = {
     .name = "rbv",
     .doc = "RBV, the IIci/IIsi RAM-based video and interrupt chip",
     .members = rbv_members,
-    .n_members = sizeof(rbv_members) / sizeof(rbv_members[0]),
+    .n_members = GS_ARRAY_LEN(rbv_members),
 };
 
 // The checkpointed plain-data prefix, up to the first host pointer

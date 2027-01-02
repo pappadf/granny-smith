@@ -12,6 +12,7 @@
 
 #include "av.h"
 #include "appletalk.h"
+#include "common.h"
 #include "display_class.h" // display_role_ops_t
 #include "regfile.h"
 
@@ -258,10 +259,6 @@ static const machine_irq_route_t av_irq_routes_tbl[] = {
     {0,           0},
 };
 
-const machine_irq_route_t *av_irq_routes(void) {
-    return av_irq_routes_tbl;
-}
-
 void av_update_ipl(config_t *cfg, int source, bool active) {
     machine_irq_update(cfg, av_irq_routes_tbl, source, active);
 }
@@ -468,7 +465,7 @@ bool av_ram_banks(const av_board_desc_t *desc, uint32_t ram, uint32_t size[AV_YM
     // of these sizes reaches.
     for (int k = 0; k < desc->simm_slots && left; k++) {
         uint32_t mb = 0;
-        for (size_t i = 0; i < sizeof(simm_mb) / sizeof(simm_mb[0]); i++)
+        for (size_t i = 0; i < GS_ARRAY_LEN(simm_mb); i++)
             if ((simm_mb[i] << 20) <= left) {
                 mb = simm_mb[i];
                 break;
@@ -710,7 +707,7 @@ static void av_children(const void *params, struct object_emit *e) {
         .via1_strap_low = {0x26, 0},
           .exact_clock = true
     };
-    m68k_board_core_children_vias(e, p, &board->desc->common, 0, &vias);
+    m68k_board_core_children(e, p, &board->desc->common, 0, &vias);
     object_emit_child(e, "board", &av_board_class, NULL);
     // The PSC interrupt controller + DMA engine (VIA2 window, L3-L6,
     // sndPhase, the 7 channels)

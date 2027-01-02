@@ -10,6 +10,7 @@
 // `checkpoint`: a recording spans machine swaps and covers screen and
 // sound, so it belongs to neither machine.screen nor machine.sound.
 
+#include "common.h"
 #include "record.h"
 
 #include "record_audio.h"
@@ -854,7 +855,7 @@ static const member_t recorder_members[] = {
 static const class_desc_t recorder_class = {
     .name = "recorder",
     .members = recorder_members,
-    .n_members = sizeof(recorder_members) / sizeof(recorder_members[0]),
+    .n_members = GS_ARRAY_LEN(recorder_members),
     .doc = "Records the screen and sound to a lossless video file on the guest's clock",
 };
 

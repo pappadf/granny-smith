@@ -14,7 +14,7 @@
 # thousand cycles is enough -- every *_init has run by then, which is where the
 # object tree is built.
 #
-# MODELS= is every entry in machine.c's builtin_machines[].  Unlike the
+# MODELS= is every entry in machine.c's BUILTIN_MACHINES.  Unlike the
 # hand-written assertions in machine-capabilities, adding a model here DOES buy
 # coverage: the check is generic, so a new machine's classes are checked the
 # moment its id appears below.

@@ -87,4 +87,8 @@ int cm_check_bounds(const cm_run_t *r, uint64_t dsize);
 // building it ran out of memory.
 source_t *cm_publish(cm_src_t *m, int rc, const char *map_name, source_t *data, int *err);
 
+// Why a Disk Copy or UDIF image would not open in place (format_t.why): the
+// reason for the errno the chunk map refused it with, or NULL.
+const char *cm_why(int rc);
+
 #endif // GS_IMAGE_CHUNKMAP_H

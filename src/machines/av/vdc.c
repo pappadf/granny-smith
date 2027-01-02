@@ -29,6 +29,7 @@
 
 #include "av.h"
 #include "civic.h"
+#include "common.h"
 
 #include "checkpoint.h"
 #include "cuda.h"
@@ -565,7 +566,7 @@ const class_desc_t av_videoin_class = {
     .role = "video_in",
     .doc = "The video input: a source image or pattern, and captured fields",
     .members = videoin_members,
-    .n_members = sizeof(videoin_members) / sizeof(videoin_members[0]),
+    .n_members = GS_ARRAY_LEN(videoin_members),
 };
 
 // ============================================================

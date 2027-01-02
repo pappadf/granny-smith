@@ -18,6 +18,7 @@
 
 #include "mkv_read.h"
 
+#include "common.h"
 #include "mkv_ids.h"
 #include "vbuf.h"
 
@@ -125,12 +126,8 @@ static uint64_t be_uint(const uint8_t *p, uint64_t n) {
 
 // A float body: 4 or 8 bytes (0 for any other length).
 static double be_float(const uint8_t *p, uint64_t n) {
-    if (n == 4) {
-        uint32_t b = (uint32_t)be_uint(p, 4);
-        float f;
-        memcpy(&f, &b, sizeof(f));
-        return f;
-    }
+    if (n == 4)
+        return f32_from_bits((uint32_t)be_uint(p, 4));
     if (n == 8) {
         uint64_t b = be_uint(p, 8);
         double d;

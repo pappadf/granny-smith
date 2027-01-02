@@ -555,10 +555,6 @@ void log_indent_set(int spaces) {
     s_indent_spaces = spaces < 0 ? 0 : spaces > LOG_MAX_INDENT_SPACES ? LOG_MAX_INDENT_SPACES : spaces;
 }
 
-int log_indent_get(void) {
-    return s_indent_spaces;
-}
-
 void log_indent_adjust(int delta) {
     if (delta)
         log_indent_set(s_indent_spaces + delta);
@@ -904,14 +900,6 @@ static void lb_record_jsonl(line_buf_t *b, const log_record_t *r) {
         lb_json_str(b, r->text, r->text_len);
     }
     lb_append(b, "}", 1);
-}
-
-char *log_record_jsonl(const log_record_t *r) {
-    char stack[512];
-    line_buf_t b = LB_INIT(stack);
-    stack[0] = '\0';
-    lb_record_jsonl(&b, r);
-    return b.heap ? b.p : strdup(b.p);
 }
 
 // Renders the console line: "[class path] level [@count] [PC=...] <indent>text\n"

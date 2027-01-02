@@ -52,9 +52,6 @@ static inline bool fp80_is_snan(float80_reg_t f) {
 static inline bool fp80_is_denormal(float80_reg_t f) {
     return fp80_exp(f) == 0 && f.mantissa != 0;
 }
-static inline bool fp80_is_negative(float80_reg_t f) {
-    return fp80_sign(f) && !fp80_is_nan(f);
-}
 
 // Construct a float80_reg_t from components
 static inline float80_reg_t fp80_make(int sign, uint16_t exp, uint64_t mant) {

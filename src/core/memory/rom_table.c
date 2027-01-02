@@ -13,6 +13,7 @@
 // ROM checksum fields, or from published checksum values alone; the row
 // names are ours.  Canonical fixture filenames are not a core concern.
 
+#include "common.h"
 #include "rom.h"
 
 #include <stddef.h>
@@ -200,4 +201,4 @@ const rom_info_t rom_table[] = {
     {"Macintosh XL Boot ROM (\"3A\")", "d905", 16 * 1024, 0, 0},
 };
 
-const size_t rom_table_count = sizeof(rom_table) / sizeof(rom_table[0]);
+const size_t rom_table_count = GS_ARRAY_LEN(rom_table);

@@ -20,6 +20,7 @@
 
 #include "alias.h" // shell_alias_class
 #include "cmd_complete.h"
+#include "common.h"
 #include "gs_lua.h"
 #include "highlight.h"
 #include "lint.h"
@@ -433,7 +434,7 @@ static const member_t shell_members[] = {
 const class_desc_t shell_class = {
     .name = "shell",
     .members = shell_members,
-    .n_members = sizeof(shell_members) / sizeof(shell_members[0]),
+    .n_members = GS_ARRAY_LEN(shell_members),
     .doc = "The shell: the terminal's lines, scripts, aliases and commands",
 };
 

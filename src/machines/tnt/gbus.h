@@ -166,7 +166,6 @@ uint8_t tnt_gbus_peek8(tnt_gbus_t *g, uint32_t offset); // without ringing the d
 void tnt_gbus_write8(tnt_gbus_t *g, uint32_t offset, uint8_t value);
 uint32_t tnt_gbus_read32(tnt_gbus_t *g, uint32_t offset);
 uint32_t tnt_gbus_peek32(tnt_gbus_t *g, uint32_t offset); // without ringing the doorbell
-void tnt_gbus_write32(tnt_gbus_t *g, uint32_t offset, uint32_t value);
 // GBUS device 3 at +$1C000 (`offset` from there): the LCD's two write-only
 // registers (lcd.c), the timebase enable and the undocumented halfword.
 uint8_t tnt_gbus_dev3_read8(tnt_gbus_t *g, uint32_t offset);

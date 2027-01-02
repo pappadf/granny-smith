@@ -4,9 +4,7 @@
 // signatures and result shapes on the 68030, the 68040, the PowerPC 601/604
 // and the Lisa's segment MMU, so nothing here branches on the architecture
 // except where the MMU node is (mmuNode), which registers the State tab
-// lists and which descriptor formats the Descriptors tab offers.  This replaces bus/mockMmu.ts, whose hand-written
-// SE/30 fixtures the MMU tabs, and the L:/P: labels next to breakpoints,
-// stack frames and memory rows, used to show as if they were live.
+// lists and which descriptor formats the Descriptors tab offers.
 
 import { gsEval, isGsError, isGsObject, isModuleReady } from './emulator';
 import { fmtHex32 } from '@/lib/hex';

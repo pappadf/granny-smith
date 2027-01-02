@@ -6,6 +6,7 @@
 // type (float80_reg_t) and 128-bit mantissa unpacked format (fpu_unpacked_t).
 
 #include "fpu.h"
+#include "common.h"
 #include "cpu_internal.h"
 #include "fpu_internal.h"
 #include "memory.h"
@@ -2669,7 +2670,7 @@ const class_desc_t fpu_class = {
     .name = "fpu",
     .doc = "The 68881/68882 floating-point unit registers",
     .members = fpu_members,
-    .n_members = sizeof(fpu_members) / sizeof(fpu_members[0]),
+    .n_members = GS_ARRAY_LEN(fpu_members),
 };
 
 // Side-effect-free conversion of an 80-bit extended-precision register to

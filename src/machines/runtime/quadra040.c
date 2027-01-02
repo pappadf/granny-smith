@@ -91,7 +91,7 @@ void quadra040_children(struct object_emit *e, const machine_build_params_t *p, 
         .via2_strap_low = {spec->via2_strap_low[0], spec->via2_strap_low[1]},
         .exact_clock = true,
     };
-    m68k_board_core_children_vias(e, p, common, M68K_CORE_VIA2, &vias);
+    m68k_board_core_children(e, p, common, M68K_CORE_VIA2, &vias);
     object_emit_child(e, "board", board_class, NULL);
     // The bus/target model carries the disks and CD; the 53C96 chip model is
     // the protocol front-end driving it through the external-initiator API

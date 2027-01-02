@@ -92,7 +92,7 @@ void rbv_board_connect(config_t *cfg, const rbv_board_devs_t *d, via_t *via1, rt
     // and the board bit-bangs the RTC there (the IIci)
     if (d->egret) {
         machine_connect_egret_via1(d->egret, via1, rtc);
-        pulse_connect(egret_power_off(d->egret), m68k_board_power_off, cfg);
+        pulse_connect(egret_power_off(d->egret), system_power_off_pulse, NULL);
     } else if (d->cuda)
         machine_connect_cuda_via1(d->cuda, via1, rtc);
     else {

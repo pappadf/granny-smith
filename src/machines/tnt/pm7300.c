@@ -35,6 +35,7 @@ static const tnt_board_desc_t pm7300_board = {
     .boxid = TNT_BOXID_7500 & ~TNT_BOXID_IDLE, .hh_r20 = TNT_HH_R20_7500,
     .bus_hz = 50000000u, // 4:1 bus (200 MHz 604e card)
     .bandit_count = 1,
+    .vram_kb = 4096u, // Control's VRAM: both banks (the "vram" option fits one, as shipped)
     .l2_kb = 256u, // the 256 KB cache DIMM (ibid., Table 1-4)
 };
 
@@ -66,6 +67,8 @@ const hw_profile_t machine_pm7300 = {
 
     .pci_slots = tnt_pci_slots_1bandit,
     .pci_bus_places = tnt_pci_bus_places,
+
+    .options = tnt_control_vram_options,
 
     .builtin_video = &tnt_builtin_video,
 

@@ -351,9 +351,7 @@ A/UX 3.0.x.
 
 - `ufs_open_source(src, partition_byte_offset, partition_byte_size)` reads the **BSD FFS
   superblock at offset 8192** (`UFS_SBOFF`) and validates `FS_MAGIC`
-  (`0x011954`), big-endian only: A/UX writes big-endian on 68k, and
-  `ufs_probe_source` (the cheap pre-check, reading only the 4-byte magic) accepts
-  exactly what `ufs_open_source` can open.
+  (`0x011954`), big-endian only: A/UX writes big-endian on 68k.
 - Targets the `Apple_UNIX_SVR2` APM entries a period A/UX install writes.
 - **Inode layout is 4.3BSD-Tahoe**: the 32-bit `di_size` lives at inode offset
   **12** (not 8) — Tahoe used `quad_t val[0]` for `di_rdev` and `val[1]` for
@@ -368,7 +366,6 @@ A/UX 3.0.x.
 #### 3.3.2 UFS API (`fs_ufs.h`)
 
 ```c
-bool          ufs_probe_source(source_t *src, uint64_t part_off, uint64_t part_size);
 ufs_volume_t *ufs_open_source (source_t *src, uint64_t part_off, uint64_t part_size);
 void          ufs_close(ufs_volume_t *vol);
 

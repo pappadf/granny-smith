@@ -1,4 +1,4 @@
-// URL-parameter media provisioning. Port of app/web/js/url-media.js.
+// URL-parameter media provisioning.
 //
 // Usage: visit `?rom=/path/to/Plus.rom&fd0=/path/to/system.dsk&model=plus`
 // and the page boots into a running machine without going through Welcome.

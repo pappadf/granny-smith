@@ -140,18 +140,6 @@ static bin_header_t bin_parse_header(const uint8_t *hdr) {
 }
 
 // ============================================================================
-// Operations (Public API) — Detection
-// ============================================================================
-
-// macbinary.md § 6 — probe input for a valid MacBinary II header.
-bool bin_detect(const uint8_t *src, size_t len) {
-    if (len < MB_BLOCK) {
-        return false;
-    }
-    return bin_validate(src) && bin_layout_fits(src, len);
-}
-
-// ============================================================================
 // Structure-first access (peeler.h: peel_open)
 // ============================================================================
 //

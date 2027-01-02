@@ -7,6 +7,7 @@
 
 #include "commands.h"
 
+#include "common.h"
 #include "status.h"
 #include "value.h"
 #include "vbuf.h"
@@ -35,7 +36,7 @@ static const struct {
     {"step",   "machine.debug.step"    },
     {"disasm", "machine.debug.disasm"  },
 };
-#define N_BUILTIN (sizeof(k_builtin) / sizeof(k_builtin[0]))
+#define N_BUILTIN GS_ARRAY_LEN(k_builtin)
 
 // User commands, in declaration order.
 typedef struct {
@@ -298,5 +299,5 @@ const class_desc_t shell_command_class = {
     .name = "command",
     .doc = "Commands: bare words that run a method (ls, cd, run, …)",
     .members = shell_command_members,
-    .n_members = sizeof(shell_command_members) / sizeof(shell_command_members[0]),
+    .n_members = GS_ARRAY_LEN(shell_command_members),
 };

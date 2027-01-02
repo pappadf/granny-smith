@@ -20,6 +20,7 @@
 #include "card_registry.h"
 #include "card_slots.h"
 #include "card_view.h"
+#include "common.h"
 #include "declrom.h"
 #include "description.h"
 #include "display.h"
@@ -84,7 +85,6 @@ typedef struct nubus_slot_obj {
     card_slot_t rec;
     const nubus_slot_decl_t *decl;
     nubus_card_obj_t *card;
-    config_t *cfg;
 } nubus_slot_obj_t;
 // card_slot_destroy frees the state through its record
 _Static_assert(offsetof(nubus_slot_obj_t, rec) == 0, "a slot's record leads its state");
@@ -154,9 +154,8 @@ static const member_t declrom_members[] = {
      .doc = "True if a declaration ROM is loaded",
      .attr = {.type = VK_BOOL, .get = declrom_attr_present}                                        },
 };
-static const class_desc_t nubus_declrom_class = {.name = "nubus_declrom",
-                                                 .members = declrom_members,
-                                                 .n_members = sizeof(declrom_members) / sizeof(declrom_members[0])};
+static const class_desc_t nubus_declrom_class = {
+    .name = "nubus_declrom", .members = declrom_members, .n_members = GS_ARRAY_LEN(declrom_members)};
 
 // --- clut node --------------------------------------------------------------
 static DEF_GETTER(clut_attr_len) {
@@ -170,7 +169,7 @@ static const member_t clut_members[] = {
      .attr = {.type = VK_INT, .get = clut_attr_len}},
 };
 static const class_desc_t nubus_clut_class = {
-    .name = "clut", .members = clut_members, .n_members = sizeof(clut_members) / sizeof(clut_members[0])};
+    .name = "clut", .members = clut_members, .n_members = GS_ARRAY_LEN(clut_members)};
 
 // --- mode node (current monitor / depth) ------------------------------------
 // Same numbers as the framebuffer node, under the card's own `mode` child --
@@ -211,7 +210,7 @@ static const member_t mode_members[] = {
      .attr = {.type = VK_STRING, .get = mode_attr_format}},
 };
 static const class_desc_t nubus_mode_class = {
-    .name = "mode", .members = mode_members, .n_members = sizeof(mode_members) / sizeof(mode_members[0])};
+    .name = "mode", .members = mode_members, .n_members = GS_ARRAY_LEN(mode_members)};
 
 // --- card node --------------------------------------------------------------
 static nubus_card_obj_t *node_obj(struct object *self) {
@@ -380,13 +379,7 @@ static void card_destroy(void *state, config_t *cfg) {
 
 // A card's entry: its seat
 static const param_field_t nubus_card_fields[] = {
-    PARAM_FIELD(nubus_card_params_t, seat.slot, PARAM_INT, "seat_slot"),
-    PARAM_FIELD(nubus_card_params_t, seat.card, PARAM_STR, "seat_card"),
-    PARAM_FIELD(nubus_card_params_t, seat.video_mode, PARAM_STR, "seat_video_mode"),
-    PARAM_FIELD(nubus_card_params_t, seat.rom, PARAM_STR, "seat_rom"),
-    PARAM_FIELD(nubus_card_params_t, seat.monitor, PARAM_STR, "seat_monitor"),
-    PARAM_FIELD(nubus_card_params_t, seat.sense, PARAM_UINT, "seat_sense"),
-    PARAM_FIELD(nubus_card_params_t, seat.connected, PARAM_BOOL, "seat_connected"),
+    CARD_SEAT_PARAM_FIELDS(nubus_card_params_t),
 };
 static const object_build_ops_t nubus_card_build = {PARAM_FIELDS(nubus_card_fields), .construct = card_construct,
                                                     .destroy = card_destroy};
@@ -394,7 +387,7 @@ static const object_build_ops_t nubus_card_build = {PARAM_FIELDS(nubus_card_fiel
 // The class every card's is named after (card_slot_class_named).
 static const class_desc_t nubus_card_class = {.name = "nubus_card",
                                               .members = card_members,
-                                              .n_members = sizeof(card_members) / sizeof(card_members[0]),
+                                              .n_members = GS_ARRAY_LEN(card_members),
                                               .life = &nubus_card_life,
                                               .build = &nubus_card_build,
                                               .params_size = sizeof(nubus_card_params_t)};
@@ -415,11 +408,9 @@ static const member_t slot_members[] = {
      .attr = {.type = VK_BOOL, .get = card_slot_attr_empty}                                 },
 };
 
-// What the machine-wide questions ask of a slot (card_slots.h).
-static display_t *slot_display(card_slot_t *s) {
-    nubus_card_t *card = s->card;
-    return card->ops && card->ops->display ? card->ops->display(card) : NULL;
-}
+// What the machine-wide questions and the slot policies ask of a slot
+// (card_slots.h).
+CARD_SLOT_HOOKS(nubus_card_t)
 
 // The declaration ROM file the card runs (bytes, size, the file it came
 // from), for the checkpoint to carry; false for a generated ROM.
@@ -431,26 +422,6 @@ static bool slot_rom(const card_slot_t *s, const uint8_t **data, size_t *size, c
     *size = card->rom_chip_size;
     *path = card->rom_path;
     return true;
-}
-
-// The card's hooks the shared slot policies use (card_slots.h).
-static void slot_reset(card_slot_t *s) {
-    nubus_card_t *card = s->card;
-    if (card->ops && card->ops->reset)
-        card->ops->reset(card, card->cfg);
-}
-static bool slot_power_on(card_slot_t *s) {
-    nubus_card_t *card = s->card;
-    if (!card->ops)
-        return true; // no hooks: nothing the power held
-    if (!card->ops->power_on)
-        return false;
-    card->ops->power_on(card, card->cfg);
-    return true;
-}
-static size_t slot_vram(card_slot_t *s, uint8_t **base) {
-    nubus_card_t *card = s->card;
-    return card->ops && card->ops->vram ? card->ops->vram(card, base) : 0;
 }
 
 static const card_slot_ops_t nubus_slot_ops = {
@@ -481,7 +452,6 @@ static void *slot_construct(struct object *self, const void *params, config_t *c
     if (!s)
         return NULL;
     s->decl = d;
-    s->cfg = cfg;
     s->card = machine_built_child(cfg, self, "card");
     s->rec = (card_slot_t){.number = d->slot,
                            .described = true,
@@ -512,7 +482,7 @@ static const class_desc_t nubus_slot_class = {.name = "nubus_slot",
                                               .role = "nubus_slot",
                                               .doc = "A NuBus slot, and the card in it",
                                               .members = slot_members,
-                                              .n_members = sizeof(slot_members) / sizeof(slot_members[0]),
+                                              .n_members = GS_ARRAY_LEN(slot_members),
                                               .build = &nubus_slot_build,
                                               .params_size = sizeof(nubus_slot_params_t)};
 

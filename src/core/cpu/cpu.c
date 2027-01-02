@@ -4,6 +4,7 @@
 // cpu.c
 // CPU lifecycle, public API, and runtime dispatch for the 68000/020/030/040.
 
+#include "common.h"
 #include "cpu_internal.h"
 #include "description.h"
 
@@ -122,7 +123,7 @@ static const char *cpu_pd_id_name(uint16_t id) {
         return "generic";
     if (id >= T1_FIRST && id < T1_END)
         return cpu_pd_t1_names[id - T1_FIRST];
-    for (size_t i = 0; i < sizeof(pd_families) / sizeof(pd_families[0]); i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(pd_families); i++) {
         const pd_family_desc_t *f = &pd_families[i];
         if (id >= f->first && id <= f->last) {
             int slot = id - f->first;
@@ -149,7 +150,7 @@ void cpu_pd_prop_init(void) {
     // Control and T1 ids: never overwriters, always able to fault.
     for (uint32_t i = 0; i < PD_ID_COUNT; i++)
         g_cpu_pd_prop[i] = PD_P_CANFAULT;
-    for (size_t i = 0; i < sizeof(pd_families) / sizeof(pd_families[0]); i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(pd_families); i++) {
         const pd_family_desc_t *f = &pd_families[i];
         switch (f->kind) {
         case PD_K_MOVE_R:
@@ -926,22 +927,6 @@ static DEF_GETTER(attr_cpu_reset_pending) {
     return val_bool(cpu_from(self)->reset_pending != 0);
 }
 
-// `cpu.predecode` — 1 when the predecoded executor runs this CPU, 0 for the
-// switch core.  Mirrors `predecode.enabled` (the pool's own node) so a
-// reviewer can A/B any row from the shell without rebuilding.
-static value_t attr_cpu_predecode(struct object *self, const member_t *m) {
-    (void)self;
-    (void)m;
-    return val_uint(1, predecode_enabled() ? 1u : 0u);
-}
-
-static value_t set_cpu_predecode(struct object *self, const member_t *m, value_t in) {
-    (void)self;
-    (void)m;
-    predecode_set_enabled((in.u & 1u) != 0);
-    return val_none();
-}
-
 // `machine.cpu.frame([addr], [count], [before])` -- this CPU's debug frame,
 // the contract every CPU-like object shares (debug_frame_build; debug.frame
 // is the same call).
@@ -1044,7 +1029,7 @@ static const member_t cpu_members[] = {
      .attr = {.type = VK_BOOL, .get = attr_cpu_reset_pending}},
     {.kind = MK_ATTR, .name = "predecode", .flags = M_CAT_ADVANCED,
      .doc = "1 when the predecoded executor runs this CPU, 0 for the switch core (mirrors predecode.enabled)",
-     .attr = {.type = VK_UINT, .get = attr_cpu_predecode, .set = set_cpu_predecode}},
+     .attr = {.type = VK_UINT, .get = predecode_attr_enabled, .set = predecode_attr_set_enabled}},
     {.kind = MK_METHOD, .name = "frame", .examples = EXAMPLES("machine.cpu.frame", "machine.cpu.frame 0x40800000 16"),
      .doc = "The CPU's debug frame: registers, a disassembly window and per-row translation",
      .method = {.result_doc = "{arch, pc, regs, rows, fpu?}", .args = debug_frame_args, .nargs = DEBUG_FRAME_NARGS, .result = VK_MAP, .fn = cpu_method_frame}},
@@ -1141,7 +1126,7 @@ static const object_build_ops_t cpu_build = {PARAM_FIELDS(cpu_fields), .children
         .params_size = sizeof(cpu_params_t),                                                                           \
         .name = class_name,                                                                                            \
         .members = cpu_members,                                                                                        \
-        .n_members = sizeof(cpu_members) / sizeof(cpu_members[0]),                                                     \
+        .n_members = GS_ARRAY_LEN(cpu_members),                                                                        \
         .doc = class_doc,                                                                                              \
     }
 CPU_CLASS(cpu_class, "m68000", "The main CPU, a 68000: registers and execution state");

@@ -8,6 +8,7 @@
 #include "machine_irq.h"
 
 #include "checkpoint.h"
+#include "common.h"
 #include "cpu.h"
 #include "object.h"
 #include "scheduler.h"
@@ -91,6 +92,6 @@ const class_desc_t irq_router_class = {
     .role = "interrupt_router",
     .doc = "The board's interrupt router: each source's level, folded into the CPU's priority level",
     .members = irq_router_members,
-    .n_members = sizeof(irq_router_members) / sizeof(irq_router_members[0]),
+    .n_members = GS_ARRAY_LEN(irq_router_members),
     .life = &irq_router_life,
 };

@@ -66,6 +66,13 @@ _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "RD_*/WR_* assume a li
 #define WR_LE32(p, v) ((void)__builtin_memcpy((p), &(uint32_t){(uint32_t)(v)}, 4))
 #define WR_LE64(p, v) ((void)__builtin_memcpy((p), &(uint64_t){(uint64_t)(v)}, 8))
 
+// The IEEE single whose bit pattern is `bits`, as a device register holds one.
+static inline float f32_from_bits(uint32_t bits) {
+    float f;
+    __builtin_memcpy(&f, &bits, sizeof(f));
+    return f;
+}
+
 // The number of elements of an array -- an array, not a pointer: a
 // pointer passed by mistake is refused at compile time (the GNU builtins
 // tell an array from a pointer to its first element).

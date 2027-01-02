@@ -50,7 +50,4 @@ typedef bool (*log_wire_write_fn)(const void *msg, size_t len, void *user);
 // (NULL removes it)
 void log_wire_install(log_wire_write_fn fn, void *user);
 
-// Messages the writer refused, since start
-unsigned long log_wire_lost(void);
-
 #endif // LOG_WIRE_H

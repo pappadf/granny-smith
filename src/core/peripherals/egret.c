@@ -279,8 +279,6 @@ void egret_delete(egret_t *eg) {
     if (!eg)
         return;
     adb_mcu_delete(&eg->mcu);
-    scheduler_forget_source(eg->mcu.sched, eg);
-    adb_detach_bus(eg->mcu.adb); // its node is a child of this one's
     object_destroy(&eg->object);
     free(eg);
 }

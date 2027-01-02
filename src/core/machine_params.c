@@ -7,6 +7,7 @@
 #include "machine_params.h"
 
 #include "codec.h"
+#include "common.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +31,7 @@ static const param_field_t k_slot_fields[] = {
     PARAM_FIELD(slot_opts_t, sense, PARAM_UINT, "sense"),
     PARAM_FIELD(slot_opts_t, connected, PARAM_BOOL, "connected"),
 };
-#define N_SLOT_FIELDS (sizeof k_slot_fields / sizeof k_slot_fields[0])
+#define N_SLOT_FIELDS (GS_ARRAY_LEN(k_slot_fields))
 
 value_t slot_opts_value(const slot_opts_t *e) {
     value_t v = params_value(k_slot_fields, N_SLOT_FIELDS, e);
@@ -138,7 +139,7 @@ struct bays_walk {
 
 static unsigned bay_type_of(const desc_node_t *n) {
     const char *t = desc_str(n, "type", NULL);
-    for (unsigned i = 1; t && i < sizeof k_bay_types / sizeof k_bay_types[0]; i++)
+    for (unsigned i = 1; t && i < GS_ARRAY_LEN(k_bay_types); i++)
         if (strcmp(t, k_bay_types[i]) == 0)
             return i;
     return 0;
@@ -170,7 +171,7 @@ unsigned machine_desc_bay_type(const machine_desc_t *d, const char *path) {
 }
 
 bool machine_desc_add_bay(machine_desc_t *d, const machine_storage_dev_t *bay, const char *label) {
-    if (!d || !bay || bay->type == 0 || bay->type >= sizeof k_bay_types / sizeof k_bay_types[0])
+    if (!d || !bay || bay->type == 0 || bay->type >= GS_ARRAY_LEN(k_bay_types))
         return false;
     desc_node_t *n = desc_find(d, bay->bay);
     if (n && bay_type_of(n))
@@ -195,13 +196,13 @@ static const param_field_t k_startup_fields[] = {
 };
 
 value_t machine_startup_value(const machine_startup_t *s) {
-    return params_value(k_startup_fields, sizeof k_startup_fields / sizeof k_startup_fields[0], s);
+    return params_value(k_startup_fields, GS_ARRAY_LEN(k_startup_fields), s);
 }
 
 bool machine_desc_startup(const machine_desc_t *d, machine_startup_t *out) {
     memset(out, 0, sizeof *out);
     const value_t *v = desc_get(desc_root(d), "startup");
-    return v && params_from_value(v, k_startup_fields, sizeof k_startup_fields / sizeof k_startup_fields[0], out);
+    return v && params_from_value(v, k_startup_fields, GS_ARRAY_LEN(k_startup_fields), out);
 }
 
 // --- Options, NVRAM, the built-in port ---------------------------------------------

@@ -62,6 +62,7 @@
 //   - tlbie invalidates the class selected by EA[14-19] — 64 classes,
 //     both TLBs (604UM §5.4.3.2; the 64-iteration flush idiom).
 
+#include "common.h"
 #include "ppc_internal.h"
 #include "ppc_jit.h" // g_ppc_jit_on: TLB-hit fills for RAM only with the tier on
 
@@ -1645,5 +1646,5 @@ const class_desc_t ppc_mmu_class = {
     .name = "ppc_mmu",
     .doc = "The PowerPC MMU: translate, walk, map, descriptor and peek over the BATs, segments and page table",
     .members = ppc_mmu_members,
-    .n_members = sizeof(ppc_mmu_members) / sizeof(ppc_mmu_members[0]),
+    .n_members = GS_ARRAY_LEN(ppc_mmu_members),
 };

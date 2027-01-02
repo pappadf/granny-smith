@@ -146,10 +146,6 @@ void jmfb_apply_scanout(jmfb_regs_t *r, const jmfb_bind_t *b);
 // offset within that block.  JMFB_BLK_ENDEAVOR is the caller's to handle and
 // is a no-op / 0 here.
 void jmfb_write16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off, uint16_t val);
-uint16_t jmfb_read16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off);
-// The same register as an inspection (memory_interface_t.peek_*): the value
-// jmfb_read16 would return, with none of its side effects.
-uint16_t jmfb_peek16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off);
 
 // The whole register window as the bus sees it: `rel` is the offset from the
 // JMFB block base (0 .. JMFB_WINDOW_SIZE-1), `width` 1, 2 or 4 bytes.  A long

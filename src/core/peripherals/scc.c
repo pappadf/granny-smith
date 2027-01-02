@@ -5,6 +5,7 @@
 // Zilog Z8530 SCC (Serial Communications Controller) emulation.
 
 #include "scc.h"
+#include "common.h"
 #include "description.h"
 
 #include "checkpoint.h"
@@ -2447,7 +2448,7 @@ static const class_desc_t scc_channel_class = {
     .name = "scc_channel",
     .doc = "One SCC serial channel: queued output, injected input",
     .members = scc_ch_members,
-    .n_members = sizeof(scc_ch_members) / sizeof(scc_ch_members[0]),
+    .n_members = GS_ARRAY_LEN(scc_ch_members),
 };
 
 static const member_t scc_members[] = {
@@ -2511,7 +2512,7 @@ const class_desc_t scc_class = {
     .role = "serial",
     .doc = "The Z8530 SCC serial controller: channels a and b",
     .members = scc_members,
-    .n_members = sizeof(scc_members) / sizeof(scc_members[0]),
+    .n_members = GS_ARRAY_LEN(scc_members),
 };
 
 // The node in the machine's tree (see the header).

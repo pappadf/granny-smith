@@ -88,11 +88,6 @@ static int swim3_spt(const swim3_media_t *m, int track) {
     return floppy_media_spt(m, track);
 }
 
-bool swim3_media_is_hd(swim3_t *sw) {
-    swim3_media_t m;
-    return swim3_media(sw, &m) && m.hd;
-}
-
 // === Rotation ===============================================================
 
 // One revolution, from the shared rotation model (floppy_geometry.h): the

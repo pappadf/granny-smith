@@ -67,10 +67,6 @@ bool sound_get_enabled(const sound_t *sound);
 unsigned sound_get_volume(const sound_t *sound);
 unsigned sound_get_sample_rate(const sound_t *sound);
 
-// The sound's node in the machine's tree.
-struct object;
-struct object *sound_object(sound_t *sound);
-
 // How the build engine makes the PWM (machine_build.h): the node's class is
 // sound_class_named("pwm_sound"); its block is these operations' life.
 struct object_build_ops;

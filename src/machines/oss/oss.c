@@ -7,6 +7,7 @@
 #include "oss.h"
 
 #include "checkpoint.h"
+#include "common.h"
 #include "irq_controller.h"
 #include "machine.h"
 #include "object.h"
@@ -320,7 +321,7 @@ const class_desc_t oss_class = {
     .role = "interrupt_router",
     .doc = "OSS, the Mac IIfx interrupt controller: sources and levels",
     .members = oss_members,
-    .n_members = sizeof(oss_members) / sizeof(oss_members[0]),
+    .n_members = GS_ARRAY_LEN(oss_members),
 };
 
 static void oss_attach_object(struct object *node, oss_t *oss) {

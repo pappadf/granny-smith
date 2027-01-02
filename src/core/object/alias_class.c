@@ -7,6 +7,7 @@
 // substrate carries no object-model class of its own.
 
 #include "alias.h"
+#include "common.h"
 
 #include <stdio.h>
 
@@ -81,5 +82,5 @@ const class_desc_t shell_alias_class = {
     .name = "alias",
     .doc = "User and built-in aliases: add, remove, list",
     .members = shell_alias_members,
-    .n_members = sizeof(shell_alias_members) / sizeof(shell_alias_members[0]),
+    .n_members = GS_ARRAY_LEN(shell_alias_members),
 };

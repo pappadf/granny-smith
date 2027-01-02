@@ -98,7 +98,7 @@ static const struct prom_known PROM_CATALOG[] = {
     {0x1002, 0x5245, 0x7935, "rage128",   false}, // Nexus 128, 113-57502-103 (chip CRC-32 $35B433AA)
 };
 
-#define PROM_CATALOG_COUNT (sizeof(PROM_CATALOG) / sizeof(PROM_CATALOG[0]))
+#define PROM_CATALOG_COUNT GS_ARRAY_LEN(PROM_CATALOG)
 
 // Known expansion ROMs we RECOGNISE and REFUSE: genuine Mac Open Firmware
 // ROMs for a card close enough to a modelled one to be mistaken for it, but
@@ -117,7 +117,7 @@ static const struct prom_refused PROM_REFUSED[] = {
     {0x1002, 0x5046, 0x4F8A, "an ATI Rage 128 Pro AGP ROM (113-72701-136) — not the Rage 128 GL card kind"            },
 };
 
-#define PROM_REFUSED_COUNT (sizeof(PROM_REFUSED) / sizeof(PROM_REFUSED[0]))
+#define PROM_REFUSED_COUNT GS_ARRAY_LEN(PROM_REFUSED)
 
 static uint64_t prom_key(uint16_t vendor, uint16_t device, uint16_t checksum) {
     return ((uint64_t)vendor << 32) | ((uint64_t)device << 16) | checksum;
@@ -479,7 +479,7 @@ static const member_t prom_members[] = {
 static const class_desc_t prom_class = {
     .name = "prom",
     .members = prom_members,
-    .n_members = sizeof(prom_members) / sizeof(prom_members[0]),
+    .n_members = GS_ARRAY_LEN(prom_members),
     .doc = "Registry of PCI expansion ROM files",
 };
 

@@ -185,9 +185,6 @@ extern const board_io_range_t av_io_ranges[];
 // routing table (highest active source wins).
 void av_update_ipl(config_t *cfg, int source, bool active);
 
-// The AV family's IRQ routing table (sentinel-terminated; for unit tests).
-const machine_irq_route_t *av_irq_routes(void);
-
 // The New Age floppy controller's AV face (new_age.c): the shared chip
 // model (core/peripherals/new_age.h) decoded at $50F2A000 — $101 = STR read
 // / DRR write, $141 = the data register — with its DMA on PSC channel 3 and

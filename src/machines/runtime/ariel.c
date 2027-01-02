@@ -6,6 +6,8 @@
 
 #include "ariel.h"
 
+#include "common.h"
+
 #include <string.h>
 
 uint8_t ariel_read(ariel_t *a, uint32_t off, bool peek, uint8_t ctrl_mask) {
@@ -105,7 +107,7 @@ static const struct {
 };
 
 bool ariel_mode_geometry(uint8_t code, uint32_t *width, uint32_t *height) {
-    for (size_t i = 0; i < sizeof ariel_modes / sizeof ariel_modes[0]; i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(ariel_modes); i++) {
         if (ariel_modes[i].code == code) {
             *width = ariel_modes[i].width;
             *height = ariel_modes[i].height;

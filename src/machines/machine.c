@@ -6,6 +6,7 @@
 
 #include "machine.h"
 #include "checkpoint_machine.h"
+#include "common.h"
 #include "core_singletons.h" // machine_init, catalog_init
 #include "drive_catalog.h"
 #include "machine_config.h"
@@ -42,87 +43,37 @@ LOG_CLASS(machine);
 #include <stdlib.h>
 #include <string.h>
 
-// The built-in machine profiles, each defined in its family's machine file
+// The built-in machine profiles, machine_<name>, in registry order
+// (catalog.models).  Each is defined in its family's machine file
 // (compact/compact.c, glue/{se30,iicx,iix}.c (iix.c: the Macintosh IIs too), mdu/{iici,iisi}.c, oss/iifx.c,
-// mcu/, av/, pdm/, tnt/, gossamer/, lisa/lisa.c).  Declared here, not in
-// machine.h: the registry below is their only reader, so no other file has
-// to see every machine.
-extern const hw_profile_t machine_plus;
-extern const hw_profile_t machine_se30;
-extern const hw_profile_t machine_iicx;
-extern const hw_profile_t machine_iix;
-extern const hw_profile_t machine_iifx;
-extern const hw_profile_t machine_iici;
-extern const hw_profile_t machine_lisa;
-extern const hw_profile_t machine_macxl;
-extern const hw_profile_t machine_iisi;
-extern const hw_profile_t machine_q700;
-extern const hw_profile_t machine_q900;
-extern const hw_profile_t machine_q950;
-extern const hw_profile_t machine_q840av;
-extern const hw_profile_t machine_q660av;
-extern const hw_profile_t machine_pm6100;
-extern const hw_profile_t machine_pm7100;
-extern const hw_profile_t machine_pm8100;
-extern const hw_profile_t machine_pm7500;
-extern const hw_profile_t machine_pm8500;
-extern const hw_profile_t machine_pm9500;
-extern const hw_profile_t machine_ans500;
-extern const hw_profile_t machine_ans700;
-extern const hw_profile_t machine_pmg3dt;
-extern const hw_profile_t machine_pmg3mt;
-extern const hw_profile_t machine_mac128k;
-extern const hw_profile_t machine_mac512k;
-extern const hw_profile_t machine_mac512ke;
-extern const hw_profile_t machine_se;
-extern const hw_profile_t machine_sefdhd;
-extern const hw_profile_t machine_classic;
-extern const hw_profile_t machine_lc;
-extern const hw_profile_t machine_lcii;
-extern const hw_profile_t machine_classicii;
-extern const hw_profile_t machine_colorclassic;
-extern const hw_profile_t machine_pm7200;
-extern const hw_profile_t machine_pm7300;
-extern const hw_profile_t machine_pm7600;
-extern const hw_profile_t machine_pm8600;
-extern const hw_profile_t machine_pm9600;
-extern const hw_profile_t machine_wgs9150;
-extern const hw_profile_t machine_wgs9150_120;
-extern const hw_profile_t machine_lciii;
-extern const hw_profile_t machine_lciiip; // LC III+
-extern const hw_profile_t machine_lc520;
-extern const hw_profile_t machine_lc550;
-extern const hw_profile_t machine_colorclassicii; // Color Classic II
-extern const hw_profile_t machine_c610;
-extern const hw_profile_t machine_c650;
-extern const hw_profile_t machine_q610;
-extern const hw_profile_t machine_q650;
-extern const hw_profile_t machine_q800;
-extern const hw_profile_t machine_lc475;
-extern const hw_profile_t machine_lc575;
-extern const hw_profile_t machine_q605;
-extern const hw_profile_t machine_macii;
-extern const hw_profile_t machine_macii_pmmu;
-extern const hw_profile_t machine_maciifdhd;
-
-// Registry of built-in machine profiles.  A static const array iterated
-// directly: adding a machine is its extern above plus one entry here (this
-// file only), no runtime machine_register(), no MAX_MACHINES cap.
-// clang-format off: a renamed entry must not reflow the whole grid
-static const hw_profile_t *const builtin_machines[] = {
-    &machine_plus,    &machine_se30,           &machine_iicx,        &machine_iix,    &machine_iifx,   &machine_iici,
-    &machine_iisi,    &machine_q700,           &machine_q900,        &machine_q950,   &machine_q840av, &machine_q660av,
-    &machine_pm6100,  &machine_pm7100,         &machine_pm8100,      &machine_pm7500, &machine_pm8500, &machine_pm9500,
-    &machine_ans500,  &machine_ans700,         &machine_pmg3dt,      &machine_pmg3mt, &machine_lisa,   &machine_macxl,
-    &machine_mac128k, &machine_mac512k,        &machine_mac512ke,    &machine_se,     &machine_sefdhd, &machine_classic,
-    &machine_lcii,    &machine_classicii,      &machine_colorclassic, &machine_pm7300, &machine_pm7600, &machine_pm8600,
-    &machine_pm9600,  &machine_wgs9150,        &machine_wgs9150_120, &machine_lciii,  &machine_lciiip, &machine_lc520,
-    &machine_lc550,   &machine_colorclassicii, &machine_c610,        &machine_c650,   &machine_q610,   &machine_q650,
-    &machine_q800,    &machine_pm7200,         &machine_lc475,       &machine_lc575,  &machine_q605,
-    &machine_macii,   &machine_macii_pmmu,     &machine_maciifdhd,   &machine_lc,
-};
+// mcu/, av/, pdm/, tnt/, gossamer/, lisa/lisa.c).  Adding a machine is one
+// entry here; the declarations and the registry come from the list.
+// clang-format off: a new entry must not reflow the whole grid
+#define BUILTIN_MACHINES(X) \
+    X(plus) X(se30) X(iicx) X(iix) X(iifx) X(iici)                     \
+    X(iisi) X(q700) X(q900) X(q950) X(q840av) X(q660av)                \
+    X(pm6100) X(pm7100) X(pm8100) X(pm7500) X(pm8500) X(pm9500)        \
+    X(ans500) X(ans700) X(pmg3dt) X(pmg3mt) X(lisa) X(macxl)           \
+    X(mac128k) X(mac512k) X(mac512ke) X(se) X(sefdhd) X(classic)       \
+    X(lcii) X(classicii) X(colorclassic) X(pm7300) X(pm7600) X(pm8600) \
+    X(pm9600) X(wgs9150) X(wgs9150_120) X(lciii) X(lciiip) X(lc520)    \
+    X(lc550) X(colorclassicii) X(c610) X(c650) X(q610) X(q650)         \
+    X(q800) X(pm7200) X(lc475) X(lc575) X(q605) X(macii)               \
+    X(macii_pmmu) X(maciifdhd) X(lc)
 // clang-format on
-static const size_t builtin_machine_count = sizeof(builtin_machines) / sizeof(builtin_machines[0]);
+
+// Declared here, not in machine.h: the registry is their only reader, so no
+// other file has to see every machine.
+#define MACHINE_EXTERN(name) extern const hw_profile_t machine_##name;
+BUILTIN_MACHINES(MACHINE_EXTERN)
+#undef MACHINE_EXTERN
+
+// Registry of built-in machine profiles: a static const array iterated
+// directly, with no runtime registration and no cap.
+#define MACHINE_ENTRY(name) &machine_##name,
+static const hw_profile_t *const builtin_machines[] = {BUILTIN_MACHINES(MACHINE_ENTRY)};
+#undef MACHINE_ENTRY
+static const size_t builtin_machine_count = GS_ARRAY_LEN(builtin_machines);
 
 // The families the Model menu groups the models by, in menu order
 // (catalog.families; the New Machine dialog's Model menu).  Each model's own
@@ -320,7 +271,7 @@ static DEF_GETTER(attr_catalog_models) {
 static bool model_in_families(const hw_profile_t *p) {
     if (!p->menu_family)
         return false;
-    for (size_t f = 0; f < sizeof(family_labels) / sizeof(family_labels[0]); f++)
+    for (size_t f = 0; f < GS_ARRAY_LEN(family_labels); f++)
         if (strcmp(family_labels[f], p->menu_family) == 0)
             return true;
     return false;
@@ -338,7 +289,7 @@ static value_t family_value(const char *label, value_t *models, size_t n) {
 // menu order, each family in its profiles' menu_order (oldest first):
 // [{label, models}].  Models in no known family end in a last "Other" group.
 static DEF_GETTER(attr_catalog_families) {
-    const size_t nf = sizeof(family_labels) / sizeof(family_labels[0]);
+    const size_t nf = GS_ARRAY_LEN(family_labels);
     value_t *groups = (value_t *)calloc(nf + 1, sizeof(value_t));
     const hw_profile_t **members = (const hw_profile_t **)calloc(builtin_machine_count, sizeof(*members));
     if (!groups || !members) {
@@ -1102,7 +1053,7 @@ static const member_t machine_members[] = {
      "machine.boot model=se30 rom=\"roms/se30.rom\" ram=8192"),
      .doc = "Boot a machine from a complete configuration document; fields left out take the model's defaults",
      .method = {.args = machine_boot_args,
-                .nargs = sizeof(machine_boot_args) / sizeof(machine_boot_args[0]),
+                .nargs = GS_ARRAY_LEN(machine_boot_args),
                 .result = VK_BOOL,
                 .fn = machine_method_boot}},
     {.kind = MK_METHOD,
@@ -1172,7 +1123,7 @@ static const member_t machine_members[] = {
 static const class_desc_t machine_class = {
     .name = "machine",
     .members = machine_members,
-    .n_members = sizeof(machine_members) / sizeof(machine_members[0]),
+    .n_members = GS_ARRAY_LEN(machine_members),
     .doc = "The emulated computer",
 };
 
@@ -1280,7 +1231,7 @@ static const member_t catalog_members[] = {
 static const class_desc_t catalog_class = {
     .name = "catalog",
     .members = catalog_members,
-    .n_members = sizeof(catalog_members) / sizeof(catalog_members[0]),
+    .n_members = GS_ARRAY_LEN(catalog_members),
     .doc = "What the emulator can build or fit: models, card drivers, option ROMs, hard disk models",
 };
 

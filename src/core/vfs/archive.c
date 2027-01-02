@@ -10,6 +10,7 @@
 // so the object surface is `files.archive` and no message names peeler.
 
 #include "archive.h"
+#include "common.h"
 #include "out.h"
 
 #include "io/io_leaf.h"
@@ -314,7 +315,7 @@ static int work_archive_import(io_leaf_t *j) {
     peel_err_free(pe);
     pe = NULL;
     if (open_err[0]) {
-        snprintf(j->err, sizeof j->err, "cannot read the archive '%.200s': %s", j->a, open_err);
+        snprintf(j->err, sizeof j->err, "cannot read the archive '%.100s': %.120s", j->a, open_err);
         source_release(arc);
         return -EINVAL;
     }
@@ -509,7 +510,7 @@ static const member_t archive_members[] = {
 static const class_desc_t archive_class = {
     .name = "archive",
     .members = archive_members,
-    .n_members = sizeof(archive_members) / sizeof(archive_members[0]),
+    .n_members = GS_ARRAY_LEN(archive_members),
     .doc = "Archive formats (StuffIt, Compact Pro, Zip, tar, BinHex, MacBinary, gzip): extract and import",
 };
 

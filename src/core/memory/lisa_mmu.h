@@ -134,19 +134,6 @@ pulse_t *lisa_mmu_vbl_ack(lisa_mmu_t *m);
 struct scheduler;
 void lisa_mmu_set_clock(lisa_mmu_t *m, struct scheduler *sched);
 
-// === CPU slow-path delegates (called from memory.c) =========================
-//
-// `supervisor` selects the MMU context: supervisor mode forces context 0;
-// user mode uses the SEG1/SEG2 latch context.  These perform the full segment
-// translation, space routing, and limit/permission checks, raising a 68000
-// bus error (via the g_bus_error_* globals) on a violation.
-uint8_t lisa_mmu_read8(uint32_t addr, bool supervisor);
-uint16_t lisa_mmu_read16(uint32_t addr, bool supervisor);
-uint32_t lisa_mmu_read32(uint32_t addr, bool supervisor);
-void lisa_mmu_write8(uint32_t addr, bool supervisor, uint8_t value);
-void lisa_mmu_write16(uint32_t addr, bool supervisor, uint16_t value);
-void lisa_mmu_write32(uint32_t addr, bool supervisor, uint32_t value);
-
 // Side-effect-free read for debug/inspection (memory.peek/.dump): translate and
 // read RAM/ROM, return all-ones for unmapped/invalid, never fault or strobe.
 // It reads through the debug view (lisa_mmu_debug_view_set) when one is set.

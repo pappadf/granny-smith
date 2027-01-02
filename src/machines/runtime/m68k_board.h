@@ -42,16 +42,6 @@ enum {
     M68K_CORE_SCC_PCLK_3672 = 1 << 2, // the SCC's PCLK is 3.672 MHz (the boards before the IIci), not 7.8336 MHz
 };
 
-// The objects every 68k board has, emitted in the order the core and the
-// low-speed builders made them: memory (the board's bus-error window from
-// `desc`), cpu (the profile's model), scheduler (the CPU's CPI),
-// interrupt_router, rtc and serial (the SCC); then via1, and via2 -- named
-// so, they are the families' event sources.  `flags`: M68K_CORE_*.
-struct object_emit;
-struct machine_build_params;
-void m68k_board_core_children(struct object_emit *e, const struct machine_build_params *p,
-                              const struct m68k_board_desc *desc, unsigned flags);
-
 // What a board straps onto its VIAs (their parameters, via_params_t): the
 // input pins it ties low -- the machine-ID bits -- and whether their timers
 // run from the CPU clock exactly (via_set_exact_clock) rather than through
@@ -61,9 +51,16 @@ typedef struct m68k_core_vias {
     bool exact_clock;
 } m68k_core_vias_t;
 
-// m68k_board_core_children with the board's VIA straps (NULL: none).
-void m68k_board_core_children_vias(struct object_emit *e, const struct machine_build_params *p,
-                                   const struct m68k_board_desc *desc, unsigned flags, const m68k_core_vias_t *vias);
+// The objects every 68k board has, emitted in the order the core and the
+// low-speed builders made them: memory (the board's bus-error window from
+// `desc`), cpu (the profile's model), scheduler (the CPU's CPI),
+// interrupt_router, rtc and serial (the SCC); then via1, and via2 -- named
+// so, they are the families' event sources.  `flags`: M68K_CORE_*;
+// `vias`: the board's VIA straps (NULL: none).
+struct object_emit;
+struct machine_build_params;
+void m68k_board_core_children(struct object_emit *e, const struct machine_build_params *p,
+                              const struct m68k_board_desc *desc, unsigned flags, const m68k_core_vias_t *vias);
 
 // Typed pointers to those objects, kept by the family's part of the machine
 // node (machine_build.h: a parent keeps typed pointers to its own children).
@@ -201,11 +198,6 @@ const machine_irq_route_t *m68k_board_irq_routes(void);
 
 // Set/clear an IRQ source bit and re-derive the CPU IPL (highest active wins).
 void m68k_board_update_ipl(config_t *cfg, int source, bool active);
-
-// The receiver of a board's power-off request (a pulse whose context is the
-// config_t): the supply goes, so the machine stops.  The RBV's RvPowerOff,
-// the Egret/Caboose PwrDown, and the GLUE boards' VIA2 PB2 all end here.
-void m68k_board_power_off(void *cfg, uint32_t word);
 
 // The VIA1 lines every ADB-era 68k board wires the same way, for its port
 // callbacks: PA5 (vHeadSel) is the floppy drives' SEL line; PB4/PB5 (ST0/ST1)

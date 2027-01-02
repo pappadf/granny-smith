@@ -25,6 +25,7 @@
 #include "card_slots.h"
 #include "card_view.h"
 #include "check_facts.h"
+#include "common.h"
 #include "config_space.h"
 #include "description.h"
 #include "display.h"
@@ -62,7 +63,6 @@ typedef struct pci_slot_obj {
     card_slot_t rec;
     const pci_slot_decl_t *decl;
     pci_card_obj_t *card;
-    config_t *cfg;
 } pci_slot_obj_t;
 // card_slot_destroy frees the state through its record
 _Static_assert(offsetof(pci_slot_obj_t, rec) == 0, "a slot's record leads its state");
@@ -171,7 +171,7 @@ static const member_t bar_members[] = {
      .attr = {.type = VK_BOOL, .get = bar_attr_mapped}                               },
 };
 static const class_desc_t pci_bar_class = {
-    .name = "pci_bar", .members = bar_members, .n_members = sizeof(bar_members) / sizeof(bar_members[0])};
+    .name = "pci_bar", .members = bar_members, .n_members = GS_ARRAY_LEN(bar_members)};
 
 // === config node ============================================================
 
@@ -245,7 +245,7 @@ static const collection_desc_t pci_bars = {
 };
 
 static const class_desc_t pci_config_class = {
-    .name = "pci_config", .members = config_members, .n_members = sizeof(config_members) / sizeof(config_members[0])};
+    .name = "pci_config", .members = config_members, .n_members = GS_ARRAY_LEN(config_members)};
 
 // === card node ==============================================================
 
@@ -380,7 +380,7 @@ static bool kinds_invariants_hold(const check_facts_t *facts, char *why, size_t 
             dup = seen[i] == list;
         if (!list || dup)
             continue;
-        if (n_seen < sizeof seen / sizeof seen[0])
+        if (n_seen < GS_ARRAY_LEN(seen))
             seen[n_seen++] = list;
         for (const check_invariant_t *inv = list; inv->holds; inv++)
             if (!inv->holds(facts, why, why_size))
@@ -537,13 +537,7 @@ static void card_connect(struct object *self, config_t *cfg) {
 
 // A card's entry: its seat
 static const param_field_t pci_card_fields[] = {
-    PARAM_FIELD(pci_card_params_t, seat.slot, PARAM_INT, "seat_slot"),
-    PARAM_FIELD(pci_card_params_t, seat.card, PARAM_STR, "seat_card"),
-    PARAM_FIELD(pci_card_params_t, seat.video_mode, PARAM_STR, "seat_video_mode"),
-    PARAM_FIELD(pci_card_params_t, seat.rom, PARAM_STR, "seat_rom"),
-    PARAM_FIELD(pci_card_params_t, seat.monitor, PARAM_STR, "seat_monitor"),
-    PARAM_FIELD(pci_card_params_t, seat.sense, PARAM_UINT, "seat_sense"),
-    PARAM_FIELD(pci_card_params_t, seat.connected, PARAM_BOOL, "seat_connected"),
+    CARD_SEAT_PARAM_FIELDS(pci_card_params_t),
 };
 static const object_build_ops_t pci_card_build = {PARAM_FIELDS(pci_card_fields), .children = card_children,
                                                   .construct = card_construct, .connect = card_connect,
@@ -554,7 +548,7 @@ static const class_desc_t pci_card_class = {
     .name = "pci_card",
     .doc = "A PCI device: its configuration header, BARs and the function behind them",
     .members = card_members,
-    .n_members = sizeof(card_members) / sizeof(card_members[0]),
+    .n_members = GS_ARRAY_LEN(card_members),
     .life = &pci_card_life,
     .build = &pci_card_build,
     .params_size = sizeof(pci_card_params_t)};
@@ -617,11 +611,9 @@ static const member_t slot_members[] = {
      .attr = {.type = VK_INT, .get = slot_attr_irq}             },
 };
 
-// What the machine-wide questions ask of a slot (card_slots.h).
-static display_t *slot_display(card_slot_t *s) {
-    pci_device_t *dev = s->card;
-    return dev->ops && dev->ops->display ? dev->ops->display(dev) : NULL;
-}
+// What the machine-wide questions and the slot policies ask of a slot
+// (card_slots.h).
+CARD_SLOT_HOOKS(pci_device_t)
 
 // A pass-through card (pci_card_kind_t.passes_through_monitor) answers
 // display() only while it holds the output: then the monitor shows it,
@@ -640,26 +632,6 @@ static bool slot_rom(const card_slot_t *s, const uint8_t **data, size_t *size, c
     *size = dev->rom_size;
     *path = NULL;
     return true;
-}
-
-// The device's hooks the shared slot policies use (card_slots.h).
-static void slot_reset(card_slot_t *s) {
-    pci_device_t *dev = s->card;
-    if (dev->ops && dev->ops->reset)
-        dev->ops->reset(dev, ((pci_slot_obj_t *)s)->cfg);
-}
-static bool slot_power_on(card_slot_t *s) {
-    pci_device_t *dev = s->card;
-    if (!dev->ops)
-        return true; // no hooks: nothing the power held
-    if (!dev->ops->power_on)
-        return false;
-    dev->ops->power_on(dev, ((pci_slot_obj_t *)s)->cfg);
-    return true;
-}
-static size_t slot_vram(card_slot_t *s, uint8_t **base) {
-    pci_device_t *dev = s->card;
-    return dev->ops && dev->ops->vram ? dev->ops->vram(dev, base) : 0;
 }
 
 static const card_slot_ops_t pci_slot_ops = {
@@ -698,7 +670,6 @@ static void *slot_construct(struct object *self, const void *params, config_t *c
     if (!s)
         return NULL;
     s->decl = d;
-    s->cfg = cfg;
     s->card = machine_built_child(cfg, self, "card");
     s->rec = (card_slot_t){.number = d->slot,
                            .bus = d->bus,
@@ -751,7 +722,6 @@ static void *function_construct(struct object *self, const void *params, config_
         return NULL;
     }
     s->decl = plan->decl;
-    s->cfg = cfg;
     s->card = c;
     s->rec = (card_slot_t){.number = plan->decl->slot,
                            .bus = plan->decl->bus,
@@ -816,7 +786,7 @@ static const class_desc_t pci_slot_class = {.name = "pci_slot",
                                             .role = "pci_slot",
                                             .doc = "A PCI slot: its declaration, and the card in it",
                                             .members = slot_members,
-                                            .n_members = sizeof(slot_members) / sizeof(slot_members[0]),
+                                            .n_members = GS_ARRAY_LEN(slot_members),
                                             .build = &pci_slot_build,
                                             .params_size = sizeof(pci_slot_params_t)};
 

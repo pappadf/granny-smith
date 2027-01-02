@@ -36,6 +36,7 @@
 #include "card_registry.h" // card_monitor_frame_ns, card_monitor_vtotal
 #include "card_view.h"
 #include "checkpoint.h"
+#include "common.h"
 #include "declrom.h"
 #include "display.h"
 #include "display_ramdac.h"
@@ -166,26 +167,45 @@ _Static_assert(offsetof(struct display_card_24ac_priv, display) < offsetof(struc
 
 // === Display-format helpers =================================================
 
-// Storage bits-per-pixel of a display format.
-// The depth code (cscSetMode's csMode[2:0]) matching a display format.  The
-// 24AC's depth ladder has NO 2-bpp mode (vrom RE: cscSetMode depth table at
-// chip 0x1F88 + CountTbl 0x2A28): code 0/1/2/3/4 = 1/4/8/16/32 bpp.  STATUS[2:0]
-// and the cdev's stride-table index both follow this code, so keep them aligned.
-static uint8_t depth_code_for_format(pixel_format_t f) {
-    switch (f) {
-    case PIXEL_1BPP_MSB:
-        return 0;
-    case PIXEL_4BPP_MSB:
-        return 1;
-    case PIXEL_8BPP:
-        return 2;
-    case PIXEL_16BPP_555:
-        return 3;
-    case PIXEL_32BPP_XRGB:
-        return 4;
-    default:
-        return 2; // 8 bpp default (2-bpp is not a 24AC mode)
-    }
+// One depth the card runs: the format it scans out, the depth code STATUS[2:0]
+// and the cdev's stride-table index follow (cscSetMode's csMode[2:0]), the
+// MODE register's top three bits, and the sPRAMRec savedMode byte (the depth's
+// sub-resource id).
+typedef struct ac24_depth {
+    pixel_format_t format;
+    uint8_t code;
+    uint8_t mode_bits;
+    uint8_t saved_mode;
+} ac24_depth_t;
+
+// The depth ladder, from the cscSetMode table the vrom video driver writes
+// MODE from (chip 0x1F88; verified against the per-mode VPBlocks and the
+// CountTbl 0x2A28).  There is NO 2-bpp mode.  When System 7 selects 8-bpp
+// colour it writes MODE bits 0x40 (NOT 0xA0); mapping that to 8 bpp here is
+// what makes the colour desktop render.
+static const ac24_depth_t ac24_depths[] = {
+    {PIXEL_1BPP_MSB,   0, 0x00u, 0x80u},
+    {PIXEL_4BPP_MSB,   1, 0x20u, 0x81u},
+    {PIXEL_8BPP,       2, 0x40u, 0x82u},
+    {PIXEL_16BPP_555,  3, 0xA0u, 0x83u},
+    {PIXEL_32BPP_XRGB, 4, 0xC0u, 0x84u},
+};
+#define AC24_DEPTH_8BPP (&ac24_depths[2])
+
+// The depth of `bpp` bits per pixel; 8 bpp for one the card does not run.
+static const ac24_depth_t *depth_for_bpp(int bpp) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(ac24_depths); i++)
+        if ((int)display_bpp(ac24_depths[i].format) == bpp)
+            return &ac24_depths[i];
+    return AC24_DEPTH_8BPP;
+}
+
+// The depth a MODE byte selects, or NULL for one that names none.
+static const ac24_depth_t *depth_for_mode(uint8_t mode_byte) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(ac24_depths); i++)
+        if (ac24_depths[i].mode_bits == (mode_byte & 0xE0u))
+            return &ac24_depths[i];
+    return NULL;
 }
 
 // The scanout for the current geometry and depth.  The 24AC has no RowWords
@@ -244,36 +264,14 @@ static void update_pixel_clut(display_card_24ac_priv_t *p) {
 }
 
 // Apply the raster size in the CRTC file, which the driver writes before MODE,
-// and the depth selected by the MODE register's top three bits.  The depth
-// ladder is the cscSetMode table the vrom video driver writes from (chip
-// 0x1F88; verified against the per-mode VPBlocks and the CountTbl 0x2A28):
-//   MODE[7:5]  0x00  0x20  0x40  0xA0  0xC0
-//   bpp           1     4     8    16    32
-// There is NO 2-bpp mode.  When System 7 selects 8-bpp colour it writes MODE
-// bits 0x40 (NOT 0xA0); mapping that to 8 bpp here is what makes the colour
-// desktop render.  Other (unlisted) values keep the current format.
+// and the depth selected by the MODE register's top three bits.  A value the
+// ladder does not list is a timing-only write and keeps the current format.
 static void apply_mode_depth(display_card_24ac_priv_t *p, uint8_t mode_byte) {
-    pixel_format_t f = p->display.format;
-    switch (mode_byte & 0xE0u) {
-    case 0x00u:
-        f = PIXEL_1BPP_MSB;
-        break;
-    case 0x20u:
-        f = PIXEL_4BPP_MSB;
-        break;
-    case 0x40u:
-        f = PIXEL_8BPP;
-        break;
-    case 0xA0u:
-        f = PIXEL_16BPP_555;
-        break;
-    case 0xC0u:
-        f = PIXEL_32BPP_XRGB;
-        break;
-    default:
-        break; // unlisted timing-only write — leave format unchanged
-    }
-    p->status_depth_code = depth_code_for_format(f);
+    const ac24_depth_t *d = depth_for_mode(mode_byte);
+    if (!d)
+        d = depth_for_bpp((int)display_bpp(p->display.format));
+    pixel_format_t f = d->format;
+    p->status_depth_code = d->code;
     uint32_t width, height;
     raster_size(p, &width, &height);
     if (f != p->display.format || width != p->display.width || height != p->display.height) {
@@ -686,57 +684,6 @@ MEMORY_IFACE_SIZED(s_display_card_24ac_mem_iface, reg_ctx_t, ac24_io_read, ac24_
 
 // === VROM load ==============================================================
 
-// bpp → MODE register depth bits (vrom RE depth ladder; no 2-bpp mode).
-static uint8_t modebits_for_format(pixel_format_t f) {
-    switch (f) {
-    case PIXEL_1BPP_MSB:
-        return 0x00u;
-    case PIXEL_4BPP_MSB:
-        return 0x20u;
-    case PIXEL_8BPP:
-        return 0x40u;
-    case PIXEL_16BPP_555:
-        return 0xA0u;
-    case PIXEL_32BPP_XRGB:
-        return 0xC0u;
-    default:
-        return 0x40u;
-    }
-}
-static pixel_format_t format_for_bpp(int bpp) {
-    switch (bpp) {
-    case 1:
-        return PIXEL_1BPP_MSB;
-    case 4:
-        return PIXEL_4BPP_MSB;
-    case 8:
-        return PIXEL_8BPP;
-    case 16:
-        return PIXEL_16BPP_555;
-    case 32:
-        return PIXEL_32BPP_XRGB;
-    default:
-        return PIXEL_8BPP;
-    }
-}
-// bpp → slot sPRAMRec savedMode byte (the depth sub-resource id; vrom RE):
-// 1/4/8/16/32 bpp → 0x80/0x81/0x82/0x83/0x84 (no 0x?? for 2 bpp).
-static uint8_t savedmode_for_bpp(int bpp) {
-    switch (bpp) {
-    case 1:
-        return 0x80u;
-    case 4:
-        return 0x81u;
-    case 8:
-        return 0x82u;
-    case 16:
-        return 0x83u;
-    case 32:
-        return 0x84u;
-    default:
-        return 0x82u;
-    }
-}
 // Monitor sister sRsrc id → the (primary, extended) sense pair the card
 // reports on SENSE_CLK so PrimaryInit lands on that monitor.
 //
@@ -811,7 +758,7 @@ static void set_poweron_defaults(display_card_24ac_priv_t *p, bool cold) {
     p->engine_pat_len = 4;
     p->engine_pat_pos = 0;
     p->engine_copy_src = 0;
-    p->status_depth_code = depth_code_for_format(PIXEL_8BPP);
+    p->status_depth_code = AC24_DEPTH_8BPP->code;
     p->status_class_bit = true; // large-VRAM organisation
     p->config_variant_bit = true; // large-VRAM geometry variant
 
@@ -939,10 +886,10 @@ static int card_init(nubus_card_t *card, config_t *cfg, const slot_opts_t *opts)
     // Apply the slot entry's video_mode DEPTH over the power-on defaults
     // (the OS re-confirms it via the sResource + the seeded PRAM record).
     if (seeded_depth_bpp) {
-        pixel_format_t f = format_for_bpp(seeded_depth_bpp);
-        p->display.format = f;
-        p->mode_reg = modebits_for_format(f);
-        p->status_depth_code = depth_code_for_format(f);
+        const ac24_depth_t *d = depth_for_bpp(seeded_depth_bpp);
+        p->display.format = d->format;
+        p->mode_reg = d->mode_bits;
+        p->status_depth_code = d->code;
         apply_scanout(p, p->mon_width, p->mon_height);
         update_pixel_clut(p);
     }
@@ -1230,7 +1177,7 @@ static const member_t engine_members[] = {
      .attr = {.type = VK_UINT, .get = eng_attr_copy_bytes}                              },
 };
 static const class_desc_t display_card_24ac_engine_class = {
-    .name = "engine", .members = engine_members, .n_members = sizeof(engine_members) / sizeof(engine_members[0])};
+    .name = "engine", .members = engine_members, .n_members = GS_ARRAY_LEN(engine_members)};
 
 // The card's views (card_view.h): the accelerator, kept out of the default
 // SYSTEM tree.
@@ -1272,7 +1219,7 @@ static bool startup_record(const slot_opts_t *e, uint8_t rec[8]) {
     int depth = 0;
     if (!e->video_mode[0] || !video_mode_lookup(e->video_mode, &row, &depth))
         return false;
-    const uint8_t r[8] = {0x05, 0xFA, savedmode_for_bpp(depth), 0, 0, 0, row->srsrc_sister, row->srsrc_sister};
+    const uint8_t r[8] = {0x05, 0xFA, depth_for_bpp(depth)->saved_mode, 0, 0, 0, row->srsrc_sister, row->srsrc_sister};
     memcpy(rec, r, sizeof r);
     return true;
 }

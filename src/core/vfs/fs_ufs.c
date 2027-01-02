@@ -260,18 +260,7 @@ static int read_file_by_dinode(ufs_volume_t *vol, const uint8_t *di, uint64_t of
     return 0;
 }
 
-// ---- Superblock probe + open --------------------------------------------
-
-bool ufs_probe_source(source_t *src, uint64_t partition_byte_offset, uint64_t partition_byte_size) {
-    // The size ufs_open_source needs, so a probe never passes what open refuses.
-    if (!src || partition_byte_size < UFS_SBOFF + 2048)
-        return false;
-    // Only the magic: big-endian, the order A/UX writes and ufs_open_source reads.
-    uint8_t magic[4];
-    if (source_read_exact(src, partition_byte_offset + UFS_SBOFF + SB_OFF_MAGIC, magic, sizeof(magic)) != 0)
-        return false;
-    return RD_BE32(magic) == UFS_FS_MAGIC;
-}
+// ---- Superblock open ----------------------------------------------------
 
 ufs_volume_t *ufs_open_source(source_t *src, uint64_t partition_byte_offset, uint64_t partition_byte_size) {
     if (!src || partition_byte_size < UFS_SBOFF + 2048)
@@ -280,7 +269,7 @@ ufs_volume_t *ufs_open_source(source_t *src, uint64_t partition_byte_offset, uin
     if (source_read_exact(src, partition_byte_offset + UFS_SBOFF, sb, sizeof(sb)) != 0)
         return NULL;
     // Big-endian only: A/UX writes BE, and a little-endian UFS (a PC BSD
-    // volume) is out of scope -- ufs_probe_source refuses it too.
+    // volume) is out of scope.
     if (RD_BE32(sb + SB_OFF_MAGIC) != UFS_FS_MAGIC)
         return NULL;
 

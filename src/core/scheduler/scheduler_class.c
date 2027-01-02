@@ -8,6 +8,7 @@
 // their own.  The pacing attributes are mirrors of the host's setting, whose
 // reads, validation and writes live in pacing.c with the root `pacing` node.
 
+#include "common.h"
 #include "description.h"
 #include "scheduler.h"
 #include "scheduler_internal.h"
@@ -352,7 +353,7 @@ const class_desc_t scheduler_class = {
     .name = "scheduler",
     .life = &scheduler_life,
     .members = scheduler_members,
-    .n_members = sizeof(scheduler_members) / sizeof(scheduler_members[0]),
+    .n_members = GS_ARRAY_LEN(scheduler_members),
     .doc = "Runs the machine: start, stop, pacing mode and speed",
 };
 

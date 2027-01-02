@@ -8,6 +8,7 @@
 // attaches the process singletons that hang off it directly.
 
 #include "root.h"
+#include "common.h"
 #include "out.h"
 
 #include <stdlib.h>
@@ -168,7 +169,7 @@ static DEF_METHOD(method_root_echo) {
     vbuf_t b = {0};
     for (int i = 0; i < argc; i++) {
         if (i > 0)
-            vbuf_append(&b, " ", 1);
+            vbuf_putc(&b, ' ');
         value_format(&argv[i], VFMT_TEXT, &b);
     }
     out_puts(b.p ? b.p : "");
@@ -246,7 +247,7 @@ static const member_t emu_root_members[] = {
 static const class_desc_t emu_root_class = {
     .name = "emu",
     .members = emu_root_members,
-    .n_members = sizeof(emu_root_members) / sizeof(emu_root_members[0]),
+    .n_members = GS_ARRAY_LEN(emu_root_members),
 };
 
 // === The root =================================================================

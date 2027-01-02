@@ -14,6 +14,7 @@
 // on 256 KB, 1024 on 512 KB).  The Ariel and its reduced-depth palette window
 // are the shared model in runtime/ariel.h.
 
+#include "common.h"
 #include "v8_internal.h"
 
 #include "ariel.h"
@@ -136,7 +137,7 @@ static void v8_video_set_sense(v8_state_t *st, uint8_t sense) {
         };
         v->width = 640;
         v->height = 480;
-        for (size_t i = 0; i < sizeof rasters / sizeof rasters[0]; i++)
+        for (size_t i = 0; i < GS_ARRAY_LEN(rasters); i++)
             if (rasters[i].sense == v->sense) {
                 v->width = rasters[i].width;
                 v->height = rasters[i].height;
@@ -289,7 +290,7 @@ bool v8_video_check(const v8_board_t *b, checkpoint_t *cp, const char *path) {
         sizeof v->depth_code,           sizeof v->mode_code, sizeof v->blanked,    1,
         b->vram_simm ? 0 : b->vram_size};
     uint64_t left = 0;
-    size_t n = sizeof sizes / sizeof sizes[0];
+    size_t n = GS_ARRAY_LEN(sizes);
     if (!checkpoint_check_record_sizes(cp, path, sizes, b->fb_source == V8_FB_VRAM ? n : n - 1))
         return false;
     if (checkpoint_peek_record_size(cp, &left)) {

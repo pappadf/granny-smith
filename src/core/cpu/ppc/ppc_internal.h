@@ -298,12 +298,6 @@ struct ppc {
 // Instruction-field accessors, shared with the dependency-free disassembler.
 #include "ppc_fields.h"
 
-// (rA|0): a zero RA field reads as the value 0, not r0 (EA computation rule)
-static inline uint32_t ppc_ra0(ppc_t *p, uint32_t iw) {
-    uint32_t a = PPC_RA(iw);
-    return a ? p->gpr[a] : 0;
-}
-
 // ppc_t.dozing's checkstop value (any nonzero value stops the core).
 #define PPC_CHECKSTOP 2u
 

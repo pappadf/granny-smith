@@ -5,6 +5,7 @@
 // Real-Time Clock (RTC) and Parameter RAM emulation (the 68k Macs' serial clock chip).
 
 #include "rtc.h"
+#include "common.h"
 #include "description.h"
 
 #include "byte_store.h"
@@ -809,7 +810,7 @@ const class_desc_t rtc_class = {
     .role = "rtc",
     .doc = "The real-time clock: its time and write-protect bit",
     .members = rtc_members,
-    .n_members = sizeof(rtc_members) / sizeof(rtc_members[0]),
+    .n_members = GS_ARRAY_LEN(rtc_members),
 };
 
 // === rtc.pram child class ====================================================
@@ -958,7 +959,7 @@ static const member_t rtc_pram_members[] = {
 static const class_desc_t rtc_pram_class = {
     .name = "pram",
     .members = rtc_pram_members,
-    .n_members = sizeof(rtc_pram_members) / sizeof(rtc_pram_members[0]),
+    .n_members = GS_ARRAY_LEN(rtc_pram_members),
 };
 
 // The node in the machine's tree (see the header).

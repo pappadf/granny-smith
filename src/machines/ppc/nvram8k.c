@@ -5,6 +5,7 @@
 // See nvram8k.h.
 
 #include "nvram8k.h"
+#include "common.h"
 #include "description.h"
 
 #include "byte_store.h"
@@ -214,5 +215,5 @@ const class_desc_t nvram8k_class = {
     .name = "nvram8k",
     .doc = "The 8 KB Open Firmware NVRAM: read, write, snapshot, clear",
     .members = nvram_members,
-    .n_members = sizeof(nvram_members) / sizeof(nvram_members[0]),
+    .n_members = GS_ARRAY_LEN(nvram_members),
 };

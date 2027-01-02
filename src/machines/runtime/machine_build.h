@@ -19,8 +19,7 @@
 // The root step: the machine node exists; a build gives it the family's build
 // operations and the machine's description as parameters, and runs them as for
 // any other object.  A construct reaches the machine's infrastructure (its
-// scheduler, memory map, CPU) through machine_build_config(), the machine under
-// construction.
+// scheduler, memory map, CPU) through its `cfg`, the machine under construction.
 
 #ifndef MACHINE_BUILD_H
 #define MACHINE_BUILD_H
@@ -39,10 +38,6 @@
 // The root step and its parameters, machine_build and machine_build_params_t,
 // are declared with the profile (machine_profile.h), which the system calls
 // them through.
-
-// The machine under construction: valid during machine_build, for a class's
-// construct and connect.
-config_t *machine_build_config(void);
 
 // What the construct of a built object made: of the node `node`, or of the
 // child `name` of `parent` (NULL: none) -- a child it emitted, wherever that

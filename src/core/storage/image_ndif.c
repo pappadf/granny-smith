@@ -299,13 +299,6 @@ static int ndif_unwrap(const format_probe_t *p, source_t **data, source_t **rsrc
     return *data ? 0 : (err ? err : -EINVAL);
 }
 
-// Why an NDIF would not open in place.
-static const char *ndif_why(int rc) {
-    return rc == -EFBIG     ? "a chunk is too large to decode on demand; import it to re-chunk it"
-           : rc == -ENOTSUP ? "it uses a compression this emulator does not decode"
-                            : NULL;
-}
-
 const format_t ndif_format = {"ndif",      GS_FMT_WRAPPER, "Disk Copy 6 (NDIF) disk image", ndif_detect_probe,
                               ndif_unwrap, NULL,           GS_FMT_FAILURE_IS_FATAL,         "NDIF",
-                              ndif_why};
+                              cm_why};

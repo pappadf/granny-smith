@@ -6,6 +6,7 @@
 
 #include "keyboard.h"
 #include "checkpoint.h"
+#include "common.h"
 #include "key_queue.h"
 #include "log.h"
 #include "object.h"
@@ -301,7 +302,7 @@ static unsigned int key_sequence(keyboard_t *keyboard, key_event_t event, int ho
     bool plus_has_key = host_key < 0x3B && host_key != 0x0A && host_key != 0x34 && host_key != 0x36;
 
     bool found = false;
-    for (size_t i = 0; i < sizeof keypad_aliases / sizeof keypad_aliases[0]; i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(keypad_aliases); i++) {
         if (keypad_aliases[i].adb == (uint8_t)host_key) {
             raw_code = keypad_aliases[i].raw;
             prefix = keypad_aliases[i].prefix;

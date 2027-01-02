@@ -321,7 +321,7 @@ async function bootstrapModule(canvas: HTMLCanvasElement): Promise<void> {
   startHeartbeatWatch();
 
   // Activate per-machine checkpoint directory before anything that opens
-  // images. Matches app/web/js/main.js:81-83.
+  // images.
   // Another tab of this browser may hold the stored machine: this one then
   // runs under an identity of its own (lib/machineId.ts claimMachine), so it
   // is not offered, and cannot clear or overwrite, the other tab's state.

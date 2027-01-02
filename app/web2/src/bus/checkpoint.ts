@@ -1,4 +1,4 @@
-// Checkpoint resume orchestration. Port of app/web/js/checkpoint.js.
+// Checkpoint resume orchestration.
 //
 // Flow at boot (see main.ts):
 //   1. After bus.bootstrap(), call maybeOfferBackgroundCheckpoint().

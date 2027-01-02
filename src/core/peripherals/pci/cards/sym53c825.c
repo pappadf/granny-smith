@@ -493,11 +493,6 @@ static uint16_t regs_rd16(sym53c8xx_t *s, uint32_t offset, bool peek) {
     return v;
 }
 
-static void regs_write16(void *ctx, uint32_t offset, uint16_t value) {
-    regs_write8(ctx, offset, (uint8_t)(value >> 8));
-    regs_write8(ctx, offset + 1, (uint8_t)value);
-}
-
 static uint32_t regs_rd32(sym53c8xx_t *s, uint32_t offset, bool peek) {
     if (peek)
         return ((uint32_t)regs_rd16(s, offset, true) << 16) | regs_rd16(s, offset + 2, true);
@@ -528,11 +523,6 @@ static uint16_t regs_peek16(void *ctx, uint32_t offset) {
 }
 static uint32_t regs_peek32(void *ctx, uint32_t offset) {
     return regs_rd32(ctx, offset, true);
-}
-
-static void regs_write32(void *ctx, uint32_t offset, uint32_t value) {
-    regs_write16(ctx, offset, (uint16_t)(value >> 16));
-    regs_write16(ctx, offset + 2, (uint16_t)value);
 }
 
 // The 4 KB SCRIPTS RAM: ordinary host-visible memory the engine can also
@@ -613,8 +603,6 @@ static int sym825_init_for(pci_device_t *dev, config_t *cfg, int channel) {
     s->regs_if.read_uint16 = regs_read16;
     s->regs_if.read_uint32 = regs_read32;
     s->regs_if.write_uint8 = regs_write8;
-    s->regs_if.write_uint16 = regs_write16;
-    s->regs_if.write_uint32 = regs_write32;
     s->regs_if.peek_uint8 = regs_peek8;
     s->regs_if.peek_uint16 = regs_peek16;
     s->regs_if.peek_uint32 = regs_peek32;

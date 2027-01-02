@@ -78,13 +78,13 @@ static void iisi_memory_layout_init(iisi_state_t *st) {
     // models the physical map the ROM probes before it builds its PMMU tree.
     uint32_t bank_b_size = (ram_size > IISI_BANK_A_SIZE) ? (ram_size - IISI_BANK_A_SIZE) : 0;
     const ram_window_t w[2] = {
-        {0,                IISI_BANK_B_PHYS, ram_base,                    IISI_BANK_A_SIZE                      },
-        {IISI_BANK_B_PHYS, IISI_BANK_WINDOW, ram_base + IISI_BANK_A_SIZE, bank_b_size & ~(uint32_t)MEM_PAGE_MASK},
+        {0,               MDU_BANK_B_PHYS, ram_base,                    IISI_BANK_A_SIZE                      },
+        {MDU_BANK_B_PHYS, MDU_BANK_WINDOW, ram_base + IISI_BANK_A_SIZE, bank_b_size & ~(uint32_t)MEM_PAGE_MASK},
     };
-    ram_banks_claim(cfg->memory_map, &st->ram, 0, IISI_BANK_B_PHYS + IISI_BANK_WINDOW, "RAM");
+    ram_banks_claim(cfg->memory_map, &st->ram, 0, MDU_BANK_B_PHYS + MDU_BANK_WINDOW, "RAM");
     ram_banks_decode(&st->ram, w, 2); // the strapped decode, once (an empty bank decodes nothing)
     board_io_fill_interface(&st->io_interface);
-    memory_map_add(cfg->memory_map, IISI_IO_BASE, IISI_IO_SIZE, "I/O", &st->io_interface, &st->mdu_io);
+    memory_map_add(cfg->memory_map, MDU_IO_BASE, MDU_IO_SIZE, "I/O", &st->io_interface, &st->mdu_io);
 
     // No separate VRAM aperture to wire: the on-board frame buffer IS the bottom
     // of Bank A (physical 0).  The OS reaches the screen through its PMMU tree
@@ -94,7 +94,7 @@ static void iisi_memory_layout_init(iisi_state_t *st) {
     // The ROM, mirrored through its window, and the overlay, which the MDU
     // drops on the first access to that window (the reset vector runs the
     // early POST from the overlay at 0 until the ROM jumps to high ROM).
-    m68k_board_overlay_init(&st->overlay, cfg, st, IISI_ROM_START, IISI_ROM_END, cfg->machine->name);
+    m68k_board_overlay_init(&st->overlay, cfg, st, MDU_ROM_START, MDU_ROM_END, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
@@ -132,10 +132,10 @@ static const nubus_slot_decl_t iisi_slots[] = {
 // IIsi's two-bank RAM layout is its own claims -- it isn't board-descriptor data.)
 static const m68k_board_desc_t iisi_board_desc = {
     .chipset = "MDU+RBV",
-    .rom_base = IISI_ROM_START,
-    .rom_end = IISI_ROM_END,
+    .rom_base = MDU_ROM_START,
+    .rom_end = MDU_ROM_END,
     .io_ranges = mdu_io_ranges_tbl,
-    .io_mirror_mask = IISI_IO_MIRROR,
+    .io_mirror_mask = MDU_IO_MIRROR,
     .io_unmapped_read = 0xFF, // undecoded island reads float high (see m68k_board.h)
     // No addressable card in slot $E (built-in video is main DRAM mapped by
     // the OS), so the $FExxxxxx slot aperture legitimately bus-errors.

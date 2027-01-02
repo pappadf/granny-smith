@@ -372,14 +372,6 @@ static uint16_t jmfb_access16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uin
     }
 }
 
-uint16_t jmfb_read16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off) {
-    return jmfb_access16(r, b, blk, off, false);
-}
-
-uint16_t jmfb_peek16(jmfb_regs_t *r, const jmfb_bind_t *b, int blk, uint32_t off) {
-    return jmfb_access16(r, b, blk, off, true);
-}
-
 // --- The bus side -----------------------------------------------------------
 //
 // The card sees the CPU's access width.  A long is two 16-bit register halves

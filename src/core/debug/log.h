@@ -497,7 +497,6 @@ void log_set_context_hooks(const log_context_hooks_t *hooks); // NULL removes th
 // Indentation control ------------------------------------------------------
 // Adjusts the leading spaces inserted before each message body.
 void log_indent_set(int spaces);
-int log_indent_get(void);
 void log_indent_adjust(int delta);
 #define LOG_INDENT(delta) log_indent_adjust((delta))
 
@@ -548,10 +547,6 @@ void log_status(const char *fmt, ...)
 // JSON-escapes `s` (of `n` bytes) into `out`; returns bytes written (out may
 // be NULL to measure).  Used by the JSON-lines sink and the platform.
 size_t log_json_escape(char *out, const char *s, size_t n);
-
-// Writes the record as one JSON line (no newline) into a malloc'd string the
-// caller frees; NULL on OOM.  The headless file sink's format.
-char *log_record_jsonl(const log_record_t *r);
 
 #ifdef __cplusplus
 }

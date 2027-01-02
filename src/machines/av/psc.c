@@ -20,6 +20,7 @@
 //     real tick source is undocumented)
 
 #include "psc.h"
+#include "common.h"
 #include "regfile.h"
 
 #include "av.h"
@@ -925,7 +926,7 @@ const class_desc_t av_psc_class = {
     .name = "psc",
     .doc = "PSC, the Quadra AV DMA and interrupt controller: interrupt state",
     .members = psc_members,
-    .n_members = sizeof(psc_members) / sizeof(psc_members[0]),
+    .n_members = GS_ARRAY_LEN(psc_members),
 };
 
 // One DMA channel's registers and control state, for both directions.

@@ -255,7 +255,7 @@ interactions are handled cleanly.
     it through `system_config()` (asserts it is not called while a machine
     is being built: `GS_ASSERT`, so not in a `GS_FAST` build) or
     `system_running()` (for observers, such as log decoration, that may run
-    during a build, and for the build engine's `machine_build_config()`).  `system.c` is its only writer
+    during a build).  `system.c` is its only writer
     (`system_install` publishes a built machine, `system_destroy` clears it);
     readers are expected to run on the emulator thread.  This is a
     convention, not an enforced lock.
@@ -594,7 +594,7 @@ The repository is organized as follows:
 ### 6.1 Multi-machine support
 
 The emulator runs fifty-seven machine profiles, from the `lisa` and the
-`mac128k` to the `pmg3dt` (the registry is `builtin_machines[]` in
+`mac128k` to the `pmg3dt` (the registry is `BUILTIN_MACHINES` in
 `src/machines/machine.c`; `catalog.models` lists them, and
 `catalog.families` groups them by family for the New Machine dialog's Model
 menu, from each profile's own `menu_family` and `menu_order`, in the order

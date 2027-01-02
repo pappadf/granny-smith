@@ -45,6 +45,7 @@
 // timing-set shape; the shipping ROM's own POST, Open Firmware and native
 // video driver for the bank registers, the sense port and the status bit.
 
+#include "common.h"
 #include "display_class.h" // display_role_ops_t
 #include "regfile.h"
 #include "tnt.h"
@@ -515,25 +516,10 @@ static bool plat_half_bank_wide(tnt_platinum_t *p) {
 static uint8_t vhalf_read8(void *ctx, uint32_t offset) {
     return (offset & 4u) ? 0 : ((tnt_platinum_t *)ctx)->fb.vram[offset];
 }
-static uint16_t vhalf_read16(void *ctx, uint32_t offset) {
-    return (uint16_t)((vhalf_read8(ctx, offset) << 8) | vhalf_read8(ctx, offset + 1));
-}
-static uint32_t vhalf_read32(void *ctx, uint32_t offset) {
-    return ((uint32_t)vhalf_read16(ctx, offset) << 16) | vhalf_read16(ctx, offset + 2);
-}
 static void vhalf_write8(void *ctx, uint32_t offset, uint8_t value) {
     if (!(offset & 4u))
         ((tnt_platinum_t *)ctx)->fb.vram[offset] = value;
 }
-static void vhalf_write16(void *ctx, uint32_t offset, uint16_t value) {
-    vhalf_write8(ctx, offset, (uint8_t)(value >> 8));
-    vhalf_write8(ctx, offset + 1, (uint8_t)value);
-}
-static void vhalf_write32(void *ctx, uint32_t offset, uint32_t value) {
-    vhalf_write16(ctx, offset, (uint16_t)(value >> 16));
-    vhalf_write16(ctx, offset + 2, (uint16_t)value);
-}
-
 // The frame-buffer aperture's page (the claim's resolve): the fitted VRAM,
 // straight or through the half bank's even-longword view, and the empty
 // sockets above it.
@@ -693,12 +679,10 @@ static void *plat_construct(struct object *self, const void *params, config_t *c
     memory_map_add(cfg->memory_map, TNT_HH_BASE, MEM_PAGE_SIZE, "Platinum", &p->window, p);
     // The aperture's claim: the fitted VRAM (plat_vram_resolve), the rest
     // of it answering as empty sockets.
-    p->vhalf_if = (memory_interface_t){.read_uint8 = vhalf_read8,
-                                       .read_uint16 = vhalf_read16,
-                                       .read_uint32 = vhalf_read32,
-                                       .write_uint8 = vhalf_write8,
-                                       .write_uint16 = vhalf_write16,
-                                       .write_uint32 = vhalf_write32};
+    p->vhalf_if = (memory_interface_t){
+        .read_uint8 = vhalf_read8,
+        .write_uint8 = vhalf_write8,
+    };
     p->vram_if = (memory_interface_t){.read_uint8 = vhole_read8,
                                       .read_uint16 = vhole_read16,
                                       .read_uint32 = vhole_read32,
@@ -767,7 +751,7 @@ static const struct {
 };
 
 static bool plat_monitor_at(size_t i, const char **id, const char **monitor) {
-    if (i >= sizeof plat_monitors / sizeof plat_monitors[0] - 1)
+    if (i >= GS_ARRAY_LEN(plat_monitors) - 1)
         return false;
     *id = plat_monitors[i].id;
     *monitor = plat_monitors[i].monitor;

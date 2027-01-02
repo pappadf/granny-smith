@@ -35,6 +35,26 @@ struct floppy;
 struct rbv;
 struct mmu_state;
 
+// --- The MDU's address map (MDUtable) ---
+
+// The MDU decodes the whole $40000000-$4FFFFFFF ROM space and the 512 KB ROM
+// repeats through it; ROMBase is $40800000 by convention (the reset PC is
+// $4080002A), but the image is just as visible at $40000000.  A/UX 3.0.1's
+// startmac reads the ROM-size long at $40000040 on any ROM version >= $67C,
+// so the window has to begin there and not at ROMBase.
+#define MDU_ROM_START 0x40000000UL
+#define MDU_ROM_END   0x50000000UL
+// The I/O island at $50F0xxxx, mirrored through the whole I/O space with a
+// $3FFFF mask: the RBV ($26000) and the VDAC ($24000) decode distinctly from
+// the SCSI windows, which a $1FFFF mask would fold them onto.
+#define MDU_IO_BASE   0x50000000UL
+#define MDU_IO_SIZE   0x10000000UL
+#define MDU_IO_MIRROR MAC_IO_MIRROR
+// The two RAM banks: A at $00000000, B at $04000000, each mirrored through its
+// 64 MB window.
+#define MDU_BANK_B_PHYS 0x04000000UL
+#define MDU_BANK_WINDOW 0x04000000UL
+
 // The MDU dispatch context is the shared engine's context; this file installs
 // the MDU table + mirror + devices into it.  (The IIci/IIsi state struct names
 // its field's type mdu_io_t.)

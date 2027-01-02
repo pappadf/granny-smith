@@ -16,7 +16,7 @@ that actually boots them.  Heuristic by design: once suites self-report
 coverage rows at runtime, that JSONL replaces the script-side guesswork
 here; the pivots and rendering stay.
 
-The machine roster is read from the source (builtin_machines[] and the
+The machine roster is read from the source (BUILTIN_MACHINES and the
 profiles' .id).  Each fixture ROM's default model is asked of the core: one
 gs-headless rom.identify pass over the ROMs the configs name (HEADLESS_BIN,
 TEST_DATA), whose compatible[0] is what a boot picks.  Fixture filenames are
@@ -42,11 +42,11 @@ SRC = ROOT / "src"
 
 def machine_roster():
     """The registered model ids, read from the source the way catalog.models
-    reports them: builtin_machines[] in src/machines/machine.c names each
-    profile, and the profile's .id is the model id."""
+    reports them: BUILTIN_MACHINES in src/machines/machine.c names each
+    profile (machine_<name>), and the profile's .id is the model id."""
     table = (SRC / "machines/machine.c").read_text(errors="replace")
-    body = re.search(r"builtin_machines\[\]\s*=\s*\{(.*?)\};", table, re.S).group(1)
-    wanted = set(re.findall(r"&(machine_\w+)", body))
+    body = re.search(r"#define BUILTIN_MACHINES\(X\)((?:.*\\\n)+.*)", table).group(1)
+    wanted = {f"machine_{n}" for n in re.findall(r"X\((\w+)\)", body)}
     ids = {}
     for f in (SRC / "machines").rglob("*.c"):
         text = f.read_text(errors="replace")

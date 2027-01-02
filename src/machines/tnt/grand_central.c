@@ -25,6 +25,7 @@
 // OSF/Apple MkLinux DR3 (powermac_pci.h, whose window offsets match entry
 // for entry).  Interrupt semantics: see the interrupt-block comments.
 
+#include "common.h"
 #include "tnt.h"
 
 #include "checkpoint.h"
@@ -231,7 +232,7 @@ const class_desc_t tnt_gc_class = {
     .role = "interrupt_router",
     .doc = "Grand Central, the PCI Power Mac I/O controller: interrupt state",
     .members = gc_members,
-    .n_members = sizeof(gc_members) / sizeof(gc_members[0]),
+    .n_members = GS_ARRAY_LEN(gc_members),
 };
 
 void tnt_gc_reset(tnt_gc_t *gc) {

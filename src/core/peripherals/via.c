@@ -1443,7 +1443,7 @@ static const member_t via_port_members[] = {
 static const class_desc_t via_port_class = {.name = "via_port",
                                             .doc = "A VIA port (port_a, port_b): output, input and direction registers",
                                             .members = via_port_members,
-                                            .n_members = sizeof(via_port_members) / sizeof(via_port_members[0])};
+                                            .n_members = GS_ARRAY_LEN(via_port_members)};
 
 // Status-register member table (shared by via1 / via2 via instance_data).
 // The 6522's own registers. Advanced: a Mac-level reader wants `via1.port_a`,
@@ -1529,7 +1529,7 @@ const class_desc_t via_class = {
     .role = "via",
     .doc = "A 6522 VIA: timers, shift register, interrupt flags, ports a and b",
     .members = via_members,
-    .n_members = sizeof(via_members) / sizeof(via_members[0]),
+    .n_members = GS_ARRAY_LEN(via_members),
 };
 
 // The node in the machine's tree (see the header).

@@ -40,10 +40,10 @@ void vbuf_append_json_escaped(vbuf_t *b, const char *s, size_t n) {
 }
 
 void vbuf_append_json_string(vbuf_t *b, const char *s) {
-    vbuf_append(b, "\"", 1);
+    vbuf_putc(b, '"');
     if (s)
         vbuf_append_json_escaped(b, s, strlen(s));
-    vbuf_append(b, "\"", 1);
+    vbuf_putc(b, '"');
 }
 
 // === Helpers ================================================================
@@ -88,7 +88,7 @@ void value_format(const value_t *v, value_format_mode_t mode, vbuf_t *out) {
         if (mode_is_json(mode))
             vbuf_append(out, "null", 4);
         else if (mode == VFMT_CELL)
-            vbuf_append(out, "-", 1);
+            vbuf_putc(out, '-');
         else if (mode == VFMT_INLINE)
             vbuf_append(out, "null", 4);
         // DISPLAY: the empty string.
@@ -164,7 +164,7 @@ void value_format(const value_t *v, value_format_mode_t mode, vbuf_t *out) {
         if (capped)
             vbuf_appendf(out, " ...%zu more", n - shown);
         if (mode_is_json(mode))
-            vbuf_append(out, "\"", 1);
+            vbuf_putc(out, '"');
         return;
     }
 
@@ -204,13 +204,13 @@ void value_format(const value_t *v, value_format_mode_t mode, vbuf_t *out) {
             vbuf_appendf(out, "<list:%zu>", v->list.len);
             return;
         }
-        vbuf_append(out, "[", 1);
+        vbuf_putc(out, '[');
         for (size_t i = 0; i < v->list.len; i++) {
             if (i)
                 vbuf_append(out, mode_is_json(mode) ? "," : ", ", mode_is_json(mode) ? 1 : 2);
             value_format(&v->list.items[i], nested_mode(mode), out);
         }
-        vbuf_append(out, "]", 1);
+        vbuf_putc(out, ']');
         return;
 
     case VK_MAP:
@@ -223,15 +223,15 @@ void value_format(const value_t *v, value_format_mode_t mode, vbuf_t *out) {
         // probes pipe it straight to a JSON parser.
         {
             value_format_mode_t m = mode_is_json(mode) ? mode : VFMT_JSON;
-            vbuf_append(out, "{", 1);
+            vbuf_putc(out, '{');
             for (size_t i = 0; i < v->map.len; i++) {
                 if (i)
-                    vbuf_append(out, ",", 1);
+                    vbuf_putc(out, ',');
                 vbuf_append_json_string(out, v->map.entries[i].key);
-                vbuf_append(out, ":", 1);
+                vbuf_putc(out, ':');
                 value_format(&v->map.entries[i].val, m, out);
             }
-            vbuf_append(out, "}", 1);
+            vbuf_putc(out, '}');
         }
         return;
 
@@ -249,7 +249,7 @@ void value_format(const value_t *v, value_format_mode_t mode, vbuf_t *out) {
             object_compute_path(v->obj, path, sizeof(path));
             vbuf_append(out, ",\"path\":", 8);
             vbuf_append_json_string(out, path);
-            vbuf_append(out, "}", 1);
+            vbuf_putc(out, '}');
         } else if (mode == VFMT_JSON) {
             vbuf_append_json_string(out, "<object>");
         } else if (mode == VFMT_INLINE) {
@@ -267,7 +267,7 @@ void value_format(const value_t *v, value_format_mode_t mode, vbuf_t *out) {
         if (mode == VFMT_JSON_TAGGED) {
             vbuf_append(out, "{\"error\":", 9);
             vbuf_append_json_string(out, *msg ? msg : "unknown");
-            vbuf_append(out, "}", 1);
+            vbuf_putc(out, '}');
         } else if (mode == VFMT_JSON) {
             vbuf_t inner = {0};
             vbuf_appendf(&inner, "<error: %s>", msg);

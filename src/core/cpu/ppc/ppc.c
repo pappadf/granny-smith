@@ -8,6 +8,7 @@
 // FP semantics and the `machine.cpu.fpu` node in ppc_fpu.c; model-specific
 // behavior is discriminated on ppc_t.wire.cpu_model.
 
+#include "common.h"
 #include "description.h"
 #include "ppc_internal.h"
 #include "ppc_softfp.h"
@@ -1535,7 +1536,7 @@ static const event_decl_t ppc_events[] = {
         .life = &ppc_life,                                                                                             \
         .name = class_name,                                                                                            \
         .members = ppc_members,                                                                                        \
-        .n_members = sizeof(ppc_members) / sizeof(ppc_members[0]),                                                     \
+        .n_members = GS_ARRAY_LEN(ppc_members),                                                                        \
         .doc = class_doc,                                                                                              \
     }
 // Built by the engine (machine_build.h): the core, bound to the memory map's

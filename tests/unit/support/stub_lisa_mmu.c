@@ -14,36 +14,6 @@
 typedef struct lisa_mmu lisa_mmu_t;
 lisa_mmu_t *g_lisa_mmu = NULL;
 
-uint8_t lisa_mmu_read8(uint32_t addr, bool supervisor) {
-    (void)addr;
-    (void)supervisor;
-    return 0;
-}
-uint16_t lisa_mmu_read16(uint32_t addr, bool supervisor) {
-    (void)addr;
-    (void)supervisor;
-    return 0;
-}
-uint32_t lisa_mmu_read32(uint32_t addr, bool supervisor) {
-    (void)addr;
-    (void)supervisor;
-    return 0;
-}
-void lisa_mmu_write8(uint32_t addr, bool supervisor, uint8_t value) {
-    (void)addr;
-    (void)supervisor;
-    (void)value;
-}
-void lisa_mmu_write16(uint32_t addr, bool supervisor, uint16_t value) {
-    (void)addr;
-    (void)supervisor;
-    (void)value;
-}
-void lisa_mmu_write32(uint32_t addr, bool supervisor, uint32_t value) {
-    (void)addr;
-    (void)supervisor;
-    (void)value;
-}
 uint32_t lisa_mmu_debug_read(uint32_t addr, unsigned size, bool supervisor) {
     (void)addr;
     (void)size;

@@ -63,6 +63,7 @@
 
 #include "card_view.h"
 #include "checkpoint.h"
+#include "common.h"
 #include "config_space.h"
 #include "display.h"
 #include "log.h"
@@ -92,7 +93,6 @@
 LOG_CLASS(voodoo2);
 
 static const class_desc_t v2_watch_entry_class; // card.watch's entries (below)
-static float v2_f32(uint32_t bits);
 // Beam position — derived from the scheduler, the mach64_scanline idiom
 // ============================================================
 // Only monotonic-within-frame matters: vRetrace/hvRetrace/status[6] must
@@ -507,12 +507,6 @@ static void v2_triangle_cmd(voodoo2_t *v, bool sign_bit) {
 // gradients, culls, and sequences strips and fans, then enters the SAME
 // walker.
 
-static float v2_f32(uint32_t bits) {
-    float f;
-    memcpy(&f, &bits, sizeof(f));
-    return f;
-}
-
 // Compute the gradients from the three float vertices and draw.
 static void v2_setup_draw_body(voodoo2_t *v);
 static void v2_setup_draw(voodoo2_t *v) {
@@ -758,7 +752,7 @@ static uint32_t v2_reg_read(voodoo2_t *v, int idx) {
 // fixed-point latch value (truncation toward zero — the conversion
 // rounding is not in our material, so it is chosen and documented).
 static uint32_t v2_float_to_latch(int fixed_idx, uint32_t bits) {
-    double f = (double)v2_f32(bits);
+    double f = (double)f32_from_bits(bits);
     if (fixed_idx >= 0x02 && fixed_idx <= 0x07)
         return (uint32_t)raster_f2i32(f * 16.0); // 12.4 vertices
     switch (fixed_idx & 7) {
@@ -1012,10 +1006,10 @@ void v2_reg_write(voodoo2_t *v, int idx, uint32_t chip_mask, uint32_t value) {
         return;
     // The on-chip setup vertex registers assemble sv_cur (V2 §5.69+).
     case 0x99: // sVx
-        v->sv_cur.x = v2_f32(value);
+        v->sv_cur.x = f32_from_bits(value);
         return;
     case 0x9A: // sVy
-        v->sv_cur.y = v2_f32(value);
+        v->sv_cur.y = f32_from_bits(value);
         return;
     case 0x9B: // sARGB: four packed bytes
         v->sv_cur.a = (float)(value >> 24);
@@ -1024,40 +1018,40 @@ void v2_reg_write(voodoo2_t *v, int idx, uint32_t chip_mask, uint32_t value) {
         v->sv_cur.b = (float)(value & 0xFFu);
         return;
     case 0x9C: // sRed
-        v->sv_cur.r = v2_f32(value);
+        v->sv_cur.r = f32_from_bits(value);
         return;
     case 0x9D: // sGreen
-        v->sv_cur.g = v2_f32(value);
+        v->sv_cur.g = f32_from_bits(value);
         return;
     case 0x9E: // sBlue
-        v->sv_cur.b = v2_f32(value);
+        v->sv_cur.b = f32_from_bits(value);
         return;
     case 0x9F: // sAlpha
-        v->sv_cur.a = v2_f32(value);
+        v->sv_cur.a = f32_from_bits(value);
         return;
     case 0xA0: // sVz
-        v->sv_cur.z = v2_f32(value);
+        v->sv_cur.z = f32_from_bits(value);
         return;
     case 0xA1: // sWb
-        v->sv_cur.wb = v2_f32(value);
+        v->sv_cur.wb = f32_from_bits(value);
         return;
     case 0xA2: // sWtmu0
-        v->sv_cur.w0 = v2_f32(value);
+        v->sv_cur.w0 = f32_from_bits(value);
         return;
     case 0xA3: // sS/W0
-        v->sv_cur.s0 = v2_f32(value);
+        v->sv_cur.s0 = f32_from_bits(value);
         return;
     case 0xA4: // sT/W0
-        v->sv_cur.t0 = v2_f32(value);
+        v->sv_cur.t0 = f32_from_bits(value);
         return;
     case 0xA5: // sWtmu1
-        v->sv_cur.w1 = v2_f32(value);
+        v->sv_cur.w1 = f32_from_bits(value);
         return;
     case 0xA6: // sS/Wtmu1
-        v->sv_cur.s1 = v2_f32(value);
+        v->sv_cur.s1 = f32_from_bits(value);
         return;
     case 0xA7: // sT/Wtmu1
-        v->sv_cur.t1 = v2_f32(value);
+        v->sv_cur.t1 = f32_from_bits(value);
         return;
     case R_BLT_COMMAND:
     case R_BLT_DSTXY:
@@ -2026,7 +2020,7 @@ static const member_t regs_members[] = {
 static const class_desc_t v2_regs_class = {
     .name = "voodoo2_regs",
     .members = regs_members,
-    .n_members = sizeof(regs_members) / sizeof(regs_members[0]),
+    .n_members = GS_ARRAY_LEN(regs_members),
 };
 
 static DEF_GETTER(dac_attr_video_khz) {
@@ -2055,7 +2049,7 @@ static const member_t dac_members[] = {
 static const class_desc_t v2_dac_class = {
     .name = "voodoo2_dac",
     .members = dac_members,
-    .n_members = sizeof(dac_members) / sizeof(dac_members[0]),
+    .n_members = GS_ARRAY_LEN(dac_members),
 };
 
 static DEF_GETTER(video_attr_drives) {
@@ -2080,7 +2074,7 @@ static const class_desc_t v2_video_class = {
     .name = "voodoo2_video",
     .doc = "The Voodoo2 video output: whether it drives the monitor",
     .members = video_members,
-    .n_members = sizeof(video_members) / sizeof(video_members[0]),
+    .n_members = GS_ARRAY_LEN(video_members),
 };
 
 // --- card.watch: the pixel-provenance watch ---------------------------------
@@ -2196,7 +2190,7 @@ static const class_desc_t v2_watch_entry_class = {
     .name = "watch_pixel",
     .doc = "One watched screen pixel",
     .members = watch_entry_members,
-    .n_members = sizeof(watch_entry_members) / sizeof(watch_entry_members[0]),
+    .n_members = GS_ARRAY_LEN(watch_entry_members),
 };
 
 static struct object *watch_entries_get(struct object *self, int index) {
@@ -2289,7 +2283,7 @@ static const class_desc_t v2_watch_class = {
     .name = "voodoo2_watch",
     .doc = "The pixel-provenance watch: logpoints on screen pixels; entries by id",
     .members = watch_members,
-    .n_members = sizeof(watch_members) / sizeof(watch_members[0]),
+    .n_members = GS_ARRAY_LEN(watch_members),
 };
 
 // The card's views (card_view.h).

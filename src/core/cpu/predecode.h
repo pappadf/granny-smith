@@ -14,6 +14,8 @@
 #ifndef PREDECODE_H
 #define PREDECODE_H
 
+#include "value.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -286,6 +288,14 @@ void predecode_audit_fail(const pd_block_t *blk, uint32_t idx, uint32_t words);
 #define PD_AUDIT_68K(blk, idx, words) ((void)0)
 #define PD_AUDIT_PPC(blk, idx)        ((void)0)
 #endif
+
+// The on/off switch as an attribute's getter and setter (1 = the predecoded
+// executor, 0 = the switch core): predecode.enabled and machine.cpu.predecode
+// are the same switch.
+struct object;
+struct member;
+value_t predecode_attr_enabled(struct object *self, const struct member *m);
+value_t predecode_attr_set_enabled(struct object *self, const struct member *m, value_t in);
 
 // Attach the `predecode` object-model node (idempotent; process lifetime).
 void predecode_object_install(void);

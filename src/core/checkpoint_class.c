@@ -10,6 +10,7 @@
 #include "build_id.h"
 #include "checkpoint.h"
 #include "checkpoint_machine.h"
+#include "common.h"
 
 #include "object.h"
 #include "object_order.h"
@@ -175,7 +176,7 @@ static const member_t checkpoint_members[] = {
 static const class_desc_t checkpoint_class = {
     .name = "checkpoint",
     .members = checkpoint_members,
-    .n_members = sizeof(checkpoint_members) / sizeof(checkpoint_members[0]),
+    .n_members = GS_ARRAY_LEN(checkpoint_members),
     .doc = "Saves and restores the whole machine state",
 };
 

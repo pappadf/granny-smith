@@ -209,7 +209,7 @@ function jsonValue(f: FieldInfo, v: number | string | null | undefined): string 
 }
 
 // JSON lines, one object per record, exactly as the core's JSON-lines file
-// sink writes them (log.c, log_record_jsonl): t (guest ns, one decimal), i,
+// sink writes them (log.c, lb_record_jsonl): t (guest ns, one decimal), i,
 // pc (hex, when nonzero), src (when the record has a source), cls (the
 // event's class), site (file:line), ev (an event's name), lv, span and
 // parent (when nonzero), then f (an event's fields) or msg (free text)

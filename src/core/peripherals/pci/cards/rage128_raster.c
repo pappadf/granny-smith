@@ -45,6 +45,7 @@
 // documents leave a field's meaning open, Mesa's classic r128 driver's
 // usage decides, and the choice is a comment.
 
+#include "common.h"
 #include "display.h"
 #include "log.h"
 #include "platform_clock.h"
@@ -69,9 +70,9 @@ static void tell_once(rage128_t *r, uint8_t bit, const char *what) {
 // Vertices
 // ============================================================
 
+// A vertex word as a float; an infinity or NaN reads as 0.
 static float f32(uint32_t v) {
-    float f;
-    memcpy(&f, &v, sizeof(f));
+    float f = f32_from_bits(v);
     return isfinite(f) ? f : 0.0f;
 }
 

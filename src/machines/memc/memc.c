@@ -10,6 +10,7 @@
 // decode tables run on the shared board_io engine.
 
 #include "memc.h"
+#include "common.h"
 #include "mmu.h"
 
 #include "chip_classes.h"
@@ -59,7 +60,7 @@ static bool memc_chip_ram_banks(const memc_board_desc_t *desc, uint32_t ram, uin
     for (uint32_t b = 0; b * 0x00400000u < desc->ram_onboard && b < 2; b++)
         size[b] = 0x00400000u;
     for (int slot = 0; slot < desc->simm_slots && left; slot++) {
-        for (size_t k = 0; k < sizeof simm / sizeof simm[0]; k++) {
+        for (size_t k = 0; k < GS_ARRAY_LEN(simm); k++) {
             if (simm[k].bytes > left)
                 continue;
             size[2 + 2 * slot] = simm[k].bank;
@@ -442,16 +443,6 @@ static uint8_t memcjr_video_peek8(void *ctx, uint32_t addr) {
     return memory_iface_read8(st->dafb_iface, st->q.dafb, addr, true);
 }
 
-// A word inspection: two byte peeks.
-static uint16_t memcjr_video_peek16(void *ctx, uint32_t addr) {
-    return (uint16_t)((memcjr_video_peek8(ctx, addr) << 8) | memcjr_video_peek8(ctx, addr + 1));
-}
-
-// A long inspection: two word peeks.
-static uint32_t memcjr_video_peek32(void *ctx, uint32_t addr) {
-    return ((uint32_t)memcjr_video_peek16(ctx, addr) << 16) | memcjr_video_peek16(ctx, addr + 2);
-}
-
 // ============================================================
 // The board object (machine.board)
 // ============================================================
@@ -604,8 +595,6 @@ static void memc_connect(struct object *self, config_t *cfg) {
             .write_uint16 = memcjr_video_write16,
             .write_uint32 = memcjr_video_write32,
             .peek_uint8 = memcjr_video_peek8,
-            .peek_uint16 = memcjr_video_peek16,
-            .peek_uint32 = memcjr_video_peek32,
         };
         quadra040_map_video(&st->q, "MEMCjr video regs", &st->video_interface, st);
     } else {

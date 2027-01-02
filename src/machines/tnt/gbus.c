@@ -27,6 +27,7 @@
 //     little-endian bit numbering.  The production ROM reads bytes +0 and
 //     +1 only; byte +1 is the ANS top byte this file supplies.
 
+#include "common.h"
 #include "tnt.h"
 
 #include "log.h"
@@ -109,7 +110,7 @@ static void eprom_fill(tnt_gbus_t *g) {
 // enter a spin-wait for an interprocessor interrupt") — raising it would
 // interrupt the only CPU with a message from nobody.  So it is counted and
 // left unraised.  Building MP turns this into
-// one tnt_gc_pulse_event(g->gc, ANS_INT_SECTOPRI) call.
+// one macio_pulse_event(&g->gc->mio, ANS_INT_SECTOPRI) call.
 static void eprom_doorbell(tnt_gbus_t *g) {
     g->doorbell++;
     LOG(4, "Ethernet-PROM access #%u (the SecToPri doorbell; single-CPU: not raised)", g->doorbell);
@@ -204,11 +205,6 @@ uint32_t tnt_gbus_read32(tnt_gbus_t *g, uint32_t offset) {
 
 uint32_t tnt_gbus_peek32(tnt_gbus_t *g, uint32_t offset) {
     return gbus_read32(g, offset, true);
-}
-
-void tnt_gbus_write32(tnt_gbus_t *g, uint32_t offset, uint32_t value) {
-    (void)g; // every GBUS register this file owns is an input pin
-    LOG(1, "long write of unwired GBUS offset +$%05X = $%08X", offset, TNT_LE32(value));
 }
 
 // ============================================================
@@ -524,7 +520,7 @@ const class_desc_t tnt_gbus_class = {
     .name = "ans_gbus",
     .doc = "The Network Server GBUS board registers: keyswitches, timebase enable, environmental faults",
     .members = tnt_gbus_members,
-    .n_members = sizeof(tnt_gbus_members) / sizeof(tnt_gbus_members[0]),
+    .n_members = GS_ARRAY_LEN(tnt_gbus_members),
 };
 
 // ============================================================

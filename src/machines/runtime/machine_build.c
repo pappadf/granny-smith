@@ -6,6 +6,7 @@
 
 #include "machine_build.h"
 #include "check_facts.h"
+#include "common.h"
 
 #include "card_slots.h" // card_slots_connect_irq
 #include "checkpoint_blocks.h"
@@ -67,11 +68,6 @@ static checkpoint_t *s_restore; // the checkpoint the build restores (NULL: a bo
 #ifndef GS_FAST
 static bool s_running; // a build is in progress (checked by the asserts)
 #endif
-
-config_t *machine_build_config(void) {
-    GS_ASSERTF(s_running, "machine_build_config() outside a build");
-    return system_running(); // the machine being built is the running one
-}
 
 void machine_build_fail(const char *why) {
     static char reason[256];
@@ -884,7 +880,7 @@ void *machine_find_role(const char *role, int nth) {
 // Entry `index` of an indexed node.
 static struct object *machine_indexed_get(struct object *self, int index) {
     struct machine_indexed *x = object_data(self);
-    if (!x || index < 0 || index >= (int)(sizeof x->entry / sizeof x->entry[0]))
+    if (!x || index < 0 || index >= (int)(GS_ARRAY_LEN(x->entry)))
         return NULL;
     return x->entry[index];
 }
@@ -920,7 +916,7 @@ struct object *machine_indexed_node(config_t *cfg, struct object *parent, const 
         if (o && object_parent(o) == parent && strcmp(object_name(o), name) == 0)
             return o;
     }
-    if (cfg->n_indexed >= (int)(sizeof cfg->indexed / sizeof cfg->indexed[0])) {
+    if (cfg->n_indexed >= (int)(GS_ARRAY_LEN(cfg->indexed))) {
         // A fixed table (system_internal.h): one more indexed node fails the
         // build rather than writing past it
         machine_build_fail("too many indexed nodes");
@@ -941,7 +937,7 @@ void machine_indexed_put(config_t *cfg, struct object *parent, const char *name,
     struct machine_indexed *x = coll ? object_data(coll) : NULL;
     if (!x || !node)
         return;
-    if (index < 0 || index >= (int)(sizeof x->entry / sizeof x->entry[0])) {
+    if (index < 0 || index >= (int)(GS_ARRAY_LEN(x->entry))) {
         machine_build_fail("an indexed entry's index is out of range");
         return;
     }
