@@ -30,7 +30,9 @@ and so on. [Supported machines](machines.md) lists what each model offers.
    [Sharing files](sharing-files.md) and [Printing](printing.md)).
    **Inactive** leaves the Mac's printer port free for a serial printer.
    System 7.5 and later keep a setting of their own on the startup disk; if
-   the Chooser says **Active on restart**, click **Inactive** there too.
+   the Chooser says **Active** or **Active on restart**, click **Inactive**
+   there too, and restart the Mac when it still keeps the printer port to
+   itself (Mac OS 8.1 does).
 4. **ImageWriter** — **None**, **ImageWriter** or **ImageWriter II**. The
    printer is connected to the serial port AppleTalk does not use: the
    modem port while AppleTalk is active, else the printer port. Choose that

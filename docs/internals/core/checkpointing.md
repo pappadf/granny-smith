@@ -669,6 +669,7 @@ The root `checkpoint` object:
 | `clear()` | clear the machine directory |
 | `auto` | the background quick checkpoint (the browser; headless reads false and refuses a set) |
 | `was_running` | whether the loaded machine was running when it was saved |
+| `build` | the id of this build, which the checkpoints it writes carry |
 
 ## 5. Checkpointing
 

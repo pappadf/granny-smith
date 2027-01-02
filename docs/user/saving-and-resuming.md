@@ -25,7 +25,8 @@ Resume).
 If an automatic checkpoint cannot be saved (the browser's storage is full,
 or the machine's memory is too large to copy), a message says so once, and
 the **CP** light stays red until a checkpoint works again; its tooltip
-gives the reason. Until then a reload resumes an older state.
+gives the reason. The emulator tries again every 15 seconds, for a paused
+machine too, so deleting something you no longer need is enough. Until then a reload resumes an older state.
 
 A checkpoint holds the machine's memory and devices, and the changes the
 Mac has made to its disks. It is stored in the browser, in
@@ -161,10 +162,14 @@ To restore it:
   panel layout, recent machines). The zoom is not kept: after a reload the
   screen is fitted to the display area again.
 - **Lost** when you clear the site's data in the browser settings, or in a
-  private window when it closes.
+  private window when it closes. A private window can also forget everything
+  while it is open, when the browser suspends the page for a while. Use an
+  ordinary window for work you want to keep.
 - **Checkpoints belong to one version of the emulator.** A checkpoint or
   saved-state file can only be restored by the same build that made it
   (the build date is the first line in the terminal). After the emulator
   page is updated, older checkpoints cannot be resumed — the machine has to
-  be started again from its disks. Keep anything important on a disk image
+  be started again from its disks. The older version's automatic checkpoint
+  is kept all the same, and a message says so once: open that version of the
+  page to go on with it, or delete it in the Checkpoints panel. Keep anything important on a disk image
   or in the shared folder, not only in a checkpoint.
