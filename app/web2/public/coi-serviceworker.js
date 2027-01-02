@@ -2,8 +2,8 @@
 // SharedArrayBuffer (used by Emscripten pthreads / PROXY_TO_PTHREAD).
 //
 // GitHub Pages (and many other static hosts) do not allow setting custom
-// HTTP headers.  This service worker intercepts every response and injects
-// the two headers the browser needs to enable cross-origin isolation:
+// HTTP headers.  This service worker intercepts the responses that need them
+// and injects the two headers that enable cross-origin isolation:
 //   Cross-Origin-Opener-Policy: same-origin
 //   Cross-Origin-Embedder-Policy: credentialless (or require-corp)
 //
@@ -17,6 +17,11 @@
 // also carries Cross-Origin-Resource-Policy: cross-origin.  (Cross-origin
 // fetch() of media is CORS, which require-corp accepts as it is.)
 //
+// Only documents and worker scripts need the headers.  A download must not
+// pass through here: Firefox stops a service worker 30 seconds after its last
+// event, even while a response body is still streaming through it, and the
+// page's read of that body then fails.
+//
 // Based on the coi-serviceworker pattern:
 //   https://github.com/nicolo-ribaudo/coi-serviceworker
 
@@ -27,11 +32,24 @@ const COEP =
     ? "require-corp"
     : "credentialless";
 
+// The request destinations whose responses carry a COOP/COEP policy.
+const NEEDS_HEADERS = new Set([
+  "document",
+  "iframe",
+  "frame",
+  "embed",
+  "object",
+  "worker",
+  "sharedworker",
+]);
+
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
 
 self.addEventListener("fetch", (e) => {
-  // Only handle navigation and same-origin requests
+  // Every other request (the page's downloads, scripts, styles, images) goes
+  // to the network without this worker: its response needs no added header.
+  if (!NEEDS_HEADERS.has(e.request.destination)) return;
   if (e.request.cache === "only-if-cached" && e.request.mode !== "same-origin") {
     return;
   }

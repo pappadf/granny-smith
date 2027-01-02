@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A file dropped in the Filesystem panel gets a second name when its own is taken, instead of replacing the stored one.
 
 ### Fixed
+- **Slow disk downloads in Firefox** — a disk, CD or ROM from a link no longer fails when its download takes longer than 30 seconds.
 - **Saving** — a full storage is said as such, and the save is tried again every 15 seconds, for a paused Mac too; deleting or renaming a disk names the saved Macs that need it; **Save to computer…** on an ejected floppy saves what the Mac wrote to it; **Export as raw image…** no longer cuts the end off a disk whose file was cut short.
 - **Importing** — archives inside archives are searched; encrypted disk images, QCOW2 files that cannot be read and zips with padding at the end are no longer called damaged. A `.dmg` with extra bytes at its end, and a `.gz` made of two parts or padded, are read.
 - **New Machine** — ROMs loaded while the browser refuses storage are offered; a disk cannot be moved while its image loads; a hard disk and a CD of the same file name no longer blank the menu; **Start up from** reads a replaced disk anew.
