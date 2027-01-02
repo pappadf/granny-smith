@@ -5,8 +5,9 @@
 # first stage of its installer) needs the firmware's own 53c94 package to
 # read the disc.  It resets the chip and selects with no NOP between, which
 # no Mac OS driver does, so no Mac OS boot covers it.  Its mesh package starts
-# a data transfer only from a bus phase that still reads COMMAND, and first
-# meets the disk's UNIT ATTENTION, whose REQUEST SENSE data it has to fetch.
+# a data transfer only from a bus phase that still reads COMMAND 0.3 ms after
+# the last command byte, and first meets the disk's UNIT ATTENTION, whose
+# REQUEST SENSE data it has to fetch.
 #
 # MEDIA: tests/data/apps/mactest_pro_ppc_dec_1998.iso and
 # tests/data/systems/system_7_6_170mb_24ac.img (gs-test-data).

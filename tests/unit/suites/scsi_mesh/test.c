@@ -150,6 +150,11 @@ uint64_t scheduler_cpu_cycles(struct scheduler *restrict s) {
     return 0;
 }
 static int s_fake_scheduler; // its address is the stand-in scheduler
+static double s_time_ns; // and its time
+double scheduler_time_ns(struct scheduler *restrict s) {
+    (void)s;
+    return s_time_ns;
+}
 sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
     (void)s, (void)src, (void)en, (void)cb;
     return stub_event_type(src, en, cb);
@@ -331,32 +336,49 @@ TEST(datain_with_dma_never_pumps_the_fifo) {
     teardown();
 }
 
-// Likewise after the last command byte: the target cannot leave COMMAND until
-// the next sequence command, so the phase reads COMMAND with ACK, not the
-// target's next phase.  Open Firmware 1.0.5's driver starts a data transfer
-// only from there.
-TEST(command_phase_reads_until_the_next_sequence) {
-    setup();
+// REQUEST SENSE for 18 bytes, sent to a selected target at time 0 of the
+// stand-in scheduler's clock.
+static void send_request_sense_at_zero(void) {
+    s_time_ns = 0;
+    s_m->sched = (struct scheduler *)&s_fake_scheduler;
     wr(R_DEST_ID, TARGET);
     wr(R_SEQUENCE, SEQ_SELECT);
     ASSERT_TRUE(s_m->connected);
-    static const uint8_t cdb[6] = {0x03, 0, 0, 0, 18, 0}; // REQUEST SENSE, 18 bytes
+    static const uint8_t cdb[6] = {0x03, 0, 0, 0, 18, 0};
     wr(R_COUNT_HI, 0x00);
     wr(R_COUNT_LO, 6);
     wr(R_SEQUENCE, SEQ_COMMAND);
     for (int i = 0; i < 6; i++)
         wr(R_FIFO, cdb[i]);
-    for (int i = 0; i < 100; i++) {
-        int bs0 = rd(R_BUS_STATUS0);
-        ASSERT_EQ_INT(bs0 & 0x37, 0x12); // COMMAND (C/D), ACK, no REQ
-    }
-    // The next sequence command lets the target go on to its data.
+}
+
+// The target stays in COMMAND, ACK up, while it decodes its CDB, then asks for
+// its data by itself: Open Firmware 1.0.5's driver looks for COMMAND 280 us on,
+// other drivers poll until REQ.
+TEST(target_decodes_its_cdb_in_command_phase) {
+    setup();
+    send_request_sense_at_zero();
+    s_time_ns = 300000;
+    int bs0 = rd(R_BUS_STATUS0);
+    ASSERT_EQ_INT(bs0 & 0x37, 0x12); // COMMAND (C/D), ACK, no REQ
+    s_time_ns = 1000000;
+    bs0 = rd(R_BUS_STATUS0);
+    ASSERT_EQ_INT(bs0 & 0x37, 0x21); // DATA IN (I/O), REQ
+    s_m->sched = NULL;
+    teardown();
+}
+
+// A sequence command does not wait for the decoding.
+TEST(sequence_command_ends_the_cdb_decoding) {
+    setup();
+    send_request_sense_at_zero();
     wr(R_COUNT_LO, 1);
     wr(R_SEQUENCE, SEQ_DATAIN);
     int bs0 = rd(R_BUS_STATUS0);
     ASSERT_EQ_INT(bs0 & 0x37, 0x21); // DATA IN (I/O), REQ
     int exc = rd(R_EXCEPTION);
     ASSERT_EQ_INT(exc, 0);
+    s_m->sched = NULL;
     teardown();
 }
 
@@ -376,7 +398,8 @@ TEST(status_holds_ack_until_the_next_sequence) {
         wr(R_FIFO, 0x00); // TEST UNIT READY
     // (Each register read is taken once into a local: the assert macros
     // evaluate their arguments twice, and these reads have side effects.)
-    int bs0;
+    int bs0 = rd(R_BUS_STATUS0);
+    ASSERT_EQ_INT(bs0 & 0x37, 0x23); // STATUS phase (C/D, I/O), REQ, no ACK
     wr(R_COUNT_LO, 1);
     wr(R_SEQUENCE, 0x4); // SEQ_STATUS
     int status = rd(R_FIFO); // CHECK CONDITION: the stand-in disk has no medium
@@ -521,7 +544,8 @@ int main(void) {
     RUN(datain_with_dma_never_pumps_the_fifo);
     RUN(dataout_without_dma_stops_when_the_target_leaves_data_out);
     RUN(datain_with_dma_asks_the_channel);
-    RUN(command_phase_reads_until_the_next_sequence);
+    RUN(target_decodes_its_cdb_in_command_phase);
+    RUN(sequence_command_ends_the_cdb_decoding);
     RUN(status_holds_ack_until_the_next_sequence);
     RUN(select_absent_target_times_out);
     RUN(interrupt_line_follows_the_mask);
