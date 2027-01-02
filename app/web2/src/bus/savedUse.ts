@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) pappadf
+
 // The saved Macs that need a file, asked before it is deleted, renamed or
 // moved.  A Mac whose tab is open holds its files (lib/fileLocks.ts); one that
 // is only saved does not, and its autosave names its disks by path: without

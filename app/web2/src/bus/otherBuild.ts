@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) pappadf
+
 // A saved Mac of another version of the page.  Only the build that saved a
 // checkpoint can load it, so this version neither offers that Mac nor may
 // write over its autosave: it keeps a machine of its own (lib/machineId.ts,
