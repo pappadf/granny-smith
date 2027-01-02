@@ -66,8 +66,9 @@ typedef struct mesh {
                          // lingers in the bus model until release, but the
                          // target no longer REQs — busfree must succeed)
     uint8_t ack_held; // the sequencer still asserts ACK on the status byte
-                      // it took: the target cannot raise REQ for MESSAGE IN
-                      // until the next sequence command (scsi_mesh.c)
+    uint8_t cdb_ack_held; // ... or on the last command byte, so the phase still reads COMMAND
+                          // it took: the target cannot raise REQ for MESSAGE IN
+                          // until the next sequence command (scsi_mesh.c)
 
     // ---- runtime pointers: set when the machine is built ---------------
     struct scsi *bus;

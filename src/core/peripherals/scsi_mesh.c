@@ -288,6 +288,7 @@ static void msg_session_reset(mesh_t *m) {
     scsi_msg_reset(&m->msg);
     m->msgin_taken = 0;
     m->ack_held = 0;
+    m->cdb_ack_held = 0;
 }
 
 // A message-out sequence completed: parse what the initiator said.
@@ -365,6 +366,8 @@ static void pump_out(mesh_t *m) {
         uint8_t done = m->active;
         if (done == CMD_MSGOUT)
             m->msgout_pending = 0; // message sent: present the real phase
+        else if (done == CMD_COMMAND)
+            m->cdb_ack_held = 1; // until the next sequence command (see MR_BUS_STATUS0)
         finish_command(m);
         if (done == CMD_MSGOUT) {
             msgout_complete(m);
@@ -909,6 +912,15 @@ static uint8_t mesh_read_inner(mesh_t *m, uint32_t offset, bool peek) {
     case MR_SEQUENCE:
         return m->sequence;
     case MR_BUS_STATUS0: {
+        // After a COMMAND sequence the sequencer still asserts ACK on the last
+        // command byte, so the target cannot leave COMMAND until the next
+        // sequence command: the phase reads COMMAND, whatever the target goes
+        // on to.  Open Firmware 1.0.5's driver starts its data transfer only
+        // from there; on DATA IN right after the command it takes the data as
+        // done and asks for the status, forever (REQUEST SENSE's 18 bytes,
+        // starting Rhapsody DR2 from the internal disk).
+        if (m->connected && m->cdb_ack_held)
+            return (uint8_t)(0x02u | BS0_ACK | (m->bus0_atn ? BS0_ATN : 0));
         // REQ presents whenever a target is connected: the driver class
         // spin-waits on REQ between phases before dropping ATN.
         uint8_t v = phase_bits(m, peek);
@@ -970,8 +982,10 @@ void mesh_write(mesh_t *m, uint32_t offset, uint8_t value) {
             pump_out(m);
         break;
     case MR_SEQUENCE: {
-        // A new command releases the ACK held on a taken status byte.
+        // A new command releases the ACK held on a taken status byte or on
+        // the last command byte.
         m->ack_held = 0;
+        m->cdb_ack_held = 0;
         // A transfer command uses the current count; 0 arms the full
         // 65536 of the 16-bit down-counter.
         uint32_t count = m->remaining ? m->remaining : 65536u;

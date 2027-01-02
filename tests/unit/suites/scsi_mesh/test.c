@@ -331,6 +331,35 @@ TEST(datain_with_dma_never_pumps_the_fifo) {
     teardown();
 }
 
+// Likewise after the last command byte: the target cannot leave COMMAND until
+// the next sequence command, so the phase reads COMMAND with ACK, not the
+// target's next phase.  Open Firmware 1.0.5's driver starts a data transfer
+// only from there.
+TEST(command_phase_reads_until_the_next_sequence) {
+    setup();
+    wr(R_DEST_ID, TARGET);
+    wr(R_SEQUENCE, SEQ_SELECT);
+    ASSERT_TRUE(s_m->connected);
+    static const uint8_t cdb[6] = {0x03, 0, 0, 0, 18, 0}; // REQUEST SENSE, 18 bytes
+    wr(R_COUNT_HI, 0x00);
+    wr(R_COUNT_LO, 6);
+    wr(R_SEQUENCE, SEQ_COMMAND);
+    for (int i = 0; i < 6; i++)
+        wr(R_FIFO, cdb[i]);
+    for (int i = 0; i < 100; i++) {
+        int bs0 = rd(R_BUS_STATUS0);
+        ASSERT_EQ_INT(bs0 & 0x37, 0x12); // COMMAND (C/D), ACK, no REQ
+    }
+    // The next sequence command lets the target go on to its data.
+    wr(R_COUNT_LO, 1);
+    wr(R_SEQUENCE, SEQ_DATAIN);
+    int bs0 = rd(R_BUS_STATUS0);
+    ASSERT_EQ_INT(bs0 & 0x37, 0x21); // DATA IN (I/O), REQ
+    int exc = rd(R_EXCEPTION);
+    ASSERT_EQ_INT(exc, 0);
+    teardown();
+}
+
 // After taking the status byte the sequencer keeps ACK asserted until its
 // next command, so the target cannot raise REQ for MESSAGE IN.  Apple's MESH
 // driver (the beige G3 ROM's) spins `while (bus_status0 & REQ)` before it
@@ -347,8 +376,7 @@ TEST(status_holds_ack_until_the_next_sequence) {
         wr(R_FIFO, 0x00); // TEST UNIT READY
     // (Each register read is taken once into a local: the assert macros
     // evaluate their arguments twice, and these reads have side effects.)
-    int bs0 = rd(R_BUS_STATUS0);
-    ASSERT_EQ_INT(bs0 & 0x37, 0x23); // STATUS phase (C/D, I/O), REQ, no ACK
+    int bs0;
     wr(R_COUNT_LO, 1);
     wr(R_SEQUENCE, 0x4); // SEQ_STATUS
     int status = rd(R_FIFO); // CHECK CONDITION: the stand-in disk has no medium
@@ -493,6 +521,7 @@ int main(void) {
     RUN(datain_with_dma_never_pumps_the_fifo);
     RUN(dataout_without_dma_stops_when_the_target_leaves_data_out);
     RUN(datain_with_dma_asks_the_channel);
+    RUN(command_phase_reads_until_the_next_sequence);
     RUN(status_holds_ack_until_the_next_sequence);
     RUN(select_absent_target_times_out);
     RUN(interrupt_line_follows_the_mask);
