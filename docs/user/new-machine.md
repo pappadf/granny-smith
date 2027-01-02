@@ -69,6 +69,9 @@ corrects for it in its own way:
   AV Macs and the Power Macs, and with the Display Card 24AC and the ATI
   cards, light grays and colours are **bluish**. This is intended: those Macs
   start with a different correction ("Mac Std Gamma"). Pure white stays white.
+- In **Thousands** and **Millions** of colours most Macs and cards bypass the
+  correction and the response, so the grays are darker and neutral; the Power
+  Macintosh 7200, 7500, 7600 and 8500 look the same at every depth.
 - To make them neutral where the Mac offers it, open the **Monitors** control
   panel, hold down **Option** while you click **Options…**, and choose
   **Page-White Gamma**.
