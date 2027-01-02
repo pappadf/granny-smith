@@ -338,6 +338,9 @@ describe('a drop into the Filesystem tab', () => {
     expect(files.has('/opfs/shared/a_b.txt')).toBe(true);
     expect(toastText()).toContain("'Read Me café.txt' saved to /opfs/shared");
     expect(toastText()).toContain("'a:b.txt' saved to /opfs/shared as 'a_b.txt'");
+    // A name that is taken: both are kept.
+    await acceptFilesRaw([text('a_b.txt')], '/opfs/shared');
+    expect(files.has('/opfs/shared/a_b 2.txt')).toBe(true);
   });
 });
 

@@ -415,24 +415,21 @@ static void get_vol_space(uint32_t *out_free, uint32_t *out_total) {
     *out_total = rd32(g_reply + 6);
 }
 
-TEST(vol_parms_hold_an_afp20_session_below_1_gb) {
+TEST(vol_parms_hold_every_session_below_1_gb) {
     fixture_up("volspace20");
 
-    // System 6's client gives a volume larger than 65535 x 16 KB 32 KB
-    // allocation blocks, and its Finder then calls every file about 2 GB on
-    // disk; so an AFP 2.0 session is held to 65535 x 16 KB.
+    // A client gives a volume larger than 65535 x 16 KB 32 KB allocation
+    // blocks, and the Finders of System 6 (AFP 2.0) and 7.1 (AFP 2.1) then
+    // call every file 1 or 2 GB on disk; so every session is held to
+    // 65535 x 16 KB.
     uint32_t free21, total21, free20, total20;
     get_vol_space(&free21, &total21);
     login_as("AFPVersion 2.0");
     get_vol_space(&free20, &total20);
-    ASSERT_TRUE(total20 <= 65535u * 16384u);
+    ASSERT_TRUE(total21 <= 65535u * 16384u);
+    ASSERT_TRUE(free21 <= total21);
+    ASSERT_EQ_INT((int)total21, (int)total20);
     ASSERT_TRUE(free20 <= total20);
-    ASSERT_TRUE(total20 <= total21);
-    // Below the ceiling both sessions see the same host figures.
-    if (total21 <= 65535u * 16384u)
-        ASSERT_EQ_INT((int)total21, (int)total20);
-    else
-        ASSERT_EQ_INT((int)(65535u * 16384u), (int)total20);
 
     login_as("AFPVersion 2.1");
     fixture_down();
@@ -4772,7 +4769,7 @@ int main(void) {
     g_link = afp_link_new(NULL);
     stub_afp_link = g_link;
     RUN(vol_parms_report_real_sizes_and_dates);
-    RUN(vol_parms_hold_an_afp20_session_below_1_gb);
+    RUN(vol_parms_hold_every_session_below_1_gb);
     RUN(vol_space_keeps_the_used_fraction_above_the_ceiling);
     RUN(set_vol_parms_persists_the_backup_date);
     RUN(the_volume_record_migrates_and_keeps_its_creation_date);

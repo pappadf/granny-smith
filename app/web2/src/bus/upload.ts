@@ -616,9 +616,10 @@ export async function acceptFilesRaw(files: File[], targetDir: string): Promise<
       }
     }
     // Only what OPFS cannot hold is replaced (a ':' or '/'); spaces and
-    // accented letters are kept, and a changed name is said.
-    const safe = opfsSafeName(file.name);
-    const finalPath = `${targetDir}/${safe}`;
+    // accented letters are kept.  A name that is taken gets a number: what
+    // is stored is never replaced.  A changed name is said.
+    const { path: finalPath } = await uniquePath(dir, opfsSafeName(file.name));
+    const safe = finalPath.slice(dir.length + 1);
     startActivity(file.name);
     try {
       // Write straight to the chosen folder on the worker (Safari-safe, coherent
@@ -907,13 +908,16 @@ async function probeStaged(
 // that only might be a disk by its size (looksLikeDisk) is taken when nothing
 // else in the archive is a medium: the first such.  Dot files (AppleDouble
 // "._" sidecars, which some zips carry) are never media.  Null when no member
-// is a medium; an archive that cannot be read is refused as damaged.
+// is a medium; an archive that cannot be read is refused as damaged.  An
+// archive in it is copied out and searched too, when nothing beside it is a
+// medium, one level deep (`nested`).
 async function probeArchive(
   stagingPath: string,
   quiet: boolean,
   order: MediaTypeId[] = ALL_ORDER,
   stated = false,
   admit?: Admit,
+  nested = false,
 ): Promise<FileOutcome | null> {
   let members: string[];
   try {
@@ -936,6 +940,13 @@ async function probeArchive(
       // Stored under its member name, made safe for OPFS (an HFS-derived
       // name can carry ':').
       const first = !parts.some((p) => p.outcome.stored);
+      if (!evident && (await isArchiveOfFiles(inner))) {
+        const within = nested ? null : await probeMemberArchive(inner, quiet, order, stated, admit);
+        if (within) parts.push({ name: base, outcome: within });
+        if (within?.stored) break;
+        // One that did not come out whole is refused as any damaged file is
+        if (within !== undefined) continue;
+      }
       const outcome = await probeAs(inner, opfsSafeName(base), order, {
         quiet: quiet || !first,
         inArchive: true,
@@ -951,6 +962,30 @@ async function probeArchive(
   // Nothing found: because a member cannot be read, in a damaged archive?
   if (!parts.length) for (const inner of members) if (!(await memberReads(inner))) return DAMAGED;
   return joinParts(parts);
+}
+
+// Whether the file at `path` is an archive of files, not a disk in a wrapper.
+async function isArchiveOfFiles(path: string): Promise<boolean> {
+  const id = await identifyFile(gsEval, path).catch(() => null);
+  return !!id?.archive && !isWrappedDisk(id);
+}
+
+// An archive inside an archive: copied out, and searched as probeArchive
+// does.  Undefined when it could not be copied.
+async function probeMemberArchive(
+  inner: string,
+  quiet: boolean,
+  order: MediaTypeId[],
+  stated: boolean,
+  admit?: Admit,
+): Promise<FileOutcome | null | undefined> {
+  const staged = scratchPath(opfsSafeName(inner.split('/').pop() ?? '') || 'archive');
+  try {
+    if ((await gsEval('files.cp', [inner, staged])) !== true) return undefined;
+    return await probeArchive(staged, quiet, order, stated, admit, true);
+  } finally {
+    await rmPath(staged);
+  }
 }
 
 // Whether an archive's member decodes to its end: reading its last byte makes

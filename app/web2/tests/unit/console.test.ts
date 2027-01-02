@@ -9,12 +9,20 @@ let failWith: string | null = null;
 // machine.scheduler.running after a line, and what Ctrl-C did.
 let schedRunning: boolean | null = null;
 let interruptDid = 'nothing';
+// Who listens for the core's events.
+const listeners = new Set<(ev: unknown) => void>();
+const adoptTypedMachine = vi.hoisted(() => vi.fn(async () => {}));
 
+vi.mock('@/bus/boot', () => ({ adoptTypedMachine }));
 vi.mock('@/bus/emulator', () => ({
   getRuntimePrompt: () => 'gs>',
   isModuleReady: () => true,
   whenModuleReady: async () => {},
   shellInterrupt: async () => interruptDid,
+  onCoreEvent: (cb: (ev: unknown) => void) => {
+    listeners.add(cb);
+    return () => listeners.delete(cb);
+  },
   // shell.highlight: the first word is a method.
   gsEval: async (path: string, args: unknown[]) =>
     path === 'shell.highlight'
@@ -160,6 +168,19 @@ describe('createConsole', () => {
     await vi.waitFor(() =>
       expect(texts(c)).toContainEqual(['text', 'machine paused — run to continue']),
     );
+  });
+
+  it('a line that put a machine in, from Home too, has the page show it', async () => {
+    schedRunning = false;
+    c.submit('machine.boot model=plus');
+    await vi.waitFor(() => expect(runs).toHaveLength(1));
+    for (const l of listeners) l({ kind: 'state', event: 'machine_booted' });
+    release?.();
+    await vi.waitFor(() =>
+      expect(texts(c)).toContainEqual(['text', 'machine paused — run to continue']),
+    );
+    expect(adoptTypedMachine).toHaveBeenCalledTimes(1);
+    expect(listeners.size).toBe(0);
   });
 
   it('says nothing for a line that asked to stop, or a machine left running', async () => {

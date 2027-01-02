@@ -477,6 +477,10 @@ typedef davbus_t tnt_awacs_t;
 // RaDACal RAMDAC whose byte registers sit in GRAND CENTRAL at +$1B000.
 #define TNT_CONTROL_REGS 32
 #define TNT_VRAM_SIZE    0x400000u // 4 MB: two 2 MB banks, both populated
+// What a scan may span: the store and a tail of zeros behind it.  A row's last
+// bytes are its margin, and the largest modes end with the last row's margin
+// past the store (832x624 in Millions in one bank, by 16 bytes).
+#define TNT_VRAM_SCAN_SIZE (TNT_VRAM_SIZE + 32u)
 
 typedef struct tnt_control {
     // The BAR latches ($14 = registers, $18 = VRAM aperture) live in the

@@ -457,6 +457,10 @@ uint16_t afp_count_offspring(const char *full_path) {
 // user-rights byte of 0 and the AppleShare client greys out the volume.
 // Real per-directory rights are deferred (appletalk_server.md §7.1).
 #define AFP_ACCESS_RIGHTS_ALL 0x07070707u
+// The user byte's top bit: the caller owns the directory.  The Finder keeps
+// icon positions only in a folder its user owns, so it is set wherever the
+// guest can write.
+#define AFP_ACCESS_RIGHTS_OWNER 0x80000000u
 
 // The AFP attribute word for one object: the persisted inhibit/visibility
 // bits from its sidecar, plus the live DAlreadyOpen / RAlreadyOpen bits and a
@@ -678,7 +682,7 @@ static bool afp_populate_param_area(bool is_dir, vol_t *vol, const char *rel_pat
         if ((ptr = afp_param_field_ptr(true, bm, pbase, 11)) >= 0)
             WR_BE32(out + ptr, 0); // Group ID
         if ((ptr = afp_param_field_ptr(true, bm, pbase, 12)) >= 0)
-            WR_BE32(out + ptr, AFP_ACCESS_RIGHTS_ALL);
+            WR_BE32(out + ptr, AFP_ACCESS_RIGHTS_ALL | (vol->read_only ? 0 : AFP_ACCESS_RIGHTS_OWNER));
     }
     return true;
 }
@@ -739,10 +743,9 @@ int afp_read_pstring(const uint8_t *in, int in_len, int pos, char *dst, size_t d
 // ============================================================================
 
 // Free/total bytes for a share, from the host filesystem and clamped to what
-// a 32-bit classic client can hold (and below 1 GB for an AFP 2.0 client, see
-// AFP_VOL_SIZE_CEILING_20).  A statvfs failure falls back to a fixed pair so
+// a classic client can hold (AFP_VOL_SIZE_CEILING).  A statvfs failure falls back to a fixed pair so
 // an OPFS quirk can never make the volume look full.
-static void afp_volume_space(const vol_t *v, bool afp21, uint32_t *out_free, uint32_t *out_total) {
+static void afp_volume_space(const vol_t *v, uint32_t *out_free, uint32_t *out_total) {
     uint64_t free_bytes = AFP_VOL_FALLBACK_FREE;
     uint64_t total_bytes = AFP_VOL_FALLBACK_TOTAL;
     struct statvfs vfs;
@@ -753,8 +756,7 @@ static void afp_volume_space(const vol_t *v, bool afp21, uint32_t *out_free, uin
     } else {
         LOG(2, "AFP: statvfs('%s') unavailable — reporting the fallback volume size", v->root);
     }
-    uint64_t ceiling = afp21 ? AFP_VOL_SIZE_CEILING : AFP_VOL_SIZE_CEILING_20; // per negotiated version
-    afp_volume_space_fit(free_bytes, total_bytes, ceiling, out_free, out_total);
+    afp_volume_space_fit(free_bytes, total_bytes, AFP_VOL_SIZE_CEILING, out_free, out_total);
 }
 
 // Fit a host volume's free and total bytes under `ceiling`.  A host larger
@@ -828,7 +830,7 @@ int afp_write_vol_param_block(vol_t *v, uint16_t *bitmap_ptr, uint8_t *out, int 
     struct stat root_st;
     bool have_root = stat(v->root, &root_st) == 0;
     uint32_t bytes_free = 0, bytes_total = 0;
-    afp_volume_space(v, afp21, &bytes_free, &bytes_total);
+    afp_volume_space(v, &bytes_free, &bytes_total);
 
     int p = param_start;
     int var_base = param_start + fixed_len;

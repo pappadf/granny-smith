@@ -26,22 +26,61 @@ export function nowStamp(): string {
   return utcCompactStamp();
 }
 
-function read(): MachineIdentity | null {
+function asIdentity(v: unknown): MachineIdentity | null {
+  const p = v as Partial<MachineIdentity> | null;
+  return typeof p?.id === 'string' && typeof p.created === 'string'
+    ? { id: p.id, created: p.created }
+    : null;
+}
+
+function readJson(key: string): unknown {
   try {
-    const raw = readLS(KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<MachineIdentity>;
-    if (parsed && typeof parsed.id === 'string' && typeof parsed.created === 'string') {
-      return { id: parsed.id, created: parsed.created };
-    }
+    return JSON.parse(readLS(key) ?? 'null');
   } catch {
-    // Malformed JSON or localStorage unavailable.
+    return null; // Malformed JSON
   }
-  return null;
+}
+
+// --- One machine per build ---------------------------------------------------
+//
+// Only the build that saved a checkpoint can load it, and every version of
+// the page on one site shares localStorage.  A build that finds the stored
+// machine's autosave to be another build's leaves that machine alone and
+// keeps its own under its build id: the other version still offers its saved
+// Mac, and nothing here writes over it.
+
+// The build whose record this page uses, or null for the stored one.
+let ownBuild: string | null = null;
+// How many builds' records are kept, the newest last.
+const BUILDS_KEPT = 8;
+
+function readBuilds(): Record<string, unknown> {
+  const v = readJson(KEYS.checkpointMachines);
+  return v && typeof v === 'object' ? (v as Record<string, unknown>) : {};
+}
+
+// Whether `build` keeps a machine of its own already.
+export function buildHasMachine(build: string): boolean {
+  return asIdentity(readBuilds()[build]) !== null;
+}
+
+// Use the machine of `build` instead of the stored one from here on.
+export function useBuildMachine(build: string): void {
+  ownBuild = build;
+}
+
+function read(): MachineIdentity | null {
+  return asIdentity(ownBuild === null ? readJson(KEY) : readBuilds()[ownBuild]);
 }
 
 function write(m: MachineIdentity): void {
-  writeLS(KEY, JSON.stringify(m));
+  if (ownBuild === null) {
+    writeLS(KEY, JSON.stringify(m));
+    return;
+  }
+  const others = Object.entries(readBuilds()).filter(([build]) => build !== ownBuild);
+  const kept = others.slice(1 - BUILDS_KEPT);
+  writeLS(KEYS.checkpointMachines, JSON.stringify({ ...Object.fromEntries(kept), [ownBuild]: m }));
 }
 
 // The identity this tab claimed (claimMachine), when it claimed one: what
@@ -180,4 +219,5 @@ export async function runningInAnotherTab(id: string): Promise<boolean> {
 // Tests only: forget the claim.
 export function resetMachineClaimForTests(): void {
   claimed = null;
+  ownBuild = null;
 }

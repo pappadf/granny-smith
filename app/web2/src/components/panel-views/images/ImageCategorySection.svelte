@@ -29,11 +29,13 @@
     type MachineDevice,
   } from '@/bus/media';
   import { pathSize, pathExists, rmPath } from '@/bus/vfs';
+  import { savedMacsNeeding, savedMacsText, saveWithoutEjected } from '@/bus/savedUse';
+  import { moveRecentFile } from '@/state/recent.svelte';
   import { showNotification } from '@/state/toasts.svelte';
   import type { OpfsEntry, ImageCategory } from '@/bus/types';
   import { LARGE_IMPORT_BYTES, type MediaTypeId } from '@/lib/media';
   import { formatSize } from '@/lib/format';
-  import { saveFiles, saveRawImage } from '@/bus/saveAttached';
+  import { savedStateText, saveFiles, saveRawImage } from '@/bus/saveAttached';
   import { storedDmgName } from '@/bus/importImage';
   import { startActivity, endActivity, setActivityDetail } from '@/state/activity.svelte';
   import { machine } from '@/state/machine.svelte';
@@ -340,8 +342,8 @@
           `Could not save '${entry.name}'${r.firstError ? `: ${r.firstError}` : ''}`,
           'error',
         );
-      else if (r.live.length)
-        showNotification(`Saving '${entry.name}' as the machine has it now`, 'info');
+      else if (savedStateText(r))
+        showNotification(`Saving '${entry.name}'${savedStateText(r)}`, 'info');
     } finally {
       endActivity();
     }
@@ -353,7 +355,7 @@
       const r = await saveRawImage(entry.path, showProgress);
       if (r.ok)
         showNotification(
-          `Exported '${entry.name}' as a raw image${r.live ? ', as the machine has it now' : ''}`,
+          `Exported '${entry.name}' as a raw image${r.live ? savedStateText({ live: [entry.name], ejected: [] }) : ''}`,
           'info',
         );
       else if (r.error !== 'cancelled')
@@ -405,6 +407,7 @@
       }
       const st = r;
       await rmPath(entry.path);
+      moveRecentFile(entry.path, dest);
       showNotification(
         `'${entry.name}' compacted: ${formatSize(st.bytes_in ?? size ?? 0)} disk in ${formatSize(st.stored_bytes ?? 0)}`,
         'info',
@@ -452,6 +455,18 @@
     if (!next || next === entry.name) return;
     // Asked again: the machine may have taken the image while the dialog was open.
     if (await refuseInUse(entry, 'rename')) return;
+    const savedMacs = savedMacsText(await savedMacsNeeding([entry.path]), 'renamed');
+    if (
+      savedMacs &&
+      !(await askConfirm({
+        title: 'Rename',
+        message: `Rename '${entry.name}'?${savedMacs}`,
+        confirmText: 'Rename',
+        danger: true,
+      }))
+    )
+      return;
+    await saveWithoutEjected();
     try {
       await opfs.rename(entry.path, next);
       await refresh();
@@ -466,11 +481,12 @@
     if (await refuseInUse(entry, 'delete')) return;
     const ok = await askConfirm({
       title: 'Delete',
-      message: `Delete '${entry.name}'?`,
+      message: `Delete '${entry.name}'?${savedMacsText(await savedMacsNeeding([entry.path]), 'deleted')}`,
       confirmText: 'Delete',
       danger: true,
     });
     if (!ok || (await refuseInUse(entry, 'delete'))) return;
+    await saveWithoutEjected();
     try {
       await opfs.delete(entry.path);
       await refresh();

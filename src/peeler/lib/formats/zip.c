@@ -82,16 +82,21 @@ typedef struct {
 #define ZIP_EOCD_NONE (-1)
 
 // Position of the EOCD record in `tail` (the last `len` bytes of a source of
-// `size` bytes), or -1.  The record must end exactly where its comment says.
+// `size` bytes), or -1.  The record must end where its comment says; only
+// padding, zero bytes, may follow it.
 static int64_t find_eocd(const uint8_t *tail, size_t len, uint64_t size) {
     if (len < ZIP_EOCD_LEN)
         return ZIP_EOCD_NONE;
     size_t lo = len > ZIP_EOCD_MAXSCAN ? len - ZIP_EOCD_MAXSCAN : 0;
+    size_t end = len; // past the last byte that is not padding
+    while (end > lo && tail[end - 1] == 0)
+        end--;
     for (size_t i = len - ZIP_EOCD_LEN + 1; i-- > lo;) {
         if (codec_le32(tail + i) != ZIP_EOCD_SIG)
             continue;
         uint16_t comment = codec_le16(tail + i + 20);
-        if (i + ZIP_EOCD_LEN + comment == len)
+        size_t stop = i + ZIP_EOCD_LEN + comment;
+        if (stop <= len && stop >= end)
             return (int64_t)(size - len + i);
     }
     return ZIP_EOCD_NONE;

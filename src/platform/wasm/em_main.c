@@ -500,8 +500,16 @@ static int mailbox_idle_wait(void) {
 static void save_when_stopped(scheduler_t *sched, bool was_running) {
     if (was_running && scheduler_stopped_by_request(sched))
         stop_save_due = checkpoint_auto_on();
+    // A save that failed (a full storage) is tried again while it is stopped:
+    // no periodic save follows it
+    static double last_ms;
+    double now = emscripten_get_now();
+    if (sched && !scheduler_is_running(sched) && system_quick_checkpoint_failed() &&
+        now - last_ms >= CHECKPOINT_INTERVAL_MS)
+        stop_save_due = checkpoint_auto_on();
     if (!sched || !stop_save_due || checkpoint_quick_in_flight())
         return;
+    last_ms = now;
     stop_save_due = false;
     crumb_enter(CRUMB_CHECKPOINT);
     if (system_quick_checkpoint("stopped", false, false) != STATUS_OK)

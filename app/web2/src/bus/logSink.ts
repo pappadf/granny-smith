@@ -46,5 +46,25 @@ export function routeErrorLine(line: string): void {
 // had, one console line per text line.
 export function routeLogPrint(line: string): void {
   const text = line.endsWith('\n') ? line.slice(0, -1) : line;
-  for (const l of text.split('\n')) routePrintLine(l, true);
+  for (const l of text.split('\n')) {
+    routePrintLine(l, true);
+    for (const lines of logCollectors) lines.push(l);
+  }
+}
+
+// The log lines of each collection under way.
+const logCollectors = new Set<string[]>();
+
+// Runs `work` and gives the log lines the core printed meanwhile: the event
+// ring keeps them in order with a request's answer.
+export async function collectLogLines<T>(
+  work: () => Promise<T>,
+): Promise<{ result: T; lines: string[] }> {
+  const lines: string[] = [];
+  logCollectors.add(lines);
+  try {
+    return { result: await work(), lines };
+  } finally {
+    logCollectors.delete(lines);
+  }
 }

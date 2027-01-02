@@ -331,6 +331,10 @@ executed frame-units, it:
    is an event and not an instruction count because the ROM's self test comes before
    the calibrations and lasts as long as the RAM is large. A new machine starts in
    the hold, a restored one past it; with no disk to read it stays on.
+   While a key is held the cap is 1× on every machine (`system_keyboard_key_held`):
+   a ROM looks for its startup chords a counted wait after it starts the keyboard,
+   and the keyboard's reports come by the clock. The IIci's look comes a tick too
+   early at 8×, and misses Command-Option-P-R.
    A machine whose ROM derives the *model* from its measured clock calls
    `scheduler_set_rom_measures_clock` (the PDM board): the floor is 1× too during
    the hold, so neither the start drop nor a back-off is measured as a slower CPU.

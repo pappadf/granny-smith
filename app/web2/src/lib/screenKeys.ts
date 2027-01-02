@@ -48,19 +48,24 @@ const DEAD_KEY_MS = 100;
 
 // Dead keys (´ or ^ on a German or French layout) waiting for their keyup, by
 // code.
-const deadKeys = new Map<string, ReturnType<typeof setTimeout>>();
+const deadKeys = new Map<string, { timer: ReturnType<typeof setTimeout>; up: () => void }>();
 
 // Chrome on Linux sends a dead key's keydown and never its keyup, so the
 // machine would hold the key down for good.  One that has not come up after
-// DEAD_KEY_MS is let go here.
+// DEAD_KEY_MS is let go here, or before that when it goes down again: the
+// machine counts its presses, so each needs a keyup.
 function releaseDeadKey(e: KeyboardEvent): void {
-  clearTimeout(deadKeys.get(e.code));
-  deadKeys.delete(e.code);
+  const pending = deadKeys.get(e.code);
+  if (pending) {
+    clearTimeout(pending.timer);
+    deadKeys.delete(e.code);
+    if (e.type === 'keydown' && !e.repeat) pending.up();
+  }
   if (e.type !== 'keydown' || e.key !== 'Dead' || !screenHasKeyboard()) return;
   const { code, target } = e;
   const up = () =>
     target?.dispatchEvent(new KeyboardEvent('keyup', { key: 'Dead', code, bubbles: true }));
-  deadKeys.set(code, setTimeout(up, DEAD_KEY_MS));
+  deadKeys.set(code, { timer: setTimeout(up, DEAD_KEY_MS), up });
 }
 
 // Ask before unloading while a machine is live.

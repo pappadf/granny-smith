@@ -217,9 +217,9 @@ typedef struct image_medium {
     // `key` still names the source it continues, so an insert of that file
     // continues it.
     bool whole;
-    // A fingerprint of a writable floppy's file as it was inserted (0: none
-    // taken).  The key is a path, a size and, natively, a time: another disk
-    // stored under the same name can have the same one.
+    // A fingerprint of the file as it was inserted or attached (0: none
+    // taken); for anything larger than a floppy, of samples of it.  The key is a path, a size and, natively, a time:
+    // another disk stored under the same name can have the same one.
     uint64_t base_crc;
     uint8_t kind; // image_kind_t
     bool writable;

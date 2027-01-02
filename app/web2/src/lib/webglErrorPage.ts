@@ -17,7 +17,7 @@ const HW_ACCEL =
 const GPU_REPORT =
   'Open <code>chrome://gpu</code> (or <code>about:support</code> in Firefox) and check that WebGL 2 is listed as <em>Hardware accelerated</em>; update the graphics drivers if they are shown as outdated or blocklisted.';
 const UPDATE =
-  'Update the browser to its current version (Safari 17 or later), or use a current Chrome, Edge or Firefox.';
+  'Update the browser to its current version, or use a current Chrome, Edge or another Chromium browser, where the emulator is tested.';
 
 // The broken-graphics text shared by every "context is there but dead" case.
 const STUCK: FailureText = {
@@ -43,15 +43,15 @@ const TEXT: Record<GraphicsFailure, FailureText> = {
   'no-webgl2': {
     headline: 'WebGL 2 is required',
     blurb:
-      'This browser offers WebGL 1 but not WebGL 2, which the emulator needs to draw its screen. The browser is probably too old, or hardware acceleration is off.',
+      'This browser offers WebGL 1 but not WebGL 2, which the emulator needs to draw its screen. The browser is too old, has WebGL 2 switched off, or hardware acceleration is off.',
     steps: [UPDATE, HW_ACCEL, RESTART],
   },
   'context-lost': STUCK,
   'gpu-broken': STUCK,
   'no-offscreencanvas': {
-    headline: 'This browser is too old for the emulator',
+    headline: 'This browser cannot draw the emulator’s screen',
     blurb:
-      'The emulator draws its screen from a background worker, which needs OffscreenCanvas. This browser does not support it.',
+      'The emulator draws its screen from a background worker, which needs OffscreenCanvas. This browser is too old for it, or has it switched off.',
     steps: [UPDATE],
   },
   'worker-no-webgl2': {

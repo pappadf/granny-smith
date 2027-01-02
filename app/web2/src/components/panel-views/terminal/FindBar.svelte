@@ -88,14 +88,18 @@
     if (ev.key === 'Enter') {
       ev.preventDefault();
       step(ev.shiftKey ? -1 : 1);
-    } else if (ev.key === 'Escape') {
-      ev.preventDefault();
-      onclose();
     }
+  }
+
+  // Esc closes the bar from its buttons too.
+  function onEscape(ev: KeyboardEvent): void {
+    if (ev.key !== 'Escape') return;
+    ev.preventDefault();
+    onclose();
   }
 </script>
 
-<div class="find" role="search">
+<div class="find" role="search" onkeydown={onEscape}>
   <TextInput
     bind:ref={inputEl}
     bind:value={find.query}

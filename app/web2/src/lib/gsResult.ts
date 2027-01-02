@@ -50,7 +50,9 @@ export function printedError(output: string): string | null {
   const lines = output
     .split('\n')
     .map((l) => l.trim().replace(/^\[\w+\] \d+ /, ''))
-    .filter((l) => /^Error:/i.test(l));
+    .filter((l) => /^Error:/i.test(l))
+    // What a refused checkpoint load ends with, after its reason
+    .filter((l) => !l.endsWith('cannot be restored; the running machine is untouched'));
   const last = lines[lines.length - 1];
   return last ? last.replace(/^Error:\s*/i, '') : null;
 }

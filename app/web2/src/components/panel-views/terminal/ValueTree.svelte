@@ -6,7 +6,7 @@
   // taggedValue's nestedText.  A list or map printed on several lines is
   // summed up by its first line and its size while closed, and by its size
   // alone while open, so the items below do not repeat it.  A table (a list
-  // of maps, printed as lines of columns) is shown as printed, with its
+  // of maps or objects, printed as lines of columns) is shown as printed, with its
   // items to expand under it.
   import type { Snippet } from 'svelte';
   import { nestedText, valueShape } from '@/lib/taggedValue';
@@ -32,7 +32,7 @@
     top &&
       nl >= 0 &&
       shape.kind === 'list' &&
-      shape.items.every(([, x]) => valueShape(x).kind === 'map'),
+      shape.items.every(([, x]) => ['map', 'object'].includes(valueShape(x).kind)),
   );
   let open = $state(false);
   const count = $derived(
