@@ -499,7 +499,8 @@ advertises the single UAM "No User Authent", `FPLogin` accepts only that UAM,
 with a fixed "guest" / "staff" pair. Directory access rights are the constant
 `0x87070707` — full Search/Read/Write in all four right bytes, and the caller
 as the owner — which is what makes a guest mount writable, and what makes the
-Finder keep the icon positions of the files in it.
+Finder keep the icon positions of the files in it. On a read-only volume the
+owner bit is clear (`0x07070707`).
 
 The extension points, should that stance ever change:
 

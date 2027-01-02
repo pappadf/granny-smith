@@ -437,16 +437,16 @@ static void probe_one(checkpoint_t *cp, const image_medium_t *e) {
             out_printf("Error: %s is not the image the checkpoint was saved with (it was %s, it is now %s)\n", e->name,
                        e->key, image_get_source_key(img) ? image_get_source_key(img) : "?");
             checkpoint_set_error(cp);
+        } else if (e->capture_crc != image_capture_crc(image_capture(img))) {
+            out_printf("Error: %s: the disk's bit-level capture is not the one the checkpoint was saved with "
+                       "(CRC %08X, now %08X)\n",
+                       e->name, e->capture_crc, image_capture_crc(image_capture(img)));
+            checkpoint_set_error(cp);
         } else if (e->base_crc && file_fingerprint(e->name, (image_kind_t)e->kind) != e->base_crc) {
             // The key can be the same: in the browser it is a path and a size
             out_printf(
                 "Error: %s is not the image the checkpoint was saved with: another one is stored under its name\n",
                 e->name);
-            checkpoint_set_error(cp);
-        } else if (e->capture_crc != image_capture_crc(image_capture(img))) {
-            out_printf("Error: %s: the disk's bit-level capture is not the one the checkpoint was saved with "
-                       "(CRC %08X, now %08X)\n",
-                       e->name, e->capture_crc, image_capture_crc(image_capture(img)));
             checkpoint_set_error(cp);
         }
         image_close(img);

@@ -453,11 +453,14 @@ uint16_t afp_count_offspring(const char *full_path) {
 
 // Directory access rights.  The server is guest-only, so every caller gets
 // full Search/Read/Write in all four right bytes (user, owner, group,
-// everyone), and the user byte's top bit: the caller owns the directory.  The
-// Finder keeps icon positions only in a folder its user owns.  Mapping host permissions here instead would hand the
-// guest a user-rights byte of 0 and the AppleShare client greys out the volume. Real per-directory rights are deferred
-// (appletalk_server.md §7.1).
-#define AFP_ACCESS_RIGHTS_ALL 0x87070707u
+// everyone).  Mapping host permissions here instead would hand the guest a
+// user-rights byte of 0 and the AppleShare client greys out the volume.
+// Real per-directory rights are deferred (appletalk_server.md §7.1).
+#define AFP_ACCESS_RIGHTS_ALL 0x07070707u
+// The user byte's top bit: the caller owns the directory.  The Finder keeps
+// icon positions only in a folder its user owns, so it is set wherever the
+// guest can write.
+#define AFP_ACCESS_RIGHTS_OWNER 0x80000000u
 
 // The AFP attribute word for one object: the persisted inhibit/visibility
 // bits from its sidecar, plus the live DAlreadyOpen / RAlreadyOpen bits and a
@@ -679,7 +682,7 @@ static bool afp_populate_param_area(bool is_dir, vol_t *vol, const char *rel_pat
         if ((ptr = afp_param_field_ptr(true, bm, pbase, 11)) >= 0)
             WR_BE32(out + ptr, 0); // Group ID
         if ((ptr = afp_param_field_ptr(true, bm, pbase, 12)) >= 0)
-            WR_BE32(out + ptr, AFP_ACCESS_RIGHTS_ALL);
+            WR_BE32(out + ptr, AFP_ACCESS_RIGHTS_ALL | (vol->read_only ? 0 : AFP_ACCESS_RIGHTS_OWNER));
     }
     return true;
 }
