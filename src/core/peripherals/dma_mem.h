@@ -26,8 +26,8 @@
 // only.  memory_phys_read* returns 0 for device space rather than
 // dispatching, which is why the DBDMA engines and the PCI bus master use a
 // DIFFERENT mover (macio.c's DBDMA port, pci_dma_read/_write): host memory by
-// memcpy, everything else through the slow path, i.e. the whole bus.  The two are not interchangeable and this file
-// does not pretend they are.
+// memcpy, everything else through the slow path, i.e. the whole bus.  The two
+// are not interchangeable and this file does not pretend they are.
 
 #ifndef GS_DMA_MEM_H
 #define GS_DMA_MEM_H
