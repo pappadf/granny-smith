@@ -11,7 +11,10 @@ export const STORAGE_FULL_TEXT =
 export function isStorageFull(reason: string): boolean {
   return (
     /not enough storage|no space left|quota exceeded/i.test(reason) ||
-    /\b(write|finish)\b.* failed(: (I\/O|input\/output) error)?$/i.test(reason)
+    /\b(write|finish)\b.* failed(: (I\/O|input\/output) error)?$/i.test(reason) ||
+    // The checkpoint writer's own words
+    /write failed at \d+ of \d+: (I\/O|input\/output) error/i.test(reason) ||
+    /Failed to write \d+ bytes to checkpoint|cannot sync \S+\.tmp$/.test(reason)
   );
 }
 

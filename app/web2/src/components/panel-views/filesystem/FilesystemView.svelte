@@ -48,6 +48,9 @@
     VROMS_DIR,
     AFP_REMOTE_DIR,
   } from '@/lib/opfsPaths';
+  import { askConfirm } from '@/state/dialogs.svelte';
+  import { savedMacsNeeding, savedMacsText, saveWithoutEjected } from '@/bus/savedUse';
+  import { heldByAnotherTab } from '@/lib/machineId';
   import { showNotification } from '@/state/toasts.svelte';
   import { exportActionState, openExportDialog, probeExportSupport } from '@/recorder/mp4Export';
   import { mp4Export } from '@/state/mp4Export.svelte';
@@ -143,6 +146,17 @@
       );
       return true;
     }
+    // A machine's saved state, its directory or a file of it
+    for (const p of paths) {
+      if (!p.startsWith(`${CHECKPOINT_DIR}/`)) continue;
+      const dir = p.slice(CHECKPOINT_DIR.length + 1).split('/')[0];
+      if (!(await heldByAnotherTab(dir))) continue;
+      showNotification(
+        `Can't ${verb} '${p.split('/').pop()}'. ${OTHER_TAB_REFUSAL}.`,
+        'warning',
+      );
+      return true;
+    }
     const used = await imageInUseUnder(paths);
     if (used) {
       showNotification(
@@ -152,6 +166,20 @@
       return true;
     }
     return false;
+  }
+
+  // Asks before a rename or a move takes files from a saved Mac; true to go on.
+  async function confirmForSavedMacs(paths: string[], verb: 'rename' | 'move'): Promise<boolean> {
+    const savedMacs = savedMacsText(await savedMacsNeeding(paths), `${verb}d`);
+    if (!savedMacs) return true;
+    const what = paths.length === 1 ? `'${paths[0].split('/').pop()}'` : `${paths.length} items`;
+    const label = verb === 'rename' ? 'Rename' : 'Move';
+    return askConfirm({
+      title: label,
+      message: `${label} ${what}?${savedMacs}`,
+      confirmText: label,
+      danger: true,
+    });
   }
 
   // Cache: pathKey → loaded children. Cleared on user-initiated mutations.
@@ -484,6 +512,14 @@
       ) {
         handleDragEnd();
         return;
+      }
+      if (!fromImage) {
+        const moving = sources.map((s) => s[s.length - 1]);
+        if (!(await confirmForSavedMacs(moving, 'move'))) {
+          handleDragEnd();
+          return;
+        }
+        await saveWithoutEjected();
       }
       const verb = fromImage ? 'Copying' : 'Moving';
       const progress: ProgressFn = (name, i, total) =>
@@ -836,6 +872,8 @@
     // Unchanged name is a no-op, not an error (files.mv would refuse it as
     // an existing destination).
     if (newName === (old.split('/').pop() ?? '')) return;
+    if (!(await confirmForSavedMacs([old], 'rename'))) return;
+    await saveWithoutEjected();
     try {
       await opfs.rename(old, newName);
       // Keep the AppleDouble sidecar paired with its data file.
@@ -892,10 +930,14 @@
     )
       return;
     const names = targets.map((t) => t[t.length - 1].split('/').pop() ?? '');
+    const savedMacs = savedMacsText(
+      await savedMacsNeeding(targets.map((t) => t[t.length - 1])),
+      'deleted',
+    );
     confirmMessage =
-      targets.length === 1
+      (targets.length === 1
         ? `Delete '${names[0]}'? This can't be undone.`
-        : `Delete these ${targets.length} items? This can't be undone.`;
+        : `Delete these ${targets.length} items? This can't be undone.`) + savedMacs;
     pendingDelete = targets;
     confirmOpen = true;
   }
@@ -916,6 +958,7 @@
         ? `'${targets[0][targets[0].length - 1].split('/').pop()}'`
         : `${targets.length} items`;
     let result: BulkResult;
+    await saveWithoutEjected();
     try {
       result = await deleteItems(
         targets.map((t) => t[t.length - 1]),

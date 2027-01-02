@@ -62,7 +62,14 @@ import { onDownloadChunk } from './download';
 import gsAudioWorkletUrl from '@/audio/gsAudio.worklet.ts?worker&url';
 import { audioTargetLatencyFromQuery } from '@/audio/latency';
 import { claimMachine } from '@/lib/machineId';
-import { routePrintLine, routeErrorLine, routeConsole, routeLogPrint } from './logSink';
+import { leaveOtherBuildsMachine, otherBuildText } from './otherBuild';
+import {
+  collectLogLines,
+  routePrintLine,
+  routeErrorLine,
+  routeConsole,
+  routeLogPrint,
+} from './logSink';
 import { utf16ToUtf8, utf8ToUtf16 } from '@/lib/utf8';
 import { bridgeBusy } from '@/state/activity.svelte';
 import {
@@ -319,6 +326,9 @@ async function bootstrapModule(canvas: HTMLCanvasElement): Promise<void> {
   // Another tab of this browser may hold the stored machine: this one then
   // runs under an identity of its own (lib/machineId.ts claimMachine), so it
   // is not offered, and cannot clear or overwrite, the other tab's state.
+  // A machine another version of the page saved is left to that version.
+  const build = await gsEval('checkpoint.build');
+  const other = typeof build === 'string' ? await leaveOtherBuildsMachine(build) : null;
   const { identity: id, shared } = await claimMachine();
   await gsEval('machine.register', [id.id, id.created]);
   // Each tab is its own machine by design: a neutral note, not a warning.
@@ -327,6 +337,8 @@ async function bootstrapModule(canvas: HTMLCanvasElement): Promise<void> {
       'This tab runs a separate machine, with its own saved state. The emulator open in another tab keeps its own.',
       'info',
     );
+
+  if (other) showNotification(await otherBuildText(other), 'info');
 
   // Resolve the public ready signal — the console (and anyone else
   // who needs the bridge live) is awaiting this.
@@ -364,8 +376,8 @@ export async function gsEval(
   return executeMailboxRequest(path || '', argsJson);
 }
 
-// gsEval, and what the leaf printed while it ran (it still goes to the
-// terminal too).  For a method that answers only `false` and prints why
+// gsEval, and what the leaf printed while it ran, the core's log lines first
+// (it all still goes to the terminal too).  For a method that answers only `false` and prints why
 // ("Error: the checkpoint's image ... is gone"): the caller can tell the
 // user the reason instead of "the operation reported failure".
 export async function gsEvalOutput(
@@ -379,8 +391,10 @@ export async function gsEvalOutput(
   const tooLarge = requestTooLarge(path || '', argsJson);
   if (tooLarge) return { result: { error: tooLarge }, output: '' };
   const out = { text: '' };
-  const result = await executeMailboxRequest(path || '', argsJson, undefined, out);
-  return { result, output: out.text };
+  const { result, lines } = await collectLogLines(() =>
+    executeMailboxRequest(path || '', argsJson, undefined, out),
+  );
+  return { result, output: [...lines, out.text].join('\n') };
 }
 
 // gsEval for an I/O job (meta.method_info `io`: a copy, an export, an

@@ -29,6 +29,7 @@
     type MachineDevice,
   } from '@/bus/media';
   import { pathSize, pathExists, rmPath } from '@/bus/vfs';
+  import { savedMacsNeeding, savedMacsText, saveWithoutEjected } from '@/bus/savedUse';
   import { showNotification } from '@/state/toasts.svelte';
   import type { OpfsEntry, ImageCategory } from '@/bus/types';
   import { LARGE_IMPORT_BYTES, type MediaTypeId } from '@/lib/media';
@@ -452,6 +453,18 @@
     if (!next || next === entry.name) return;
     // Asked again: the machine may have taken the image while the dialog was open.
     if (await refuseInUse(entry, 'rename')) return;
+    const savedMacs = savedMacsText(await savedMacsNeeding([entry.path]), 'renamed');
+    if (
+      savedMacs &&
+      !(await askConfirm({
+        title: 'Rename',
+        message: `Rename '${entry.name}'?${savedMacs}`,
+        confirmText: 'Rename',
+        danger: true,
+      }))
+    )
+      return;
+    await saveWithoutEjected();
     try {
       await opfs.rename(entry.path, next);
       await refresh();
@@ -466,11 +479,12 @@
     if (await refuseInUse(entry, 'delete')) return;
     const ok = await askConfirm({
       title: 'Delete',
-      message: `Delete '${entry.name}'?`,
+      message: `Delete '${entry.name}'?${savedMacsText(await savedMacsNeeding([entry.path]), 'deleted')}`,
       confirmText: 'Delete',
       danger: true,
     });
     if (!ok || (await refuseInUse(entry, 'delete'))) return;
+    await saveWithoutEjected();
     try {
       await opfs.delete(entry.path);
       await refresh();

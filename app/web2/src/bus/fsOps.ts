@@ -239,6 +239,20 @@ export async function downloadMacBinary(target: string): Promise<boolean> {
 // this it is refused rather than risk the tab.
 const RAW_DOWNLOAD_IN_MEMORY_MAX = 512 * 1024 * 1024;
 
+// The length of the disk the UDIF at `path` holds, or null when it is none.
+async function udifDiskBytes(path: string): Promise<number | null> {
+  const info = (await gsEval('files.udif_info', [path])) as { bytes?: number } | null;
+  return info && typeof info === 'object' && typeof info.bytes === 'number' ? info.bytes : null;
+}
+
+// The length of the disk a raw download reads from `from`.  A machine's copy
+// can be longer than the stored image: a disk cut short is whole in the Mac.
+async function sourceBytes(from: string): Promise<number> {
+  const bytes = await udifDiskBytes(from);
+  if (bytes === null) throw new Error('not a UDIF image');
+  return bytes;
+}
+
 // Download the disk a stored image holds (a .dmg) as a flat raw image.  The
 // decoded bytes are read from the core a transfer window at a time
 // (files.xfer_read_disk) and written to a file the user picks (the File
@@ -253,10 +267,7 @@ export async function downloadRawImage(
   onProgress?: (done: number, total: number) => void,
   source: () => Promise<string> = async () => path,
 ): Promise<{ ok: boolean; error?: string }> {
-  const info = (await gsEval('files.udif_info', [path])) as { bytes?: number } | null;
-  const total =
-    info && typeof info === 'object' && typeof info.bytes === 'number' ? info.bytes : null;
-  if (total === null) return { ok: false, error: 'not a UDIF image' };
+  if ((await udifDiskBytes(path)) === null) return { ok: false, error: 'not a UDIF image' };
   const name = (basename(path) || 'disk').replace(/\.dmg$/i, '') + '.img';
   const window = 2 * 1024 * 1024;
   const picker = (
@@ -279,11 +290,12 @@ export async function downloadRawImage(
         return { ok: false, error: 'cancelled' };
       }
       const from = await source();
+      const total = await sourceBytes(from);
       const out = await handle.createWritable();
       try {
         for (let at = 0; at < total;) {
           const part = await xferReadDisk(from, at, window);
-          if (!part.length) break;
+          if (!part.length) throw new Error(`the disk could be read only up to byte ${at}`);
           await out.write(part);
           at += part.length;
           onProgress?.(at, total);
@@ -295,16 +307,17 @@ export async function downloadRawImage(
       }
       return { ok: true };
     }
+    const from = await source();
+    const total = await sourceBytes(from);
     if (total > RAW_DOWNLOAD_IN_MEMORY_MAX)
       return {
         ok: false,
         error: `this browser cannot save a ${formatSize(total)} raw image (no save picker); save the .dmg instead`,
       };
-    const from = await source();
     const parts: Uint8Array[] = [];
     for (let at = 0; at < total;) {
       const part = await xferReadDisk(from, at, window);
-      if (!part.length) break;
+      if (!part.length) throw new Error(`the disk could be read only up to byte ${at}`);
       parts.push(part);
       at += part.length;
       onProgress?.(at, total);

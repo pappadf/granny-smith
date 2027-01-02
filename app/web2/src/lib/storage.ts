@@ -25,6 +25,7 @@ export const KEYS = {
   // Modules' own records.
   remoteAfp: 'gs-remote-afp', // bus/remoteAfp.ts settings (JSON)
   checkpointMachine: 'gs.checkpoint.machine', // lib/machineId.ts identity (JSON)
+  checkpointMachines: 'gs.checkpoint.machines', // ... of later builds, by build id (JSON object)
   consoleHistory: 'gs.console.history', // lib/consoleHistory.ts (JSON array)
   // Retired: the Shut down confirmation's old "Don't ask again" ('1'); it
   // always asks now, and loadPersistedState removes the key.

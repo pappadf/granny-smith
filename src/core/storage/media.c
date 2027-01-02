@@ -379,6 +379,40 @@ void media_restore_ejected(machine_desc_t *d, checkpoint_t *cp) {
 
 // === The probe ==============================================================
 
+// How much of a large file its fingerprint reads: its first part, where a
+// volume keeps its dates and counts, its end, and samples between them.
+#define FP_HEAD    (256 * 1024)
+#define FP_SAMPLES 64
+
+// A fingerprint of an image file's bytes, never 0; 0 when it cannot be read.
+// A floppy's is of every byte; a larger medium's samples the file.
+static uint64_t file_fingerprint(const char *path, image_kind_t kind) {
+    source_t *s = source_open_path(path, GS_FORK_DATA, NULL);
+    if (!s)
+        return 0;
+    uint64_t size = source_size(s), crc = codec_crc64(0, &size, sizeof size);
+    uint8_t buf[4096];
+    bool ok = true;
+    bool whole = kind == IMAGE_KIND_FLOPPY || size <= FP_HEAD + FP_SAMPLES * sizeof buf;
+    uint64_t head = whole ? size : FP_HEAD;
+    for (uint64_t at = 0; ok && at < head; at += sizeof buf) {
+        size_t n = head - at < sizeof buf ? (size_t)(head - at) : sizeof buf;
+        ok = source_read_exact(s, at, buf, n) == 0;
+        if (ok)
+            crc = codec_crc64(crc, buf, n);
+    }
+    // Evenly spaced, the last one the end of the file
+    for (uint64_t i = 1; ok && !whole && i <= FP_SAMPLES; i++) {
+        uint64_t at = FP_HEAD + (size - FP_HEAD - sizeof buf) / FP_SAMPLES * i;
+        ok = source_read_exact(s, i == FP_SAMPLES ? size - sizeof buf : at, buf, sizeof buf) == 0;
+        if (ok)
+            crc = codec_crc64(crc, buf, sizeof buf);
+    }
+    source_release(s);
+    crc &= INT64_MAX; // a description's integers are signed
+    return !ok ? 0 : crc ? crc : 1;
+}
+
 // Whether a file exists at "<stem><suffix>"
 static bool file_exists(const char *stem, const char *suffix) {
     char path[CHECKPOINT_MAX_PATH + 16];
@@ -402,6 +436,12 @@ static void probe_one(checkpoint_t *cp, const image_medium_t *e) {
         } else if (!image_get_source_key(img) || !source_key_same_source(e->key, image_get_source_key(img))) {
             out_printf("Error: %s is not the image the checkpoint was saved with (it was %s, it is now %s)\n", e->name,
                        e->key, image_get_source_key(img) ? image_get_source_key(img) : "?");
+            checkpoint_set_error(cp);
+        } else if (e->base_crc && file_fingerprint(e->name, (image_kind_t)e->kind) != e->base_crc) {
+            // The key can be the same: in the browser it is a path and a size
+            out_printf(
+                "Error: %s is not the image the checkpoint was saved with: another one is stored under its name\n",
+                e->name);
             checkpoint_set_error(cp);
         } else if (e->capture_crc != image_capture_crc(image_capture(img))) {
             out_printf("Error: %s: the disk's bit-level capture is not the one the checkpoint was saved with "
@@ -545,25 +585,6 @@ void ejected_remove(machine_desc_t *d, int i) {
     l->list.len--;
 }
 
-// A fingerprint of a file's bytes, never 0; 0 when it cannot be read.
-static uint64_t file_fingerprint(const char *path) {
-    source_t *s = source_open_path(path, GS_FORK_DATA, NULL);
-    if (!s)
-        return 0;
-    uint64_t size = source_size(s), crc = codec_crc64(0, &size, sizeof size);
-    uint8_t buf[4096];
-    bool ok = true;
-    for (uint64_t at = 0; ok && at < size; at += sizeof buf) {
-        size_t n = size - at < sizeof buf ? (size_t)(size - at) : sizeof buf;
-        ok = source_read_exact(s, at, buf, n) == 0;
-        if (ok)
-            crc = codec_crc64(crc, buf, n);
-    }
-    source_release(s);
-    crc &= INT64_MAX; // a description's integers are signed
-    return !ok ? 0 : crc ? crc : 1;
-}
-
 // Copy a floppy's every block into its delta, so the disk needs its file no
 // more.  False, the disk as good as before, when a block cannot be read or
 // written.
@@ -589,7 +610,7 @@ void ejected_moved(const char *from, const char *to) {
                    (e.name[len] == '\0' || e.name[len] == '/') &&
                    snprintf(path, sizeof path, "%s%s", to, e.name + len) < (int)sizeof path;
         // Another disk stored under its name since is not the one to follow
-        hit = hit && (!e.base_crc || file_fingerprint(path) == e.base_crc);
+        hit = hit && (!e.base_crc || file_fingerprint(path, (image_kind_t)e.kind) == e.base_crc);
         source_t *s = hit ? source_open_path(path, GS_FORK_DATA, NULL) : NULL;
         char *name = s ? strdup(path) : NULL, *key = s ? strdup(source_key(s)) : NULL;
         source_release(s);
@@ -658,9 +679,10 @@ image_t *ejected_open(const machine_desc_t *d, int i) {
 }
 
 image_t *media_insert_open(config_t *cfg, const char *path, const image_open_opts_t *o, char *err, size_t err_cap) {
-    bool fresh = o && o->writable && !(o->instance && *o->instance) && !o->delta_dir;
+    bool no_delta = o && !(o->instance && *o->instance) && !o->delta_dir;
+    bool fresh = no_delta && o->writable;
     machine_desc_t *d = cfg ? cfg->desc : NULL;
-    uint64_t crc = fresh && path && o->kind == IMAGE_KIND_FLOPPY ? file_fingerprint(path) : 0;
+    uint64_t crc = no_delta && path ? file_fingerprint(path, o->kind) : 0;
     if (fresh && path && ejected_count(d)) {
         source_t *s = source_open_path(path, GS_FORK_DATA, NULL);
         char *key = s ? strdup(source_key(s)) : NULL;
