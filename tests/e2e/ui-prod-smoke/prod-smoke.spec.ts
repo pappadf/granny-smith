@@ -48,3 +48,33 @@ test('production bundle bootstraps on a subpath via the COI service worker', asy
 
   expect(failedRequests, `4xx/5xx network responses:\n${failedRequests.join('\n')}`).toHaveLength(0);
 });
+
+// Firefox stops a service worker after 30 seconds even while a response is
+// streaming through it, so a download that passes through the worker fails
+// when it takes longer. Chromium does not, so this checks the cause: which
+// responses the worker handles.
+test('downloads do not pass through the COI service worker', async ({ page, baseURL }) => {
+  await page.goto('/sub/path/');
+  await page.waitForFunction(
+    () => crossOriginIsolated && !!navigator.serviceWorker.controller,
+    null,
+    { timeout: 15_000 },
+  );
+
+  // The worker handles the document, which needs its headers.
+  const doc = await page.reload();
+  expect(doc?.fromServiceWorker(), 'the document comes through the worker').toBe(true);
+
+  // 127.0.0.1 is the same server under another origin.
+  const sameOrigin = `${baseURL}/sub/path/favicon.svg?download`;
+  const crossOrigin = sameOrigin.replace('127.0.0.2', '127.0.0.1');
+  for (const url of [sameOrigin, crossOrigin]) {
+    const [resp] = await Promise.all([
+      page.waitForResponse(url),
+      page.evaluate(async (u) => {
+        await fetch(u, { mode: 'no-cors' });
+      }, url),
+    ]);
+    expect(resp.fromServiceWorker(), `${url} bypasses the worker`).toBe(false);
+  }
+});

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Slow disk downloads in Firefox** — a disk, CD or ROM from a link no longer fails when its download takes longer than 30 seconds.
+
 ## [v0.11.0] — 2027-01-02
 
 ### Added
