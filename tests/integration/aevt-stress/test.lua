@@ -26,8 +26,6 @@
 --     A map attribute read off a `let` binding does not descend, and after a
 --     bracket index a dotted key does not resolve.
 
-local mac = dofile("../lib/mac.lua")
-
 machine.rtc.time = "2026-04-26T21:30:36"
 
 -- Send one event and run the guest until it settles.  The guard bounds the
@@ -51,104 +49,10 @@ machine.scheduler.run(250000000)
 assert(appletalk.aevt.enabled, "the Apple event endpoint is not enabled")
 assert(appletalk.nbp["gs-host"].type == "PPCToolBox", "the host port is not advertised")
 
--- --- 2. Turn program linking on --------------------------------------------
+-- --- 2. Program linking ------------------------------------------------------
 
-machine.input.mouse.move(300, 300, "global")
-mac.wait_cursor(20)
-machine.input.mouse.move(15, 8, "global")
-mac.wait_cursor(20)
-machine.input.mouse.click(true)
-machine.scheduler.run(8000000)
-machine.input.mouse.move(90, 132, "global")
-machine.scheduler.run(12000000)
-machine.input.mouse.move(222, 458, "global")
-machine.scheduler.run(40000000)
-machine.input.mouse.move(260, 331, "global")
-machine.scheduler.run(5000000)
-machine.input.mouse.click(false)
-machine.scheduler.run(90000000)
-
-machine.input.mouse.move(370, 96, "global")
-mac.wait_cursor(20)
-machine.input.mouse.click(true)
-machine.input.mouse.click(false)
-mac.wait_mouse_taken(100000000)
-machine.scheduler.run(5000000)
-machine.input.keyboard.press(0x05)
-machine.scheduler.run(1500000)
-machine.input.keyboard.press(0x01)
-machine.scheduler.run(3000000)
-
-machine.input.mouse.move(370, 135, "global")
-mac.wait_cursor(20)
-machine.input.mouse.click(true)
-machine.input.mouse.click(false)
-mac.wait_mouse_taken(100000000)
-machine.scheduler.run(5000000)
-machine.input.keyboard.press(0x05)
-machine.scheduler.run(1500000)
-machine.input.keyboard.press(0x01)
-machine.scheduler.run(1500000)
-machine.input.keyboard.press(0x1A)
-machine.scheduler.run(1500000)
-machine.input.keyboard.press(0x17)
-machine.scheduler.run(5000000)
-
-machine.input.mouse.move(211, 288, "global")
-mac.wait_cursor(20)
-machine.input.mouse.click(true)
-machine.input.mouse.click(false)
-mac.wait_mouse_taken(100000000)
-machine.scheduler.run(80000000)
-machine.input.mouse.move(148, 42, "global")
-mac.wait_cursor(20)
-machine.input.mouse.click(true)
-machine.input.mouse.click(false)
-mac.wait_mouse_taken(100000000)
-machine.scheduler.run(30000000)
-
-machine.input.mouse.move(15, 8, "global")
-mac.wait_cursor(20)
-machine.input.mouse.click(true)
-machine.scheduler.run(8000000)
-machine.input.mouse.move(90, 132, "global")
-machine.scheduler.run(12000000)
-machine.input.mouse.move(222, 458, "global")
-machine.scheduler.run(40000000)
-machine.input.mouse.move(260, 427, "global")
-machine.scheduler.run(5000000)
-machine.input.mouse.click(false)
-machine.scheduler.run(90000000)
-
-machine.input.mouse.move(105, 105, "global")
-mac.wait_cursor(20)
-machine.input.mouse.click(true)
-machine.input.mouse.click(false)
-mac.wait_mouse_taken(100000000)
-machine.scheduler.run(1000000)
-machine.input.mouse.click(true)
-machine.input.mouse.click(false)
-mac.wait_mouse_taken(100000000)
-machine.scheduler.run(70000000)
-
-machine.input.mouse.move(253, 190, "global")
-mac.wait_cursor(20)
-machine.input.mouse.click(true)
-machine.input.mouse.click(false)
-mac.wait_mouse_taken(100000000)
-machine.scheduler.run(20000000)
-machine.input.mouse.move(213, 70, "global")
-mac.wait_cursor(20)
-machine.input.mouse.click(true)
-machine.input.mouse.click(false)
-mac.wait_mouse_taken(100000000)
-machine.scheduler.run(40000000)
-machine.input.mouse.move(463, 175, "global")
-mac.wait_cursor(20)
-machine.input.mouse.click(true)
-machine.input.mouse.click(false)
-mac.wait_mouse_taken(100000000)
-machine.scheduler.run(50000000)
+-- On already: the image has Sharing Setup and Users & Groups done
+-- (aevt-finder is the test that does them by hand).
 
 -- --- 3. Repeated discovery -------------------------------------------------
 
@@ -165,15 +69,9 @@ assert(appletalk.adsp.stats.opens >= 3, "the browses did not each open a connect
 
 -- --- 4. A second application -----------------------------------------------
 
--- Apple menu -> Find File.  Its port only exists once it is running.
-machine.input.mouse.move(15, 8, "global")
-mac.wait_cursor(20)
-machine.input.mouse.click(true)
-machine.scheduler.run(8000000)
-machine.input.mouse.move(70, 150, "global")
-machine.scheduler.run(5000000)
-machine.input.mouse.click(false)
-machine.scheduler.run(120000000)
+-- Find File, started by the Finder.  Its port only exists once it is running.
+gs.aevt.app("Finder").startup_disk.folders["System Folder"].folders["Apple Menu Items"].items["Find File"]:open()
+machine.scheduler.run(100000000)
 
 appletalk.ppc.browse()
 machine.scheduler.run(40000000)
@@ -221,6 +119,7 @@ local nd = ask("Finder", "core/cnte{'----':obj{form:enum(indx), want:type(cdis),
 assert(nd.errn == 0, F"the disk count failed: ${nd.errn}")
 assert(appletalk.aevt.events["ndisks"].reply["----"]["data"] == 1, "expected exactly one disk")
 
+gs.aevt.app("Finder").startup_disk:open()
 local nw = ask("Finder", "core/cnte{'----':obj{form:enum(indx), want:type(cwin), seld:hex('abso',\"616C6C20\"), from:null()}, kocl:type(cwin)}", "nwins")
 assert(nw.errn == 0, F"the window count failed: ${nw.errn}")
 assert(appletalk.aevt.events["nwins"].reply["----"]["data"] >= 1, "the Finder reports no open windows")

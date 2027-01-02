@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Scripts can ask the Mac's applications for things, and have them do things** — `gs.aevt` in the Terminal and in script files, over System 7's program linking: `gs.aevt.app("Finder").startup_disk.items["SimpleText"]:open()` launches an application, and the Finder answers what is on a disk, renames, moves windows, restarts and shuts down ([Scripting the Mac](docs/user/scripting-the-mac.md)).
+- `appletalk.aevt.send` takes `machine`, for a port several Macs offer, and a finished event's `forget()` makes room for another.
+
 ## [v0.11.0] — 2027-01-02
 
 ### Added

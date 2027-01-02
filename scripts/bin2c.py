@@ -4,8 +4,12 @@
 """Embed binary files as C byte arrays in one generated header.
 
 Usage: bin2c.py --out header.h --guard NAME name=path [name=path ...]
+                [--table TABLE key=path ...]
 
 Emits, per file:  static const uint8_t <name>[<size>] = { ... };
+and, for the files after --table, an array <TABLE>_<key> each plus
+  static const struct { const char *name; const uint8_t *data; size_t size; } <TABLE>[];
+to look them up by key.
 Deterministic output (input order, fixed formatting).  Generated into
 build/ — never committed."""
 
@@ -18,6 +22,7 @@ def main() -> None:
     ap.add_argument("--out", required=True)
     ap.add_argument("--guard", required=True)
     ap.add_argument("blobs", nargs="+", metavar="name=path")
+    ap.add_argument("--table", nargs="+", metavar=("TABLE", "key=path"))
     args = ap.parse_args()
 
     lines = [
@@ -25,10 +30,12 @@ def main() -> None:
         f"#ifndef {args.guard}",
         f"#define {args.guard}",
         "",
+        "#include <stddef.h>",
         "#include <stdint.h>",
         "",
     ]
-    for spec in args.blobs:
+    table, entries = (args.table[0], args.table[1:]) if args.table else (None, [])
+    for spec in args.blobs + [f"{table}_{e}" for e in entries]:
         name, path = spec.split("=", 1)
         with open(path, "rb") as f:
             data = f.read()
@@ -36,6 +43,16 @@ def main() -> None:
         for i in range(0, len(data), 16):
             chunk = ", ".join(f"0x{b:02x}" for b in data[i:i + 16])
             lines.append(f"    {chunk},")
+        lines.append("};")
+        lines.append("")
+    if table:
+        lines.append("static const struct {")
+        lines.append("    const char *name;")
+        lines.append("    const uint8_t *data;")
+        lines.append("    size_t size;")
+        lines.append(f"}} {table}[] = {{")
+        for key in (e.split("=", 1)[0] for e in entries):
+            lines.append(f'    {{"{key}", {table}_{key}, sizeof {table}_{key}}},')
         lines.append("};")
         lines.append("")
     lines.append(f"#endif // {args.guard}")

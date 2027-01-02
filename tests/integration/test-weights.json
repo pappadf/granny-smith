@@ -4,6 +4,7 @@
   "weights": {
     "aevt-finder": 16,
     "aevt-inbox": 20,
+    "aevt-objects": 20,
     "aevt-stress": 32,
     "ans-aix-boot": 0,
     "ans-aix-installed-boot": 491,

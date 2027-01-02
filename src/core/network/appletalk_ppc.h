@@ -134,16 +134,20 @@ bool atalk_ppc_port_info(const ppc_link_t *link, int index, ppc_port_info_t *out
 // What atalk_ppc_port_find returns when no port has the name.
 #define PPC_PORT_NONE (-1)
 
-int atalk_ppc_port_find(const ppc_link_t *link, const char *name); // index, or PPC_PORT_NONE
+// The first port of that name on `machine`, or on any machine when `machine`
+// is NULL or empty: its index, or PPC_PORT_NONE.
+int atalk_ppc_port_find(const ppc_link_t *link, const char *machine, const char *name);
 bool atalk_ppc_browse_in_flight(const ppc_link_t *link);
 
 // === Sessions ===============================================================
 
-// Open a guest session to a discovered port.  Returns NULL with a reason in
-// `err` when the port is unknown or no session slot is free.  The session is
+// Open a guest session to a discovered port.  `machine` says whose (NULL or
+// empty: the only machine that has it).  Returns NULL with a reason in `err`
+// when the port is unknown, when several machines have it and none is named,
+// or when no session slot is free.  The session is
 // not usable until `on_ready` fires.
-ppc_session_t *atalk_ppc_open(ppc_link_t *link, const char *port_name, const ppc_client_t *client, void *ctx, char *err,
-                              size_t err_len);
+ppc_session_t *atalk_ppc_open(ppc_link_t *link, const char *machine, const char *port_name, const ppc_client_t *client,
+                              void *ctx, char *err, size_t err_len);
 
 // Write one message block (§4.7).  Returns 0 on success.  A block larger than
 // the ADSP send queue is streamed into it as the far side acknowledges what

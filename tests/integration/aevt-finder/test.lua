@@ -9,9 +9,8 @@
 -- Sequence:
 --   1. Boot System 7.5 on the IIci.
 --   2. Sharing Setup -> identity + Program Linking; Users & Groups -> let
---      guests link.  (Enabled at runtime rather than shipped in the image:
---      image writes go to a per-run delta, so a prepared variant could not
---      persist anyway.)
+--      guests link.  The other aevt-* tests start from an image where this is
+--      done; here it is the stock system a user has.
 --   3. Discover the Finder's program-linking port.
 --   4. Ask it for its version, and for the name of the startup disk, and
 --      assert on the decoded replies.
@@ -162,26 +161,19 @@ machine.scheduler.run(40000000)
 assert(bogus.state == "replied", F"an unhandled event drew no reply (state ${bogus.state})")
 assert(bogus.errn == -1708, F"expected errAEEventNotHandled, got ${bogus.errn}")
 
--- The Finder's own version property, as a descriptor we did not have to decode
--- to assert on: the reply is data, and `errn` is the OS's own verdict on it.
-local vers = appletalk.aevt.send("Finder", "core/getd{'----':obj{form:enum(prop), want:type(prop), seld:type(vers), from:null()}}", {timeout = 60000000, tag = "version"})
-machine.scheduler.run(60000000)
-assert(vers.state == "replied", F"no reply to the version query (state ${vers.state})")
-assert(vers.errn == 0, F"the Finder refused the version query: ${vers.errn}")
--- Reach the reply through the events collection by tag rather than through
--- the `let` binding: descending a map attribute read off a bound object does
--- not resolve, while the collection path does.
-assert(appletalk.aevt.events["version"].reply["----"]["type"] == "vers", "the version reply is not a version descriptor")
-echo(F"Finder version reply: ${appletalk.aevt.events[\"version\"].reply}")
-
--- The flagship: the name of the startup disk, resolved by the Finder from a
--- nested object specifier and returned as text.  This is the assertion the
--- feature exists to make possible.
+-- The flagship, written out: the name of the startup disk, resolved by the
+-- Finder from a nested object specifier and returned as text.
 local name = appletalk.aevt.send("Finder", "core/getd{'----':obj{form:enum(prop), want:type(prop), seld:type(pnam), from:obj{form:enum(prop), want:type(prop), seld:type(sdsk), from:null()}}}", {timeout = 60000000, tag = "diskname"})
 machine.scheduler.run(60000000)
 assert(name.state == "replied", F"no reply to the disk-name query (state ${name.state})")
 assert(name.errn == 0, F"the Finder refused the disk-name query: ${name.errn}")
-assert(appletalk.aevt.events["diskname"].reply["----"]["data"] == "Macintosh HD", F"the guest names its startup disk '${appletalk.aevt.events[\"diskname\"].reply[\"----\"][\"data\"]}'")
+local disk = appletalk.aevt.events["diskname"].reply["----"]["data"]
+assert(disk == "Macintosh HD", F"the guest names its startup disk '${disk}'")
+
+-- And as a script asks it (gs.aevt): the same answer, and the Finder's version.
+local finder = gs.aevt.app("Finder")
+assert(finder.startup_disk.name:get() == disk, "gs.aevt reads another disk name")
+assert(finder.version:get() == "1.2", F"unexpected Finder version ${finder.version:get()}")
 
 -- Every event got its own session and gave it back (ppc_appleevents.md §3.5.2):
 -- reusing one is the trap that made replies vanish.
@@ -195,7 +187,7 @@ local bad = appletalk.aevt.send("NoSuchApp", "aevt/oapp")
 assert(bad.state == "error", "sending to an unknown port did not fail")
 assert(bad.error ~= "", "the failure carries no reason")
 
-echo(F"Finder says its startup disk is '${appletalk.aevt.events[\"diskname\"].reply[\"----\"][\"data\"]}'")
+echo(F"Finder says its startup disk is '${disk}'")
 echo(F"sessions=${appletalk.ppc.stats.sessions_opened} replied=${appletalk.aevt.stats.replied}")
 
 quit()

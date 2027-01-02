@@ -40,7 +40,7 @@
 #include <string.h>
 #include <time.h>
 
-#include "gs_lua_lib.h" // gs_lua_lib_lua[]: the embedded library (bin2c)
+#include "gs_lua_lib.h" // gs_lua_lib_lua[]: the embedded library, and gs_lua_libs[]: lib/*.lua (bin2c)
 
 // --- State ------------------------------------------------------------------
 
@@ -1489,6 +1489,50 @@ static int gs_print_values(lua_State *L) {
     return 0;
 }
 
+// gs._can_wait(): whether the calling script can be suspended, so that a
+// running machine runs on while it waits.  A condition, a template or a
+// coroutine the script made itself cannot.
+static int gs_can_wait(lua_State *L) {
+    lua_pushboolean(L, can_suspend(L));
+    return 1;
+}
+
+// gs._yield(): give up the rest of the script's time slice; the drain resumes
+// it after the next frame.  A library's wait on a running machine.  Does
+// nothing where the script cannot be suspended (gs._can_wait).
+static int gs_yield(lua_State *L) {
+    lua_settop(L, 0);
+    return can_suspend(L) ? lua_yieldk(L, 0, 0, call_resumed_k) : 0;
+}
+
+// gs[name] for a name `gs` does not hold: the embedded library lib/<name>.lua
+// (gs_lua.mk), run on first use and kept as gs.<name>; nil when there is none.
+// A library that fails to load raises its error, and is tried again next time.
+static int gs_index(lua_State *L) {
+    if (lua_type(L, 2) != LUA_TSTRING) {
+        lua_pushnil(L);
+        return 1;
+    }
+    const char *name = lua_tostring(L, 2);
+    for (size_t i = 0; i < sizeof gs_lua_libs / sizeof gs_lua_libs[0]; i++) {
+        if (strcmp(gs_lua_libs[i].name, name) != 0)
+            continue;
+        lua_pushfstring(L, "=gs.%s", name);
+        if (luaL_loadbufferx(L, (const char *)gs_lua_libs[i].data, gs_lua_libs[i].size, lua_tostring(L, -1), "t") !=
+            LUA_OK)
+            return lua_error(L);
+        lua_call(L, 0, 1);
+        if (!lua_istable(L, -1))
+            return luaL_error(L, "the library gs.%s did not return a table", name);
+        lua_pushvalue(L, 2);
+        lua_pushvalue(L, -2);
+        lua_rawset(L, 1);
+        return 1;
+    }
+    lua_pushnil(L);
+    return 1;
+}
+
 static const luaL_Reg gs_funcs[] = {
     {"_kind",          gs_kind         },
     {"_show",          gs_show         },
@@ -1500,6 +1544,8 @@ static const luaL_Reg gs_funcs[] = {
     {"_command",       gs_command      },
     {"_print_values",  gs_print_values },
     {"_alias",         gs_alias        },
+    {"_can_wait",      gs_can_wait     },
+    {"_yield",         gs_yield        },
     {"bytes",          gs_bytes        },
     {"node",           gs_node         },
     {"fmt",            gs_fmt          },
@@ -1617,6 +1663,10 @@ static lua_State *make_state(void) {
     lua_setfield(L, -2, "quit_signal");
     lua_pushlightuserdata(L, (void *)&K_INTERRUPT);
     lua_setfield(L, -2, "interrupt_signal");
+    lua_createtable(L, 0, 1);
+    lua_pushcfunction(L, gs_index);
+    lua_setfield(L, -2, "__index");
+    lua_setmetatable(L, -2);
     lua_setglobal(L, "gs");
     // Globals of our own.
     lua_pushcfunction(L, gs_print);

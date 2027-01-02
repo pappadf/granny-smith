@@ -94,6 +94,7 @@ machine, so a test can pick its host freely. Naming grammar:
 | `system_7_1_20mb_24ac_cd_32bit.img` | System 7.1, 20 MB, 24AC drivers, CD-ROM support, 32-bit enabled |
 | `system_7_1_20mb_24ac_cd_32bit_gc.img` | as above plus 8•24 GC support |
 | `system_7_5_0_77mb_mode32_24ac.img` | System 7.5.0, 77 MB, MODE32 + 24AC drivers |
+| `system_7_5_0_77mb_mode32_24ac_linked.img` | the same with program linking on: Macintosh Name `gs75`, Program Linking started, `<Guest>` allowed to link (`aevt-*`) |
 | `system_7_6_170mb_24ac.img` | Mac OS 7.6, 170 MB HD160SC, minimum system + 24AC drivers |
 | `system_7_6_170mb_24ac_qd3d.dmg` | a UDIF (`files.convert`), opened as-is: as above plus QuickDraw 3D 1.6 and the QuickDraw 3D Accelerator Card's driver and RAVE plug-in; a `QD3D Lab` folder holds alternate QD3D builds, MacsBug, RAVE tools and test apps (`tnt-qd3d`) |
 | `system_7_1_77mb_av.img` | System 7.1 + System Enabler 088, 77 MB, full AV install (A•ROSE, PlainTalk, QuickTime) on built-in CIVIC video |
@@ -102,7 +103,7 @@ machine, so a test can pick its host freely. Naming grammar:
 
 Trait tokens in prepared-image names describe what is installed; the common
 ones are `mode32`, `24ac`, `8_24gc` (also `gc`), `32bit`, `bare` (nothing
-beyond the System), `plus`, `minimal`, `enabler040`/`enabler065`, **`cd` — CD-ROM driver support installed in the
+beyond the System), `plus`, `minimal`, `enabler040`/`enabler065`, **`linked` — program linking started and open to guests**, **`cd` — CD-ROM driver support installed in the
 System Folder** (not "cdev"), and **`av` — a Quadra 840AV /
 Centris 660AV install carrying System Enabler 088**, which the AV machines
 cannot boot without (its `gbly` gates on machine IDs 72 and 54, so a stock

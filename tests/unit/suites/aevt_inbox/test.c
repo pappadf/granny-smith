@@ -188,6 +188,79 @@ TEST(a_no_reply_event_gives_its_session_back) {
     value_free(&r);
 }
 
+// Call a method with no arguments; whether it succeeded.
+static bool call0(const char *path) {
+    value_t r = node_call(object_resolve(object_root(), path), 0, NULL);
+    bool ok = !val_is_error(&r);
+    value_free(&r);
+    return ok;
+}
+
+// A forgotten event gives its place back: a connection can send more than the
+// table holds, and a full table takes another once one is forgotten.
+TEST(a_forgotten_event_makes_room) {
+    setup();
+    for (int i = 0; i < 300; i++) {
+        value_t v = send("nowhere", "aevt/oapp{}"); // fails at once
+        ASSERT_TRUE(!val_is_error(&v));
+        value_free(&v);
+        char path[48];
+        snprintf(path, sizeof path, "aevt.events[%d].forget", i % 256);
+        ASSERT_TRUE(call0(path)); // the slots are used in turn, round the table
+    }
+    ASSERT_EQ_INT(0, (int)u64_at("aevt.events.count"));
+    for (int i = 0; i < 256; i++) {
+        value_t v = send("nowhere", "aevt/oapp{}");
+        value_free(&v);
+    }
+    ASSERT_EQ_INT(256, (int)u64_at("aevt.events.count"));
+    ASSERT_TRUE(call0("aevt.events[7].forget"));
+    ASSERT_TRUE(!call0("aevt.events[7].forget")); // gone
+    uint32_t newest = (uint32_t)u64_at("aevt.events[43].return_id");
+    value_t v = send("nowhere", "aevt/oapp{}");
+    ASSERT_TRUE(!val_is_error(&v));
+    value_free(&v);
+    ASSERT_EQ_INT((int)newest + 1, (int)u64_at("aevt.events[7].return_id"));
+}
+
+// Only a finished event can be forgotten: not one waiting for its session or
+// its reply, nor a no_reply one the guest has not acknowledged, whose session
+// nothing else would close.
+TEST(an_unfinished_event_is_not_forgotten) {
+    setup();
+    value_t r = send("Finder", "aevt/oapp{}");
+    value_free(&r);
+    ASSERT_TRUE(!call0("aevt.events[0].forget")); // queued
+    stub_ppc_dial_ready();
+    ASSERT_TRUE(!call0("aevt.events[0].forget")); // sent
+    atalk_aevt_deliver(stub_ppc_dial(), "Finder", "aevt", "ansr", (uint32_t)u64_at("aevt.events[0].return_id"), true,
+                       NULL, 0);
+    ASSERT_TRUE(call0("aevt.events[0].forget"));
+    value_t args[5] = {val_str("Finder"), val_str("aevt/oapp{}"), val_none(), val_none(), val_str("no_reply")};
+    r = node_call(object_resolve(object_root(), "aevt.send"), 5, args);
+    for (int i = 0; i < 5; i++)
+        value_free(&args[i]);
+    value_free(&r);
+    stub_ppc_dial_ready();
+    ASSERT_TRUE(!call0("aevt.events[1].forget")); // written, not acknowledged
+    stub_ppc_dial_sent();
+    ASSERT_TRUE(call0("aevt.events[1].forget"));
+}
+
+// The machine named at send time reaches the session layer.
+TEST(send_passes_the_machine_on) {
+    setup();
+    value_t args[6] = {val_str("Finder"), val_str("aevt/oapp{}"), val_none(), val_none(), val_none(), val_str("two")};
+    value_t r = node_call(object_resolve(object_root(), "aevt.send"), 6, args);
+    for (int i = 0; i < 6; i++)
+        value_free(&args[i]);
+    ASSERT_TRUE(!val_is_error(&r));
+    value_free(&r);
+    ASSERT_TRUE(strcmp(stub_ppc_open_machine, "two") == 0);
+    char buf[32];
+    ASSERT_TRUE(strcmp(str_at("aevt.events[0].machine", buf, sizeof buf), "two") == 0);
+}
+
 int main(void) {
     RUN(a_full_inbox_still_answers);
     RUN(clearing_the_inbox_makes_room);
@@ -195,6 +268,9 @@ int main(void) {
     RUN(send_raw_is_sent_once_the_session_opens);
     RUN(a_reply_must_arrive_on_the_events_session);
     RUN(a_no_reply_event_gives_its_session_back);
+    RUN(a_forgotten_event_makes_room);
+    RUN(an_unfinished_event_is_not_forgotten);
+    RUN(send_passes_the_machine_on);
     printf("aevt_inbox: all tests passed\n");
     return 0;
 }

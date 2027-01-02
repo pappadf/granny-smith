@@ -368,6 +368,149 @@ TEST(test_quit_and_interactive) {
     ASSERT_EQ_INT(-EINVAL, gs_lua_run_lua("this is not lua"));
 }
 
+// gs.<name> is the embedded library lib/<name>.lua, loaded once, when first
+// used; any other missing name is nil
+TEST(test_library_loads_on_first_use) {
+    ASSERT_EQ_INT(0, run("assert(rawget(gs, 'aevt') == nil); assert(gs.nosuch == nil); assert(gs[1] == nil)"));
+    ASSERT_EQ_INT(0, run("local a = gs.aevt; assert(type(a.app) == 'function'); assert(rawget(gs, 'aevt') == a)"));
+    ASSERT_EQ_INT(0, run("assert(gs._can_wait() == false); gs._yield()")); // not a job: nothing to yield to
+}
+
+// A network and a machine for gs.aevt (lib/aevt.lua), made of Lua tables: one
+// Mac with a Finder.  `sent` holds the events' text; `answer` is the next
+// reply, or a function of the event; an event settles once the machine has
+// run `delay` cycles.
+static const char *const aevt_world =
+    "sent, forgotten, browses, runs, yields, delay = {}, 0, 0, 0, 0, 10\n"
+    "ports = {{name = 'Finder', machine = 'mac', type = 'MACSep01', auth_required = false}}\n"
+    "answer = {['----'] = {type = 'TEXT', data = 'ok'}}\n"
+    "machine = {scheduler = {running = false, cycles = 0, frequency = 100}}\n"
+    "function machine.scheduler.run(n) runs = runs + 1; machine.scheduler.cycles = machine.scheduler.cycles + 5 end\n"
+    "appletalk = {ppc = {ports = {entries = {}}, browsing = false}, aevt = {}}\n"
+    "function appletalk.ppc.browse() browses = browses + 1; appletalk.ppc.ports.entries = ports end\n"
+    "function appletalk.aevt.send(port, text, opts)\n"
+    "  sent[#sent + 1] = text; last = opts; last.port = port\n"
+    "  local due = machine.scheduler.cycles + delay\n"
+    "  local r = type(answer) == 'function' and answer(text) or answer\n"
+    "  local e = {reply = r, errn = r.errn and r.errn.data or 0, error = r.why or ''}\n"
+    "  function e.forget() forgotten = forgotten + 1 end\n"
+    "  return setmetatable(e, {__index = function(_, k)\n"
+    "    if k ~= 'state' then return nil end\n"
+    "    if machine.scheduler.cycles < due then return 'sent' end\n"
+    "    return r.why and 'error' or 'replied'\n"
+    "  end})\n"
+    "end\n"
+    "function text_of(fn) fn(); return sent[#sent] end\n"
+    "function refusal(fn) local ok, e = pcall(fn); assert(not ok, 'not refused'); return tostring(e), e.errn end\n";
+
+// What gs.aevt writes for each kind of reference, and what it makes of the
+// replies
+TEST(test_aevt_references_and_values) {
+    ASSERT_EQ_INT(0, run(aevt_world));
+    // Naming sends nothing; app() browses for a port it does not know, once
+    ASSERT_EQ_INT(
+        0, run("f = gs.aevt.app('Finder'); gs.aevt.app('Finder'); assert(browses == 1)\n"
+               "d = f.startup_disk; assert(#sent == 0)\n"
+               "assert(tostring(d.items['A \"b\"'].name) == [[Finder: startup_disk.items[\"A \\\"b\\\"\"].name]])"));
+    ASSERT_EQ_INT(0, run("local t = text_of(function() assert(d.name:get() == 'ok') end)\n"
+                         "assert(t == [[core/getd{'----':obj{form:enum(prop), want:type(prop), seld:type(pnam), ]] ..\n"
+                         "  [[from:obj{form:enum(prop), want:type(prop), seld:type(sdsk), from:null()}}}]], t)"));
+    ASSERT_EQ_INT(0, run("local t = text_of(function() f.disks['a\\\\b']:open() end)\n"
+                         "assert(t == [[aevt/odoc{'----':obj{form:enum(name), want:type(cdis), seld:\"a\\\\b\", ]] ..\n"
+                         "  [[from:null()}}]], t)"));
+    ASSERT_EQ_INT(0, run("local t = text_of(function() f.disks[-1]:get() end)\n"
+                         "assert(t:find('form:enum(indx), want:type(cdis), seld:-1', 1, true), t)"));
+    ASSERT_EQ_INT(0, run("answer = {['----'] = {type = 'long', data = 3}}\n"
+                         "local t = text_of(function() assert(d.items.count == 3) end)\n"
+                         "assert(t:find('^core/cnte{') and t:find(', kocl:type(cobj)}', 1, true), t)"));
+    ASSERT_EQ_INT(0, run("local t = text_of(function() f:elements('ab c')('count'):prop('ver2'):get() end)\n"
+                         "assert(t:find([[want:type('ab c'), seld:\"count\"]], 1, true), t)"));
+    // Values: lists, a list of one, structures, objects, unknown bytes
+    ASSERT_EQ_INT(0, run("answer = {['----'] = {type = 'list', data = {{type = 'TEXT', data = 'a'}, {type = 'true'},\n"
+                         "  {type = 'null'}}}}\n"
+                         "local v = d.items.every.name:get()\n"
+                         "assert(v[1] == 'a' and v[2] == true and gs.is_none(v[3]) and tostring(v) == '[a, true, ]')"));
+    ASSERT_EQ_INT(0, run("answer = {['----'] = {type = 'TEXT', data = 'only'}}\n"
+                         "local v = d.items.every.name:get(); assert(#v == 1 and v[1] == 'only')"));
+    ASSERT_EQ_INT(0, run("answer = {['----'] = {type = 'QDpt', hex = 'FFFE0248'}}\n"
+                         "local v = d.position:get(); assert(v.x == 584 and v.y == -2)"));
+    ASSERT_EQ_INT(0, run("answer = {['----'] = {type = 'vers', hex = '01208000000003312E32'}}\n"
+                         "assert(f.version:get() == '1.2')\n"
+                         "answer = {['----'] = {type = 'vers', hex = '01'}}\n"
+                         "local v = f.version:get(); assert(v.type == 'vers' and v.hex == '01')"));
+    ASSERT_EQ_INT(
+        0,
+        run("answer = {['----'] = {type = 'obj ', data = {form = {type = 'enum', data = 'name'},\n"
+            "  want = {type = 'type', data = 'cfol'}, seld = {type = 'TEXT', data = 'X'}, from = {type = 'null'}}}}\n"
+            "local o = d:get()\n"
+            "local t = text_of(function() o:get() end)\n"
+            "assert(t:find('seld:\"X\"', 1, true) and t:find('want:type(cfol)', 1, true) and\n"
+            "  t:find('from:null()', 1, true), t)"));
+    // set(): every kind of literal, and what there is none for
+    ASSERT_EQ_INT(
+        0, run("answer = {}\n"
+               "local function sets(v) return (text_of(function() d.comment:set(v) end):match(', data:(.*)}$')) end\n"
+               "assert(sets('50% \"q\" \\\\') == [[\"50% \\\"q\\\" \\\\\"]])\n"
+               "assert(sets(7) == '7' and sets(-2.0) == '-2' and sets(true) == 'true')\n"
+               "assert(sets({1, 'a'}) == '[1, \"a\"]' and sets({x = 60, y = -2}) == 'hex(QDpt, \"FFFE003C\")')\n"
+               "assert(sets(f) == 'null()')\n"
+               "assert(refusal(function() d.comment:set(1.5) end):find('fraction'))\n"
+               "assert(refusal(function() d.comment:set(print) end):find('cannot send this function'))\n"
+               "assert(refusal(function() d.comment = 'x' end):find('startup_disk.comment:set(value)', 1, true))\n"
+               "assert(refusal(function() return d.nosuch end):find(\"'nosuch'\"))"));
+}
+
+// Errors say what was asked and why it failed; every outcome forgets its event
+TEST(test_aevt_errors) {
+    ASSERT_EQ_INT(0, run(aevt_world));
+    ASSERT_EQ_INT(0,
+                  run("f = gs.aevt.app('Finder')\n"
+                      "answer = {errn = {type = 'long', data = -1728}}\n"
+                      "local t, n = refusal(function() f.disks['Nope'].name:get() end)\n"
+                      "assert(t == 'Finder: disks[\"Nope\"].name: no such object (error -1728)' and n == -1728, t)\n"
+                      "answer.errs = {type = 'TEXT', data = 'the disk is asleep'}\n"
+                      "assert(refusal(function() f.name:get() end):find('the disk is asleep (error -1728)', 1, true))\n"
+                      "local _, e = gs.aevt.ask('Finder', 'zzzz/zzzz'); assert(e == -1728)"));
+    ASSERT_EQ_INT(0, run("answer = {why = 'the session closed'}\n"
+                         "assert(refusal(function() f.name:get() end) == 'Finder: the session closed')\n"
+                         "assert(forgotten == #sent)"));
+    ASSERT_EQ_INT(0, run("assert(refusal(function() gs.aevt.app('Nope') end):find('is it running'))\n"
+                         "assert(refusal(function() gs.aevt.app('Finder', 'pm') end):find(\"on 'pm'\", 1, true))\n"
+                         "ports = {}\n"
+                         "appletalk.ppc.ports.entries = {}\n"
+                         "assert(refusal(function() gs.aevt.app('Finder') end):find('Sharing Setup'))"));
+    // The machine and the budget reach send
+    ASSERT_EQ_INT(
+        0, run("ports = {{name = 'Finder', machine = 'a'}, {name = 'Finder', machine = 'b'}}; answer = {}\n"
+               "gs.aevt.app('Finder', 'b').name:get(); assert(last.machine == 'b' and last.port == 'Finder')\n"
+               "gs.aevt.ask('Finder', 'zzzz/zzzz', {budget = 5}); assert(last.timeout == 5 and last.machine == '')"));
+}
+
+// A stopped machine is run until the reply is there; a running one is never
+// started or stopped, only waited for, and refused where that cannot be done
+TEST(test_aevt_waits) {
+    ASSERT_EQ_INT(0, run(aevt_world));
+    ASSERT_EQ_INT(0, run("f = gs.aevt.app('Finder'); runs = 0; f.name:get(); assert(runs == 2 and yields == 0)"));
+    ASSERT_EQ_INT(0, run("machine.scheduler.running = true; runs = 0\n"
+                         "local n = #sent\n"
+                         "assert(refusal(function() f.name:get() end):find('cannot wait')); assert(#sent == n)"));
+    ASSERT_EQ_INT(
+        0,
+        run("can, yield = gs._can_wait, gs._yield\n"
+            "gs._can_wait = function() return true end\n"
+            "gs._yield = function() yields = yields + 1; machine.scheduler.cycles = machine.scheduler.cycles + 1 end\n"
+            "f.name:get(); assert(yields == 10 and runs == 0 and machine.scheduler.running)"));
+    // Paused meanwhile: an error, except for a Mac told to shut down
+    ASSERT_EQ_INT(
+        0, run("gs._yield = function() machine.scheduler.running = false end\n"
+               "assert(refusal(function() f.name:get() end):find('was stopped while waiting')); assert(runs == 0)\n"
+               "machine.scheduler.running = true; gs.aevt.shutdown(); assert(sent[#sent] == 'fndr/shut')"));
+    // A machine that is switched off runs nothing
+    ASSERT_EQ_INT(0, run("gs._can_wait, gs._yield = can, yield; machine.scheduler.running = false\n"
+                         "machine.scheduler.run = function() end\n"
+                         "assert(refusal(function() f.name:get() end):find('switched off'))"));
+}
+
 // A table that contains itself is refused, not recursed into until the C
 // stack overflows; deep but finite nesting under the cap converts
 TEST(test_cyclic_table_is_refused) {
@@ -451,6 +594,10 @@ int main(void) {
     RUN(test_held_objects_across_deletion);
     RUN(test_vars_and_library);
     RUN(test_quit_and_interactive);
+    RUN(test_library_loads_on_first_use);
+    RUN(test_aevt_references_and_values);
+    RUN(test_aevt_errors);
+    RUN(test_aevt_waits);
     RUN(test_cyclic_table_is_refused);
     RUN(test_template_braces_and_cache);
     RUN(test_interrupt_unwinds);

@@ -543,12 +543,44 @@ bool atalk_ppc_port_info(const ppc_link_t *link, int index, ppc_port_info_t *out
     return true;
 }
 
-int atalk_ppc_port_find(const ppc_link_t *link, const char *name) {
+int atalk_ppc_port_find(const ppc_link_t *link, const char *machine, const char *name) {
     if (!link || !name)
         return PPC_PORT_NONE;
     for (int i = 0; i < link->port_count; i++)
-        if (!strcmp(link->ports[i].name, name))
+        if (!strcmp(link->ports[i].name, name) && (!machine || !*machine || !strcmp(link->ports[i].machine, machine)))
             return i;
+    return PPC_PORT_NONE;
+}
+
+// The one port `port_name` names, or PPC_PORT_NONE with the reason in `err`:
+// with no machine named, a name several machines offer is refused with their
+// names rather than sent to whichever sorts first.
+static int ppc_port_resolve(const ppc_link_t *link, const char *machine, const char *port_name, char *err,
+                            size_t err_len) {
+    int idx = atalk_ppc_port_find(link, machine, port_name);
+    if (idx < 0) {
+        if (machine && *machine)
+            snprintf(err, err_len, "no program-linking port named '%s' has been discovered on '%s'", port_name,
+                     machine);
+        else
+            snprintf(err, err_len, "no program-linking port named '%s' has been discovered", port_name);
+        return PPC_PORT_NONE;
+    }
+    if (machine && *machine)
+        return idx;
+    char names[128];
+    size_t len = (size_t)snprintf(names, sizeof(names), "'%s'", link->ports[idx].machine);
+    int others = 0;
+    for (int i = idx + 1; i < link->port_count; i++) {
+        if (strcmp(link->ports[i].name, port_name) != 0)
+            continue;
+        others++;
+        if (len < sizeof(names))
+            len += (size_t)snprintf(names + len, sizeof(names) - len, ", '%s'", link->ports[i].machine);
+    }
+    if (!others)
+        return idx;
+    snprintf(err, err_len, "several machines have a port named '%s': name one with machine (%s)", port_name, names);
     return PPC_PORT_NONE;
 }
 
@@ -780,7 +812,7 @@ static void ppc_adsp_open(void *ctx, adsp_conn_t *c) {
     // Ask for the session; the answer arrives as the next message (§4.4).
     s->state = PPC_SESSION_REQUESTED;
     char type[ATALK_NBP_TEXT_CAP] = "";
-    int idx = atalk_ppc_port_find(s->link, s->port_name);
+    int idx = atalk_ppc_port_find(s->link, s->machine, s->port_name);
     if (idx >= 0)
         snprintf(type, sizeof(type), "%s", s->link->ports[idx].type);
     if (ppc_write_session_request(s, s->port_name, type) != 0)
@@ -913,17 +945,15 @@ static void ppc_start_browse_session(ppc_link_t *link, const ppc_machine_t *m) {
         ppc_session_release(s, "no ADSP connection was available", false);
 }
 
-ppc_session_t *atalk_ppc_open(ppc_link_t *link, const char *port_name, const ppc_client_t *client, void *ctx, char *err,
-                              size_t err_len) {
+ppc_session_t *atalk_ppc_open(ppc_link_t *link, const char *machine, const char *port_name, const ppc_client_t *client,
+                              void *ctx, char *err, size_t err_len) {
     if (!port_name || !*port_name) {
         snprintf(err, err_len, "no target port was named");
         return NULL;
     }
-    int idx = atalk_ppc_port_find(link, port_name);
-    if (idx < 0) {
-        snprintf(err, err_len, "no program-linking port named '%s' has been discovered", port_name);
+    int idx = ppc_port_resolve(link, machine, port_name, err, err_len);
+    if (idx < 0)
         return NULL;
-    }
     if (link->ports[idx].auth_required) {
         snprintf(err, err_len, "'%s' requires an authenticated link, which is not implemented", port_name);
         return NULL;
@@ -1208,7 +1238,7 @@ static struct object *ppc_ports_get(struct object *self, int index) {
 }
 static struct object *ppc_ports_lookup(struct object *self, const char *name) {
     (void)self;
-    int idx = atalk_ppc_port_find(ppc_obj_link(), name);
+    int idx = atalk_ppc_port_find(ppc_obj_link(), NULL, name);
     return (idx >= 0) ? object_cache_at(&s_host->port_entries, idx, NULL) : NULL;
 }
 
