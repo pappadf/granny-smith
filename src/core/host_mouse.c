@@ -44,6 +44,10 @@ static uint64_t mouse_point_pack(int16_t h, int16_t v) {
 }
 
 // Writes absolute cursor position to Mac low-memory globals (MTemp, RawMouse, Mouse, CrsrNew).
+// On a PowerPC Mac Mouse is left to the cursor task, which takes it from
+// MTemp at the next VBL: that task redraws the pointer only when it finds
+// MTemp and Mouse apart, so with Mouse written too the pointer stayed
+// at its old place on the screen until the next real movement.
 // Note: on SE/30 (and other NuBus-capable Macs), this updates the position globals
 // but may not redraw the cursor image on screen until the next slot VBL fires.
 static int set_mouse_global(long x, long y) {
@@ -67,8 +71,10 @@ static int set_mouse_global(long x, long y) {
     mac_write16(addr_RawMouse, v);
     mac_write16(addr_RawMouse + 2, h);
 
-    // Also write Mouse directly so GetMouse returns the correct value immediately
-    if (addr_Mouse) {
+    // Also write Mouse directly so GetMouse returns the correct value
+    // immediately, unless a coupled PowerPC cursor task is about to set it
+    bool task_sets_mouse = system_cpu_is_ppc() && addr_CrsrCouple && mac_read8(addr_CrsrCouple);
+    if (addr_Mouse && !task_sets_mouse) {
         mac_write16(addr_Mouse, v);
         mac_write16(addr_Mouse + 2, h);
     }

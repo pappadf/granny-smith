@@ -103,13 +103,11 @@ machine.input.mouse.click true               press the button (false releases it
 These work on every model, the Plus and the Lisa included, with one exception:
 a Lisa or Macintosh XL has no `"global"` positions. There
 `machine.input.mouse.move 10 5` moves the pointer by that much from where it
-is. Under Mac OS 9 on the Power Macintosh G3 the `"global"` form does not
-move the pointer either; the relative one does. `machine.input` is
-the one path to the keyboard and the mouse whatever carries them. The System
-panel shows that node as **ADB** only on a machine that has an Apple Desktop
-Bus; on a Lisa it reads **COPS** (the microcontroller its keyboard and mouse
-go through), and on a Plus or earlier **Keyboard & Mouse**. See
-[The terminal](terminal.md).
+is. `machine.input` is the one path to the keyboard and the mouse whatever
+carries them. The System panel shows that node as **ADB** only on a machine
+that has an Apple Desktop Bus; on a Lisa it reads **COPS** (the
+microcontroller its keyboard and mouse go through), and on a Plus or earlier
+**Keyboard & Mouse**. See [The terminal](terminal.md).
 
 ## 5. Copy and paste
 
