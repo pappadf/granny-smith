@@ -359,6 +359,10 @@ status_t system_quick_checkpoint(const char *reason, bool verbose, bool rate_lim
 // with it).
 static bool s_quick_publish_failed = false;
 
+bool system_quick_checkpoint_failed(void) {
+    return s_quick_publish_failed;
+}
+
 // The quick save's publish ended (emulator thread; checkpoint_set_publish's
 // callback): the checkpoint_saved event goes out here.
 static void system_quick_checkpoint_written(bool ok, double ms, const char *error) {

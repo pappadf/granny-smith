@@ -35,7 +35,7 @@ import { routePrintLine } from '@/bus/logSink';
 import { emulatorHealth } from '@/state/emulatorHealth.svelte';
 import { claimScratch, removeUnfinishedCheckpoints } from '@/bus/scratch';
 import { installRemoteAfp } from '@/bus/remoteAfp';
-import { checkStoragePersistence } from '@/bus/storageHealth';
+import { checkStoragePersistence, keepStorageInUse } from '@/bus/storageHealth';
 import {
   defaultSchedulerMode,
   markSchedulerChosen,
@@ -114,6 +114,18 @@ async function bootApp(target: HTMLElement): Promise<unknown> {
   const graphics = await diagnoseGraphics();
   if (!graphics.ok) {
     renderWebGLErrorPage(target, graphics);
+    return null;
+  }
+
+  // The emulator's threads share their memory; a page that is not isolated
+  // fails elsewhere, with its own message.
+  if (crossOriginIsolated && typeof SharedArrayBuffer === 'undefined') {
+    renderStartupErrorPage(
+      target,
+      'SharedArrayBuffer is not available',
+      'This browser cannot run the emulator',
+      'The emulator needs shared memory (SharedArrayBuffer), which this browser lacks or has switched off; reloading does not help. Use a current Chrome, Edge or another Chromium browser.',
+    );
     return null;
   }
 
@@ -260,6 +272,7 @@ async function bootApp(target: HTMLElement): Promise<unknown> {
     // Before anything else: if the worker had to put /opfs on memory, say
     // so now and keep saying so (the banner), before the user adds anything.
     await checkStoragePersistence();
+    keepStorageInUse();
 
     // This tab's scratch area, before anything writes to it.
     await claimScratch();

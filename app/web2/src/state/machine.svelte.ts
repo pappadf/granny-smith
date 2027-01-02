@@ -1,6 +1,7 @@
 // Machine state — current emulator status, model info, drive activity glyphs,
 // scheduler mode, zoom level.
 
+import { STORAGE_FULL_TEXT, isStorageFull, storageReason } from '@/lib/storageFull';
 import { showNotification } from '@/state/toasts.svelte';
 
 // 'crashed': the emulator's worker died (a wasm trap or abort); nothing more
@@ -356,7 +357,7 @@ let checkpointFailureToastAt: number | null = null;
 
 // Returns whether a toast was shown.
 export function noteCheckpointFailed(error: string, now = Date.now()): boolean {
-  machine.checkpointFailed = error || 'the state could not be saved';
+  machine.checkpointFailed = storageReason(error) || 'the state could not be saved';
   if (
     checkpointFailureToastAt !== null &&
     now - checkpointFailureToastAt < CHECKPOINT_FAILURE_REPEAT_MS
@@ -364,7 +365,9 @@ export function noteCheckpointFailed(error: string, now = Date.now()): boolean {
     return false;
   checkpointFailureToastAt = now;
   showNotification(
-    `Automatic save failed${error ? ` (${error})` : ''}: the machine's state was not saved, so a reload resumes an older state.`,
+    isStorageFull(error)
+      ? `Automatic save failed: ${STORAGE_FULL_TEXT}. Until it works, a reload resumes an older state.`
+      : `Automatic save failed${error ? ` (${error})` : ''}: the machine's state was not saved, so a reload resumes an older state.`,
     'error',
   );
   return true;

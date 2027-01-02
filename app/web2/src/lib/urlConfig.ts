@@ -326,7 +326,11 @@ export function applyUrlConfig(
       const dev = devices.find((d) => d.id.toLowerCase() === want);
       if (!dev) {
         const ids = devices.map((d) => d.id).join(', ');
-        warnings.push(`display=${params.display}: this configuration's displays are ${ids}`);
+        warnings.push(
+          ids
+            ? `display=${params.display}: this configuration's displays are ${ids}`
+            : `display=${params.display}: this configuration has no display`,
+        );
       } else if (dev.id !== deviceId) {
         doc = mc.connectTo(profile, doc, dev.id);
         deviceId = dev.id;

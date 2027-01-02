@@ -19,6 +19,7 @@
 #include "display_class.h" // screen_frame_done
 #include "governor.h"
 #include "gs_assert.h"
+#include "host_input.h" // system_keyboard_key_held
 #include "log.h"
 #include "memory.h"
 #include "object.h"
@@ -2281,6 +2282,10 @@ void scheduler_main_loop(config_t *restrict config, double now_msecs, const host
             s->perf_run_ms_max = delta * 1000.0;
     }
     int denom = executed_vbls > 0 ? executed_vbls : 1;
+    // A frame a breakpoint or a pause cut short says nothing about what a whole
+    // one costs: taken as one, it would have the next turbo tick run hundreds.
+    if (!s->running)
+        return;
     if (isnan(s->host_secs_per_vbl))
         s->host_secs_per_vbl = delta / denom;
     else
@@ -2313,7 +2318,9 @@ void scheduler_main_loop(config_t *restrict config, double now_msecs, const host
     if (governor_active(&s->pacing) && executed_vbls > 0) {
         host_pacing_t gov_pacing = s->pacing;
         if (still_in_boot_rom(s)) {
-            uint32_t rom_max = boot_rom_speed_max_x256(s);
+            // A key held: the ROMs look for the startup chords a counted wait
+            // after they start the keyboard, which polls by the clock
+            uint32_t rom_max = system_keyboard_key_held() ? SPEED_X256_ONE : boot_rom_speed_max_x256(s);
             if (gov_pacing.max_speed_x256 > rom_max)
                 gov_pacing.max_speed_x256 = rom_max;
             // A ROM that measures its clock: the first tick does not drop to

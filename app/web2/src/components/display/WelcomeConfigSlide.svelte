@@ -176,9 +176,21 @@
       paths[e.name] = e.path;
       names.push(e.name);
       if (e.size) mediaSizes[e.path] = e.size;
+      // Another file under the same name: what was asked of the old one goes
+      const stamp = `${e.size}:${e.mtime}`;
+      if (stamps.get(e.path) !== stamp) {
+        stamps.set(e.path, stamp);
+        fitsAsked.delete(e.path);
+        volumesAsked.delete(e.path);
+        if (e.path in volumesByPath) volumesByPath = without(volumesByPath, e.path);
+      }
     }
     return { names, paths };
   }
+
+  // Size and date by path, as last listed.
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, not state
+  const stamps = new Map<string, string>();
 
   // Stored size by path, where the listing knew it: enough to keep media a
   // drive cannot take out of its menu.  An image whose size is unknown stays
@@ -217,14 +229,21 @@
   // drive has (a drive set to none has nothing).  One image in two drives
   // is two drives writing one file.
   function floppyChoicesFor(type: string, id: string): string[] {
-    const typeOf = (k: string) =>
-      doc?.floppies[k] ?? profile?.floppies.find((p) => p.path === k)?.default ?? 'none';
-    const taken = new Set(
-      Object.entries(floppyImages)
-        .filter(([k, v]) => k !== id && v && typeOf(k) !== 'none')
-        .map(([, v]) => v),
+    return floppyChoices(type).filter((n) => !floppyTakenElsewhere(id, n));
+  }
+  function floppyTakenElsewhere(id: string, name: string): boolean {
+    return Object.entries(floppyImages).some(
+      ([k, v]) => k !== id && v === name && (floppyType(k) || 'none') !== 'none',
     );
-    return floppyChoices(type).filter((n) => !taken.has(n));
+  }
+  // Whether the device at `key` is a CD-ROM drive.
+  function isCd(key: string): boolean {
+    return doc?.storage.some((d) => d.type === 'cd' && mc.positionKey(d) === key) ?? false;
+  }
+  // Whether another hard disk than `key` has image `name`.  A disc of the same
+  // name in a CD-ROM drive is another file.
+  function diskTakenElsewhere(key: string, name: string): boolean {
+    return Object.entries(mediaImages).some(([k, v]) => k !== key && v === name && !isCd(k));
   }
   // A bus whose blank disks are no hard disks (the ProFile port's) takes
   // disks of their size: its menu left out nothing, so the Lisa's ProFile
@@ -263,12 +282,7 @@
   // The hard-disk images `key`'s menu offers: the bus's, less any another
   // device has.  One image at two SCSI ids is two targets writing one file.
   function diskChoicesFor(bus: StorageBus, key: string): string[] {
-    const taken = new Set(
-      Object.entries(mediaImages)
-        .filter(([k, v]) => k !== key && v)
-        .map(([, v]) => v),
-    );
-    return diskChoices(bus).filter((n) => !taken.has(n));
+    return diskChoices(bus).filter((n) => !diskTakenElsewhere(key, n));
   }
 
   // The model to preselect, `oldest` being the first in the menu: the one its
@@ -336,8 +350,6 @@
   function forgetGoneImages(): void {
     const kept = (map: Record<string, string>, has: (key: string, name: string) => boolean) =>
       Object.fromEntries(Object.entries(map).filter(([k, n]) => !n || has(k, n)));
-    const isCd = (key: string) =>
-      doc?.storage.some((d) => d.type === 'cd' && mc.positionKey(d) === key) ?? false;
     floppyImages = kept(floppyImages, (_, n) => n in fdPaths);
     mediaImages = kept(mediaImages, (k, n) => n in (isCd(k) ? cdPaths : hdPaths));
   }
@@ -490,7 +502,7 @@
     addingDeviceOn = null;
   }
   // `map` without `key`.
-  function without(map: Record<string, string>, key: string): Record<string, string> {
+  function without<T>(map: Record<string, T>, key: string): Record<string, T> {
     const next = { ...map };
     delete next[key];
     return next;
@@ -638,12 +650,7 @@
     return doc?.floppies[id] ?? profile?.floppies.find((p) => p.path === id)?.default ?? '';
   }
 
-  // Whether another drive or device than `key` has image `name` of `map`.
-  function takenElsewhere(map: Record<string, string>, key: string, name: string): string | null {
-    return Object.entries(map).some(([k, v]) => k !== key && v === name)
-      ? 'is in another drive already'
-      : null;
-  }
+  const TAKEN = 'is in another drive already';
 
   async function onFloppyImage(e: Event, id: string): Promise<void> {
     const select = e.target as HTMLSelectElement;
@@ -662,7 +669,7 @@
       'fd',
       async (path, name) =>
         floppyFitRefusal(await identifyFloppy(path).catch(() => ''), floppyType(id)) ??
-        takenElsewhere(floppyImages, id, name),
+        (floppyTakenElsewhere(id, name) ? TAKEN : null),
     );
     floppyImages = { ...floppyImages, [id]: v === NO_DISK ? '' : v };
   }
@@ -687,7 +694,7 @@
         if (type === 'cd') return null;
         const kinds = disks.map((b) => b.kind);
         if (!mc.diskSuitsBus(await diskFits(path), kinds)) return 'is not a disk this device takes';
-        return takenElsewhere(mediaImages, key, name);
+        return diskTakenElsewhere(key, name) ? TAKEN : null;
       },
     );
     mediaImages = { ...mediaImages, [key]: v === empty ? '' : v };
@@ -798,9 +805,10 @@
 
   // A Mac given nothing but floppies it cannot start from ejects them and
   // waits at the blinking "?": say why.  (A Lisa's diskettes start without
-  // Mac boot blocks.)
+  // Mac boot blocks, and so do those a PCI machine's Open Firmware starts.)
   async function warnOfDataFloppies(media: MediaImage[], floppies: string[]): Promise<void> {
-    if (media.length || profile?.capabilities.mmu?.kind === 'lisa_segment') return;
+    const caps = profile?.capabilities;
+    if (media.length || caps?.pci || caps?.mmu?.kind === 'lisa_segment') return;
     for (const f of floppies) if (!(await isDataFloppy(f))) return;
     const names = floppies.map((f) => `'${f.split('/').pop()}'`).join(' and ');
     showNotification(
@@ -1127,6 +1135,7 @@
                   class="unit-select"
                   aria-label="Position"
                   value={mc.deviceUnit(profile, d)}
+                  disabled={!!loadingImages[key]}
                   onchange={(e) => moveDevice(index, Number((e.target as HTMLSelectElement).value))}
                 >
                   {#each mc.freeUnits(profile, doc, bus.path, index) as u (u.unit)}
@@ -1154,6 +1163,7 @@
                   size="sm"
                   tone="panel"
                   label={`Remove ${mc.deviceLabel(profile, d)}`}
+                  disabled={!!loadingImages[key]}
                   onclick={() => removeDeviceAt(index)}
                 />
               </div>

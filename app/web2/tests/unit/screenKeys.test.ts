@@ -92,6 +92,12 @@ describe('screen key guard', () => {
       press('keyup', 'Dead', 'Backquote');
       vi.runAllTimers();
       expect(ups).toEqual(['Equal', 'Backquote']);
+      // One pressed again before it was let go comes up once for each press.
+      press('keydown', 'Dead', 'Quote');
+      press('keydown', 'Dead', 'Quote');
+      expect(ups).toEqual(['Equal', 'Backquote', 'Quote']);
+      vi.runAllTimers();
+      expect(ups).toEqual(['Equal', 'Backquote', 'Quote', 'Quote']);
     } finally {
       document.removeEventListener('keyup', watch, true);
       vi.useRealTimers();

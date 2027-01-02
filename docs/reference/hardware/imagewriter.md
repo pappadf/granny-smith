@@ -317,6 +317,7 @@ paper). Bits known [9]:
 
 | Bit | Meaning |
 |---|---|
+| 15 | Colour ribbon installed (driver) |
 | 14 | SheetFeeder installed |
 | 13 | Paper out |
 | 12 | Cover open (driver) |
@@ -330,6 +331,11 @@ Please push the 'select' switch, then click Continue" (−8175) and bit 10 to
 "The paper supply is empty or jammed" (−8176). Without bit 11, a deselected
 card that only stops reading leaves the driver at "is not responding"
 (−8180), which has only Cancel.
+
+Bit 15 was found with System 7.5's AppleTalk ImageWriter 7.0.1 (observed): with
+it set the driver sends a colour picture in its colours (`ESC K1` to `K3`),
+without it all in black. Over a serial cable it learns the ribbon from
+`ESC ?`, which the network has no answer to.
 
 The note warns that the card sometimes returns all ones in the high byte,
 which the driver must treat as invalid [9]. The driver reads the

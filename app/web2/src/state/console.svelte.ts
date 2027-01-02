@@ -21,6 +21,7 @@ import {
   gsEvalLine,
   getRuntimePrompt,
   isModuleReady,
+  onCoreEvent,
   whenModuleReady,
   shellInterrupt,
 } from '@/bus/emulator';
@@ -131,12 +132,18 @@ export function createConsole(): Console {
         const from = model.mark();
         state.runningSince = performance.now();
         const wasRunning = machine.status === 'running';
-        const failed = await gsEvalLine(text);
+        let replaced = false;
+        const unsubscribe = onCoreEvent((ev) => {
+          if (ev.kind === 'state' && ev.event === 'machine_booted') replaced = true;
+        });
+        const failed = await gsEvalLine(text).finally(unsubscribe);
         if (disposed) return;
         if (failed) notice(`Command failed: ${failed}`);
         state.runningSince = null;
         done?.(failed ?? (model.errorsSince(from) || null));
-        if (wasRunning) await notePaused(text);
+        // Loaded when needed: bus/boot imports the bridge, which imports this.
+        if (replaced) await (await import('@/bus/boot')).adoptTypedMachine();
+        if (wasRunning || replaced) await notePaused(text);
         if (disposed) return;
         refreshPrompt();
         // A line that may have changed the stored files (files.create, cp,

@@ -64,8 +64,10 @@ is damaged, or that the beginning of the image is missing. An image cut
 short gets its full size back, and the notice tells you when files were in
 the part that is gone.
 
-Choosing between two System Folders changes the running Mac's disk only.
-Shut down without exporting that disk, and the choice is lost with it.
+Choosing between two System Folders (open the one to use, then close it)
+changes the running Mac's disk only, and the Mac writes the choice at its next
+restart. So choose **Special › Restart**, then save the disk as below. Shut
+down without saving it, and the choice is lost with it.
 
 The image file is never changed, and converting it (**Compact**, or **Export
 as raw image…** while it is in no drive) keeps the damage. To get a repaired
@@ -133,7 +135,8 @@ arrives, then turned into a `.dmg` and the QCOW2 copy removed, so for a
 moment it needs room for both. An *overlay* (a QCOW2 that records only
 its changes to another image), an encrypted image, or one compressed with
 zstd cannot be read: make a standalone copy first with
-`qemu-img convert -O qcow2 overlay.qcow2 standalone.qcow2`.
+`qemu-img convert -O qcow2 overlay.qcow2 standalone.qcow2`. The message says
+which of these it is.
 
 A `.dmg` you save to your computer opens in macOS (`hdiutil`), 7-Zip and
 `dmg2img`; **Export as raw image…** gives a plain image instead. The
@@ -170,11 +173,11 @@ Right-click an image:
 |---|---|
 | **Insert** / **Eject** | Put a floppy or CD into the running machine's drive, or take it out. With several drives, choose which ("Insert into …"). Ejecting a floppy here asks first: it pulls the disk out without the Mac's knowledge, so anything the Mac has not yet written to it is lost. To eject a floppy safely, eject it in the Mac (drag it to the Trash or press ⌘E). Once ejected, either way, the floppy's file is free again: it can be renamed, replaced or deleted, and the files on it copied out. A disk the Mac wrote to keeps those writes: inserted again into the same machine, unchanged, it comes back as the Mac left it (`machine.ejected` lists such disks, and `machine.export_ejected` saves one to a file). That holds after the file was renamed or moved here, or deleted and loaded again; a different disk loaded under the same name opens as it is. (A MOOF floppy, and a hard disk, lose those writes when their file is renamed, replaced or deleted.) (A Lisa keeps each disk it has had open until the machine shuts down.) |
 | **Mount** / **Unmount** | Attach a hard-disk image to the running machine, or detach it. A hard disk is not unmounted while the machine is running or paused (the item is greyed): the Mac has it mounted, and pulling it out from under it crashes the Mac. Shut the machine down first. |
-| **Save to computer…** | Download the image. A floppy or hard disk that is in a drive of this machine is saved as the Mac has it now, with everything it wrote to it (an installed System, say), as one new image that another machine can start from; any other image as it is stored. The Mac can go on using the disk while it is saved. For a clean disk, shut the Mac down inside itself first (Special › Shut Down). |
+| **Save to computer…** | Download the image. A floppy or hard disk that is in a drive of this machine is saved as the Mac has it now, with everything it wrote to it (an installed System, say), as one new image that another machine can start from; any other image as it is stored. The Mac can go on using the disk while it is saved. It may still hold its latest changes in memory: for a clean disk, shut the Mac down inside itself first (Special › Shut Down). A floppy the Mac wrote to and has ejected is saved as the Mac left it. |
 | **Export as raw image…** | Download a `.dmg` as a plain, uncompressed image; one that is in a drive with the Mac's changes, as above. |
-| **Compact (store as .dmg)** | Convert a large raw hard-disk or CD image to compact storage and remove the raw file. Saved machines that use the raw file will no longer find it. |
+| **Compact (store as .dmg)** | Convert a large raw hard-disk or CD image to compact storage and remove the raw file. Saved machines that use the raw file will no longer find it; the **RECENT** machines on the Home screen use the compact one from then on. |
 | **Rename** | Rename the stored file. Not while it is inserted or mounted (the item is greyed): eject a floppy or CD first; for a hard disk, shut the machine down. |
-| **Delete** | Remove it (asks first). Not while it is inserted or mounted. Not the ROM of the running machine either (greyed, as is **Rename**): its saved state needs the file to resume. Shut the machine down first. Both are greyed too while a machine in another tab of the browser uses the file. |
+| **Delete** | Remove it (asks first). Not while it is inserted or mounted. Not the ROM of the running machine either (greyed, as is **Rename**): its saved state needs the file to resume. Shut the machine down first. Both are greyed too while a machine in another tab of the browser uses the file. When a saved machine needs the file to resume, the question says which. |
 
 ## 5. The Filesystem panel
 

@@ -19,6 +19,7 @@ import {
 import { gsEval, gsErrorText, gsOk, isModuleReady } from './emulator';
 import { getDirAtPath } from '@/lib/opfsDir';
 import { moveRecentFile } from '@/state/recent.svelte';
+import { storageHealth } from '@/state/storageHealth.svelte';
 
 export interface OpfsBackend {
   list(dir: string): Promise<OpfsEntry[]>;
@@ -102,8 +103,25 @@ export function setOpfsBackend(b: OpfsBackend): void {
 // getDirAtPath (lib/opfsDir.ts) strips it before walking the
 // navigator.storage tree.
 
+// The entries of `dir` as the emulator's own filesystem has them.
+async function listThroughCore(dir: string): Promise<OpfsEntry[]> {
+  const entries = await gsEval('files.list', [dir]);
+  if (!Array.isArray(entries)) return [];
+  return (entries as { name?: unknown; kind?: unknown; size?: unknown }[])
+    .filter((e): e is { name: string; kind: string; size?: unknown } => typeof e?.name === 'string')
+    .map((e) => ({
+      name: e.name,
+      path: `${dir}/${e.name}`,
+      kind: e.kind === 'directory' ? 'directory' : 'file',
+      ...(typeof e.size === 'number' ? { size: e.size } : {}),
+    }));
+}
+
 export class BrowserOpfs implements OpfsBackend {
   async list(dir: string): Promise<OpfsEntry[]> {
+    // Refused the browser's storage, the emulator keeps /opfs in memory: what
+    // is stored is there, and nothing in the browser's.
+    if (storageHealth.volatile) return listThroughCore(dir);
     try {
       const handle = await getDirAtPath(dir);
       const out: OpfsEntry[] = [];

@@ -236,8 +236,11 @@ static void tell_unreadable(recover_t *r, extent_t v) {
         RD_BE16(m + MDB_OFF_EMBED_SIG) == HFS_SIG_HP || !mdb_plausible(m, v.size))
         return;
     hfs_volume_t *vol = hfs_open_source(r->disk, v.off, v.size);
-    hfs_dirent_t root;
-    bool lists = vol && hfs_lookup(vol, NULL, 0, &root) == 0 && root.valence > 0;
+    // Its root folder gives up an entry, whatever count the folder claims
+    hfs_dir_iter_t *it = vol ? hfs_opendir_cnid(vol, HFS_ROOT_ID) : NULL;
+    hfs_dirent_t e;
+    bool lists = it && hfs_readdir_next(it, &e) > 0;
+    hfs_closedir_iter(it);
     hfs_close(vol);
     // An empty volume lists nothing, and its header says so.
     if (lists || (vol && !RD_BE16(m + MDB_OFF_NM_FLS) && !RD_BE16(m + MDB_OFF_NM_RT_DIRS)))
@@ -408,8 +411,8 @@ static void repair_startup(recover_t *r, extent_t v) {
         if (n > 1)
             say(r,
                 "“%s” holds %d System Folders and does not say which one to start from, so it cannot start the "
-                "Macintosh. Start from another disk, and open the System Folder to use and close it again; the choice "
-                "is lost at Shut Down unless you export that disk first.",
+                "Macintosh. Start from another disk, open the System Folder to use, close it again and choose "
+                "Restart, which writes the choice to the disk; then export that disk to keep it.",
                 vname, n);
         if (n != 1) {
             hfs_close(vol);

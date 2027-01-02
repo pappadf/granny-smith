@@ -7,8 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **A Mac saved by an earlier version is kept** — its automatic save is left alone and a notice says which version can resume it, instead of the next start writing over it. A Mac saved by this version does the same for the next one.
+- A saved Mac is refused when another disk is stored under the name of one of its hard disks or CDs, instead of mixing the two.
+- A file dropped in the Filesystem panel gets a second name when its own is taken, instead of replacing the stored one.
+
 ### Fixed
 - **Slow disk downloads in Firefox** — a disk, CD or ROM from a link no longer fails when its download takes longer than 30 seconds.
+- **Saving** — a full storage is said as such, and the save is tried again every 15 seconds, for a paused Mac too; deleting or renaming a disk names the saved Macs that need it; **Save to computer…** on an ejected floppy saves what the Mac wrote to it; **Export as raw image…** no longer cuts the end off a disk whose file was cut short.
+- **Importing** — archives inside archives are searched; encrypted disk images, QCOW2 files that cannot be read and zips with padding at the end are no longer called damaged.
+- **New Machine** — ROMs loaded while the browser refuses storage are offered; a disk cannot be moved while its image loads; a hard disk and a CD of the same file name no longer blank the menu; **Start up from** reads a replaced disk anew.
+- **Input** — quick mouse movements left and up in A/UX; Command-Option-P-R at the start in Faster; the same dead key twice in quick succession.
+- **Display and recording** — the 17" monitor on the Power Macintosh 8500 and 8600; recording over a Power Mac's start makes no 8 × 1 pixel file that stops the MP4 export.
+- **Printing and sharing** — A4 and Legal in the ImageWriter's Page Setup print on one sheet each, the AppleTalk ImageWriter II prints in colour, and files added to the Shared folder keep their places in its window.
+- **Terminal and debugger** — `find role=…` shows its table; the hint underlines the argument in calls with parentheses; a breakpoint condition that fails says why; `machine.boot` from the Home screen shows the machine; Continue after a breakpoint in Max no longer stands still for seconds.
+- A private window no longer loses its stored files after ten minutes without use.
 
 ## [v0.11.0] — 2027-01-02
 

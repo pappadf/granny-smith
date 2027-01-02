@@ -12,6 +12,7 @@
 
 import { CHECKPOINT_DIR, scratchPath } from '@/lib/opfsPaths';
 import { getOrCreateMachine } from '@/lib/machineId';
+import { STORAGE_FULL_TEXT, isStorageFull } from '@/lib/storageFull';
 import { opfs } from './opfs';
 import { gsEval, gsEvalOutput, gsErrorText, gsOk, gsReason, printedError } from './emulator';
 import { plainCoreError } from '@/lib/gsResult';
@@ -90,6 +91,13 @@ export async function debugPointCounts(): Promise<DebugPointCounts> {
 
 // --- Save State (the toolbar's download) ---------------------------------
 
+// Why a save that answered other than `true` failed: that the storage is full,
+// the reason the core printed, or what it answered.
+function saveFailure({ result, output }: { result: unknown; output: string }): string {
+  if (output.split('\n').some((l) => isStorageFull(l.trim()))) return STORAGE_FULL_TEXT;
+  return printedError(output) ?? gsReason(result);
+}
+
 // The outcome of Save State: the name the browser downloads the file as, or
 // which step failed and why.
 export type SaveCheckpointResult =
@@ -107,8 +115,8 @@ export async function saveCheckpoint(): Promise<SaveCheckpointResult> {
     await gsEval('files.mkdir', [dir]);
     // Both methods return VK_BOOL false on failure (a full quota, no machine,
     // a download that could not read the file back) — check each.
-    const saved = await gsEval('checkpoint.save', [tmpPath]);
-    if (saved !== true) return { ok: false, step: 'save', message: gsReason(saved) };
+    const saved = await gsEvalOutput('checkpoint.save', [tmpPath]);
+    if (saved.result !== true) return { ok: false, step: 'save', message: saveFailure(saved) };
     const downloaded = await gsEval('files.download', [tmpPath]);
     if (downloaded !== true)
       return { ok: false, step: 'save to computer', message: gsReason(downloaded) };
@@ -133,13 +141,14 @@ export async function saveLabelledCheckpoint(
   parent: string,
   dir: string,
 ): Promise<{ ok: true } | { ok: false; reason?: string }> {
-  if ((await gsEval('checkpoint.snapshot', [label])) !== true) return { ok: false };
+  const own = await gsEvalOutput('checkpoint.snapshot', [label]);
+  if (own.result !== true) return { ok: false, reason: saveFailure(own) };
   await gsEval('files.mkdir', [parent]);
   await gsEval('files.mkdir', [dir]);
-  const ok = await gsEval('checkpoint.save', [`${dir}/state.checkpoint`]);
-  if (ok !== true) {
+  const copy = await gsEvalOutput('checkpoint.save', [`${dir}/state.checkpoint`]);
+  if (copy.result !== true) {
     await rmPath(dir);
-    return { ok: false, reason: gsReason(ok) };
+    return { ok: false, reason: saveFailure(copy) };
   }
   return { ok: true };
 }
@@ -162,10 +171,12 @@ export async function loadCheckpointFile(file: string): Promise<true | string> {
 // printed, the notice points at the Terminal, where the core's lines are.
 export async function loadCheckpoint(file?: string): Promise<true | string> {
   // The core writes this machine's manifest anew on a load, without the name
-  // the user gave its autosave (Rename in the Checkpoints tab): kept here.
+  // the user gave its autosave (Rename in the Checkpoints tab): kept here for
+  // the same Mac resumed.  Another checkpoint is another Mac, or moment.
   const me = getOrCreateMachine();
   const manifest = `${CHECKPOINT_DIR}/${me.id}-${me.created}/manifest.json`;
-  const label = (await opfs.readJson<{ label?: unknown }>(manifest))?.label;
+  const label =
+    file === undefined ? (await opfs.readJson<{ label?: unknown }>(manifest))?.label : undefined;
   const { result, output } = await gsEvalOutput(
     'checkpoint.load',
     file === undefined ? undefined : [file],

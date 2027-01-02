@@ -66,6 +66,8 @@ int checkpoint_machine_write_manifest(const struct config *cfg);
 //                            — set the machine identity that scopes its
 //                              checkpoint directory.
 status_t system_quick_checkpoint(const char *reason, bool verbose, bool rate_limit);
+// Whether the last quick checkpoint was not written
+bool system_quick_checkpoint_failed(void);
 int system_background_checkpoint(const char *reason);
 int system_checkpoint_clear(void);
 int system_register_machine(const char *machine_id, const char *created);

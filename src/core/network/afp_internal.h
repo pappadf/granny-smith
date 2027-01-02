@@ -61,19 +61,14 @@
 #define AFP_ENTITY_OBJECT "Shared Folders"
 #define AFP_ENTITY_TYPE   "AFPServer"
 
-// Wire fields are 32-bit and classic clients cap a volume at 2 GB, so every
-// size we report is clamped here.
-#define AFP_VOL_SIZE_CEILING   AFP_FORK_MAX_LENGTH // 2 GB - 1 KB, kept 512-byte aligned
+// The size a volume is reported at goes no higher than 65535 blocks of 16 KB,
+// just under 1 GB.  A client fakes an HFS VCB of at most 65535 allocation
+// blocks, so a larger volume gets 32 KB blocks, and the Finders of System 6
+// and System 7.1 then report any file as 1 or 2 GB on disk (exactly 1 GB
+// already makes the client's block count wrap to 0).
+#define AFP_VOL_SIZE_CEILING   (65535u * 16384u)
 #define AFP_VOL_FALLBACK_TOTAL (1024u * 1024u * 1024u)
 #define AFP_VOL_FALLBACK_FREE  (512u * 1024u * 1024u)
-
-// An AFP 2.0 session (System 6) is held below 1 GB: its client fakes an HFS
-// VCB of at most 65535 allocation blocks, so a larger volume gets 32 KB
-// blocks, and System 6's Finder reports any file on a volume with 32 KB
-// blocks as about 2 GB on disk.  65535 blocks of 16 KB is the most that
-// keeps 16 KB blocks (exactly 1 GB already makes the client's block count
-// wrap to 0).
-#define AFP_VOL_SIZE_CEILING_20 (65535u * 16384u)
 
 // A host volume's free and total bytes fitted under `ceiling`: a larger host
 // scales down whole, keeping its used fraction (afp_params.c).

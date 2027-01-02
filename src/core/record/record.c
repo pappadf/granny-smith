@@ -221,10 +221,26 @@ static bool display_tables(const display_t *d) {
     return d && (display_response(d) || d->dac_lut);
 }
 
-// Start a segment for a screen of w x h in `fmt` (tables: one applies) and
+// True when `d` is a raster no monitor shows: a card's CRTC before its first
+// mode set (8 x 1 on the ATI cards).
+static bool raster_unset(const display_t *d) {
+    return d->width < 64 || d->height < 64;
+}
+
+// The canvas of a file begun at a w x h screen: that size, or the size asked
+// for when larger.  A raster not set up yet gets the smallest the first mode is
+// likely to need, so the file is not one of 8 x 1 pixels.
+static void canvas_for(const display_t *d, uint32_t *cw, uint32_t *ch) {
+    bool unset = raster_unset(d);
+    uint32_t w = unset ? 640 : d->width, h = unset ? 480 : d->height;
+    *cw = s_set.canvas_w > w ? s_set.canvas_w : w;
+    *ch = s_set.canvas_h > h ? s_set.canvas_h : h;
+}
+
+// Start a segment for the screen `d` (tables: a response table applies) and
 // the audio stream as it is now.  The first one opens the recording.
 // 0, or a negative errno when the ring would not take it.
-static int segment_begin(uint32_t w, uint32_t h, uint32_t fmt, bool tables, const display_t *d) {
+static int segment_begin(const display_t *d, bool tables) {
     // Whatever repeats are owed belong to the file before
     flush_repeats(true);
     if (R.npaths >= MAX_SEGMENTS)
@@ -232,10 +248,8 @@ static int segment_begin(uint32_t w, uint32_t h, uint32_t fmt, bool tables, cons
     uint32_t index = R.seg_index + 1; // taken once the segment is published
     char path[MAX_PATH_LEN + 32];
     segment_path(index, path, sizeof path);
-    // The canvas: the screen's size, or the size asked for when larger
-    R.cw = s_set.canvas_w > w ? s_set.canvas_w : w;
-    R.ch = s_set.canvas_h > h ? s_set.canvas_h : h;
-    R.cls = (uint32_t)rec_pix_class(fmt, tables, s_set.rgb);
+    canvas_for(d, &R.cw, &R.ch);
+    R.cls = (uint32_t)rec_pix_class(d->format, tables, s_set.rgb);
     // The audio stream as the machine has it now (none: no audio track)
     R.arate = s_set.audio ? audio_out_rate() : 0;
     R.ach = audio_out_channels();
@@ -252,7 +266,7 @@ static int segment_begin(uint32_t w, uint32_t h, uint32_t fmt, bool tables, cons
         .path_len = (uint32_t)strlen(path),
     };
     // Non-square pixels: the track's display size carries the shape
-    if (d && d->par_w && d->par_h && d->par_w != d->par_h) {
+    if (d->par_w && d->par_h && d->par_w != d->par_h) {
         sh.display_w = R.cw * d->par_w;
         sh.display_h = R.ch * d->par_h;
     }
@@ -411,6 +425,10 @@ static void capture(void) {
         R.pending++; // no picture to take: the last one stands
         return;
     }
+    if (raster_unset(d) && R.have_mode) {
+        R.pending++; // a restarted machine's card, before its first mode set
+        return;
+    }
     // A screen the GPU presents (a WebGPU takeover) costs a readback per
     // frame taken: at full rate only every other frame-unit is taken, the
     // ones between are repeats (half and quarter rate are already so)
@@ -425,7 +443,7 @@ static void capture(void) {
     uint32_t flags = 0;
     if (!segment_fits(d->width, d->height, d->format, tables)) {
         // A larger mode, or a pixel class the file cannot hold: the next file
-        if (segment_begin(d->width, d->height, d->format, tables, d) < 0) {
+        if (segment_begin(d, tables) < 0) {
             rec_event("error", "could not start the next segment");
             R.pending++;
             return;
@@ -641,8 +659,8 @@ int recorder_start(const char *path, char *err, size_t err_len) {
     R.div = s_set.rate == REC_RATE_QUARTER ? 4 : s_set.rate == REC_RATE_HALF ? 2 : 1;
     R.pending_flush = 60 / R.div; // about a second of output frames
     size_t row = rec_pix_row_bytes(d->format, d->width);
-    uint32_t cw = s_set.canvas_w > d->width ? s_set.canvas_w : d->width;
-    uint32_t ch = s_set.canvas_h > d->height ? s_set.canvas_h : d->height;
+    uint32_t cw, ch;
+    canvas_for(d, &cw, &ch);
     size_t largest = frame_record_max(ch, rec_pix_row_bytes(REC_PIX_32BPP, cw));
     if (frame_record_max(d->height, row) > largest)
         largest = frame_record_max(d->height, row);
@@ -659,7 +677,7 @@ int recorder_start(const char *path, char *err, size_t err_len) {
         return start_error(err, err_len, "out of memory, or no thread for the recorder");
     }
     R.active = true;
-    if (segment_begin(d->width, d->height, d->format, display_tables(d), d) < 0) {
+    if (segment_begin(d, display_tables(d)) < 0) {
         char msg[200];
         finish(msg, sizeof msg);
         free_paths();
@@ -714,9 +732,12 @@ int recorder_stop(char ***paths, size_t *n_paths, char *err, size_t err_len) {
 
 // The next segment, for the display `d` as it is now (none: the last canvas).
 static int segment_next(const display_t *d) {
-    uint32_t w = d && d->width ? d->width : R.cw, h = d && d->height ? d->height : R.ch;
-    uint32_t fmt = d ? d->format : REC_PIX_8BPP;
-    return segment_begin(w, h, fmt, display_tables(d), d);
+    display_t now = d ? *d : (display_t){.format = REC_PIX_8BPP};
+    if (!now.width)
+        now.width = R.cw;
+    if (!now.height)
+        now.height = R.ch;
+    return segment_begin(&now, display_tables(d));
 }
 
 bool recorder_suspended(void) {

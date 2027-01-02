@@ -7,6 +7,7 @@
 // checkpoint.c as storage_class.c is from storage.c, so the format code
 // carries no object-model surface.
 
+#include "build_id.h"
 #include "checkpoint.h"
 #include "checkpoint_machine.h"
 
@@ -85,6 +86,12 @@ static DEF_SETTER(checkpoint_attr_auto_set) {
     return val_none();
 }
 
+// `checkpoint.build` (VK_STRING, RO): the build whose checkpoints this one
+// reads, as a manifest's `build.id` names it.
+static DEF_GETTER(checkpoint_attr_build_get) {
+    return val_str(build_id_get());
+}
+
 // `checkpoint.was_running` (VK_BOOL, RO): whether the machine was running
 // when the last restored checkpoint was saved.  A restored machine is
 // stopped; this is what its caller runs it by.
@@ -114,6 +121,10 @@ static const member_t checkpoint_members[] = {
      .doc = "Automatic background checkpoints enabled: the periodic save and the tab-hidden save (WASM only; "
             "off by default for a machine with more than 128 MB of RAM)", .flags = 0,
      .attr = {.type = VK_BOOL, .get = checkpoint_attr_auto_get, .set = checkpoint_attr_auto_set}},
+    {.kind = MK_ATTR,
+     .name = "build",
+     .doc = "This build's id: only checkpoints with the same id load (a manifest's build.id)",
+     .attr = {.type = VK_STRING, .get = checkpoint_attr_build_get, .set = NULL}},
     {.kind = MK_ATTR,
      .name = "was_running",
      .doc = "Whether the machine was running when the last restored checkpoint was saved (the caller runs it by this)",
