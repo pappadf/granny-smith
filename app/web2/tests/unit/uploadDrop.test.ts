@@ -388,7 +388,7 @@ describe('a gzipped floppy padded at its end', () => {
     const { opfs } = await import('@/bus/opfs');
     const read = vi
       .spyOn(opfs, 'readFile')
-      .mockImplementation(async (p) => new Blob([files.get(p)!]));
+      .mockImplementation(async (p) => new Blob([files.get(p) as BlobPart]));
     await acceptFiles([new File([gz], 'sys608.dsk.gz')]);
     read.mockRestore();
     expect([...files.keys()].filter((p) => p.startsWith('/opfs/images/'))).toEqual([
