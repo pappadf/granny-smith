@@ -68,6 +68,7 @@ typedef struct mesh {
     uint8_t ack_held; // the sequencer still asserts ACK on the status byte
                       // it took: the target cannot raise REQ for MESSAGE IN
                       // until the next sequence command (scsi_mesh.c)
+    double decode_until_ns; // the target decodes its CDB until then: the phase still reads COMMAND (0: done)
 
     // ---- runtime pointers: set when the machine is built ---------------
     struct scsi *bus;

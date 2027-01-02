@@ -275,6 +275,17 @@ TEST(udif_detect_and_parse_trailer) {
     ASSERT_EQ_INT((int)0xDEADBEEFu, (int)tr.checksum);
 }
 
+TEST(udif_trailer_is_found_before_added_bytes) {
+    // 4096 bytes of data, 512 of property list, the trailer, 4 KB of zeros.
+    enum { AT = 4096 + 512, SIZE = AT + UDIF_TRAILER_SIZE + 4096 };
+    static uint8_t f[SIZE];
+    build_trailer(f + AT);
+    ASSERT_TRUE(udif_find_trailer(f, SIZE, SIZE) == f + AT);
+    ASSERT_TRUE(udif_find_trailer(f, SIZE - 4096, SIZE - 4096) == f + AT);
+    // The same file stored on a raw disk, 1 MB in: no trailer of this one.
+    ASSERT_TRUE(udif_find_trailer(f, SIZE, SIZE + 1024 * 1024) == NULL);
+}
+
 TEST(udif_detect_rejects_impostors) {
     uint8_t t[UDIF_TRAILER_SIZE];
 
@@ -928,6 +939,7 @@ int main(void) {
     RUN(inflate_overflow_is_an_error_not_a_clamp);
     RUN(crc32_known_vector);
     RUN(udif_detect_and_parse_trailer);
+    RUN(udif_trailer_is_found_before_added_bytes);
     RUN(udif_detect_rejects_impostors);
     RUN(udif_trailer_rejects_unsupported);
     RUN(udif_parse_blkx_reads_chunks);

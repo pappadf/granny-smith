@@ -1185,6 +1185,9 @@ static __attribute__((noinline, cold)) void exception_bus_error(cpu_t *restrict 
     // end of the handler if saved_pc != faulting_pc — so same-PC halt
     // only triggers on instruction-fetch faults (saved_pc == faulting_pc
     // via f_trap), where a tight fetch loop genuinely makes no progress.
+    // A data fault at that PC is progress: the fetch came good, and the
+    // instruction then ran (the Lisa Office System maps in a code segment, and
+    // the routine's first instruction probes the stack for more room).
     // The faulting instruction's address (before PC was advanced by the decoder)
     uint32_t faulting_pc = cpu->instruction_pc;
     // A 68000 address error (cpu_68000.c) is not a bus timeout: vector 3,
@@ -1198,7 +1201,7 @@ static __attribute__((noinline, cold)) void exception_bus_error(cpu_t *restrict 
         memcpy(cpu->d, g_m68k_fault_regs, sizeof g_m68k_fault_regs);
         write_ccr(cpu, g_m68k_fault_ccr);
     }
-    if (!addr_err && cpu->last_bus_error_pc != 0 && cpu->last_bus_error_pc == faulting_pc) {
+    if (!addr_err && saved_pc == faulting_pc && cpu->last_bus_error_pc != 0 && cpu->last_bus_error_pc == faulting_pc) {
         cpu->last_bus_error_pc = 0;
         bus_error_double_fault(cpu, faulting_pc, saved_pc, fault_addr, rw, cpu_get_sr(cpu), 0xB, 1);
         return;

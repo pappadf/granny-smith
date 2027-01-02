@@ -86,7 +86,7 @@ Every opener names a path, and the path may run through an image or an archive (
 | | NDIF (Disk Copy 6.x) | UDIF (`.dmg`) | QCOW2 |
 |---|---|---|---|
 | Block map | `'bcem'` resource, 12-byte descriptors | `'mish'` tables, 40-byte entries | L1 table → L2 tables, one entry per cluster |
-| Where it lives | the **resource fork** — needs an AppleDouble sidecar or a containing HFS volume | a **plist inside the file**, found via the 512-byte `'koly'` trailer at EOF | tables in the file, found from the header at offset 0 |
+| Where it lives | the **resource fork** — needs an AppleDouble sidecar or a containing HFS volume | a **plist inside the file**, found via the 512-byte `'koly'` trailer at EOF, or up to 64 KB before it when something was added (`udif_find_trailer`) | tables in the file, found from the header at offset 0 |
 | Compressors | zero-fill, raw, ADC | zero-fill, ignored, raw, ADC, zlib, bzip2, LZFSE, LZMA (xz) | unallocated / zero flag, raw, raw DEFLATE |
 | Parser | `image_ndif.c` | `image_udif.c` | `image_qcow2.c` |
 | Source | `ndif_source_open()` | `udif_source_open()` | `qcow2_source_open()` |

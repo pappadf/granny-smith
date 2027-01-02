@@ -150,6 +150,11 @@ uint64_t scheduler_cpu_cycles(struct scheduler *restrict s) {
     return 0;
 }
 static int s_fake_scheduler; // its address is the stand-in scheduler
+static double s_time_ns; // and its time
+double scheduler_time_ns(struct scheduler *restrict s) {
+    (void)s;
+    return s_time_ns;
+}
 sched_event_t scheduler_new_event_type(struct scheduler *s, void *src, const char *en, event_callback_t cb) {
     (void)s, (void)src, (void)en, (void)cb;
     return stub_event_type(src, en, cb);
@@ -331,6 +336,52 @@ TEST(datain_with_dma_never_pumps_the_fifo) {
     teardown();
 }
 
+// REQUEST SENSE for 18 bytes, sent to a selected target at time 0 of the
+// stand-in scheduler's clock.
+static void send_request_sense_at_zero(void) {
+    s_time_ns = 0;
+    s_m->sched = (struct scheduler *)&s_fake_scheduler;
+    wr(R_DEST_ID, TARGET);
+    wr(R_SEQUENCE, SEQ_SELECT);
+    ASSERT_TRUE(s_m->connected);
+    static const uint8_t cdb[6] = {0x03, 0, 0, 0, 18, 0};
+    wr(R_COUNT_HI, 0x00);
+    wr(R_COUNT_LO, 6);
+    wr(R_SEQUENCE, SEQ_COMMAND);
+    for (int i = 0; i < 6; i++)
+        wr(R_FIFO, cdb[i]);
+}
+
+// The target stays in COMMAND, ACK up, while it decodes its CDB, then asks for
+// its data by itself: Open Firmware 1.0.5's driver looks for COMMAND 280 us on,
+// other drivers poll until REQ.
+TEST(target_decodes_its_cdb_in_command_phase) {
+    setup();
+    send_request_sense_at_zero();
+    s_time_ns = 300000;
+    int bs0 = rd(R_BUS_STATUS0);
+    ASSERT_EQ_INT(bs0 & 0x37, 0x12); // COMMAND (C/D), ACK, no REQ
+    s_time_ns = 1000000;
+    bs0 = rd(R_BUS_STATUS0);
+    ASSERT_EQ_INT(bs0 & 0x37, 0x21); // DATA IN (I/O), REQ
+    s_m->sched = NULL;
+    teardown();
+}
+
+// A sequence command does not wait for the decoding.
+TEST(sequence_command_ends_the_cdb_decoding) {
+    setup();
+    send_request_sense_at_zero();
+    wr(R_COUNT_LO, 1);
+    wr(R_SEQUENCE, SEQ_DATAIN);
+    int bs0 = rd(R_BUS_STATUS0);
+    ASSERT_EQ_INT(bs0 & 0x37, 0x21); // DATA IN (I/O), REQ
+    int exc = rd(R_EXCEPTION);
+    ASSERT_EQ_INT(exc, 0);
+    s_m->sched = NULL;
+    teardown();
+}
+
 // After taking the status byte the sequencer keeps ACK asserted until its
 // next command, so the target cannot raise REQ for MESSAGE IN.  Apple's MESH
 // driver (the beige G3 ROM's) spins `while (bus_status0 & REQ)` before it
@@ -493,6 +544,8 @@ int main(void) {
     RUN(datain_with_dma_never_pumps_the_fifo);
     RUN(dataout_without_dma_stops_when_the_target_leaves_data_out);
     RUN(datain_with_dma_asks_the_channel);
+    RUN(target_decodes_its_cdb_in_command_phase);
+    RUN(sequence_command_ends_the_cdb_decoding);
     RUN(status_holds_ack_until_the_next_sequence);
     RUN(select_absent_target_times_out);
     RUN(interrupt_line_follows_the_mask);

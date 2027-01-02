@@ -201,6 +201,15 @@ static void raise_exception(mesh_t *m, uint8_t cause) {
     raise_int(m, INT_EXCEPTION);
 }
 
+// How long COMMAND and the last byte's ACK stay on the bus after a CDB, for a
+// driver that reads the phase without a new sequence command.  The length is
+// not documented; two drivers bound it.  Open Firmware 1.0.5's reads the phase
+// about 280 us on and starts its data transfer only from COMMAND with ACK: on
+// DATA IN it takes the data as done and asks for the status, forever (REQUEST
+// SENSE's 18 bytes, starting Rhapsody DR2 from the internal disk).
+// powermac-os2's shim polls until REQ for the next phase, so it has to end.
+#define MESH_CDB_DECODE_NS 500000.0
+
 // How long the driver asked us to wait for a target to answer.
 //
 // MR_SEL_TIMEOUT is programmed in units of 10 ms.  There is no public MESH
@@ -288,6 +297,7 @@ static void msg_session_reset(mesh_t *m) {
     scsi_msg_reset(&m->msg);
     m->msgin_taken = 0;
     m->ack_held = 0;
+    m->decode_until_ns = 0;
 }
 
 // A message-out sequence completed: parse what the initiator said.
@@ -365,6 +375,8 @@ static void pump_out(mesh_t *m) {
         uint8_t done = m->active;
         if (done == CMD_MSGOUT)
             m->msgout_pending = 0; // message sent: present the real phase
+        else if (done == CMD_COMMAND)
+            m->decode_until_ns = m->sched ? scheduler_time_ns(m->sched) + MESH_CDB_DECODE_NS : 0;
         finish_command(m);
         if (done == CMD_MSGOUT) {
             msgout_complete(m);
@@ -909,6 +921,10 @@ static uint8_t mesh_read_inner(mesh_t *m, uint32_t offset, bool peek) {
     case MR_SEQUENCE:
         return m->sequence;
     case MR_BUS_STATUS0: {
+        // The target stays in COMMAND, the last byte's ACK still up, while it
+        // decodes its CDB.
+        if (m->connected && m->decode_until_ns > 0 && scheduler_time_ns(m->sched) < m->decode_until_ns)
+            return (uint8_t)(0x02u | BS0_ACK | (m->bus0_atn ? BS0_ATN : 0));
         // REQ presents whenever a target is connected: the driver class
         // spin-waits on REQ between phases before dropping ATN.
         uint8_t v = phase_bits(m, peek);
@@ -970,8 +986,10 @@ void mesh_write(mesh_t *m, uint32_t offset, uint8_t value) {
             pump_out(m);
         break;
     case MR_SEQUENCE: {
-        // A new command releases the ACK held on a taken status byte.
+        // A new command releases the ACK held on a taken status byte, and
+        // does not wait for the target to decode its CDB.
         m->ack_held = 0;
+        m->decode_until_ns = 0;
         // A transfer command uses the current count; 0 arms the full
         // 65536 of the 16-bit down-counter.
         uint32_t count = m->remaining ? m->remaining : 65536u;

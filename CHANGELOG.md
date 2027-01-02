@@ -14,12 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Saving** — a full storage is said as such, and the save is tried again every 15 seconds, for a paused Mac too; deleting or renaming a disk names the saved Macs that need it; **Save to computer…** on an ejected floppy saves what the Mac wrote to it; **Export as raw image…** no longer cuts the end off a disk whose file was cut short.
-- **Importing** — archives inside archives are searched; encrypted disk images, QCOW2 files that cannot be read and zips with padding at the end are no longer called damaged.
+- **Importing** — archives inside archives are searched; encrypted disk images, QCOW2 files that cannot be read and zips with padding at the end are no longer called damaged. A `.dmg` with extra bytes at its end, and a `.gz` made of two parts or padded, are read.
 - **New Machine** — ROMs loaded while the browser refuses storage are offered; a disk cannot be moved while its image loads; a hard disk and a CD of the same file name no longer blank the menu; **Start up from** reads a replaced disk anew.
 - **Input** — quick mouse movements left and up in A/UX; Command-Option-P-R at the start in Faster; the same dead key twice in quick succession.
 - **Display and recording** — the 17" monitor on the Power Macintosh 8500 and 8600; recording over a Power Mac's start makes no 8 × 1 pixel file that stops the MP4 export.
+- **Rhapsody DR2 on the Power Macintosh 8500** — installs on and starts from a hard disk on **Internal fast SCSI**, where New Machine puts it.
+- **Lisa** — LisaDraw's "Getting Started" opens, instead of the Lisa stopping with error 40.
 - **Printing and sharing** — A4 and Legal in the ImageWriter's Page Setup print on one sheet each, the AppleTalk ImageWriter II prints in colour, and files added to the Shared folder keep their places in its window.
-- **Terminal and debugger** — `find role=…` shows its table; the hint underlines the argument in calls with parentheses; a breakpoint condition that fails says why; `machine.boot` from the Home screen shows the machine; Continue after a breakpoint in Max no longer stands still for seconds.
+- **Terminal and debugger** — `machine.input.mouse.move … "global"` draws the pointer at its new place on a Power Mac; `find role=…` shows its table; the hint underlines the argument in calls with parentheses; a breakpoint condition that fails says why; `machine.boot` from the Home screen shows the machine; Continue after a breakpoint in Max no longer stands still for seconds.
 - A private window no longer loses its stored files after ten minutes without use.
 
 ## [v0.11.0] — 2027-01-02

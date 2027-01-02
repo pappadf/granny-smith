@@ -248,16 +248,19 @@ instruction at all (`system_reset_cpu_runs_on`,
 **Double-fault latch, cleared in user mode only.** A bus error on an
 instruction fetch leaves `cpu->last_bus_error_pc` set, so a retry that faults
 again at the same PC can be recognised as a true double fault (see
-`exception_bus_error`). The latch must be cleared once the CPU has moved past
-that PC *in user mode* — otherwise a different process that later faults at
-the same virtual address (two execs of A/UX `/etc/init`, both with crt0 at
-`$148`) would be flagged as a double fault. It is deliberately not cleared
-in supervisor mode: the kernel instructions that run between the first fault
-and the RTE retry must not reset the tracking, or a user retry that faults
-again at the same PC would be missed. The test no longer sits in the
-per-instruction prologue: `m68k_bus_error_latch_settle` decides it where
-user mode can begin (each sprint's entry and `write_sr`), as the "decided
-where it can change" paragraph above describes.
+`exception_bus_error`). Only another fetch fault there counts: a data fault at
+that PC means the fetch came good and the instruction ran, so it is an
+ordinary bus error (the Lisa Office System loads a code segment, whose first
+instruction then probes the stack for more room). The latch must be cleared
+once the CPU has moved past that PC *in user mode* — otherwise a different
+process that later faults at the same virtual address (two execs of A/UX
+`/etc/init`, both with crt0 at `$148`) would be flagged as a double fault. It
+is deliberately not cleared in supervisor mode: the kernel instructions that
+run between the first fault and the RTE retry must not reset the tracking, or
+a user retry that faults again at the same PC would be missed. The test no
+longer sits in the per-instruction prologue: `m68k_bus_error_latch_settle`
+decides it where user mode can begin (each sprint's entry and `write_sr`), as
+the "decided where it can change" paragraph above describes.
 
 ### 3.3 Deferred bus errors: skip or retry
 

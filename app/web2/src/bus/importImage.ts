@@ -40,6 +40,7 @@ import { setActivityCancel, setActivityDetail } from '@/state/activity.svelte';
 import { formatSize } from '@/lib/format';
 import { sanitizeName } from '@/lib/fileName';
 import { scratchPath } from '@/lib/opfsPaths';
+import { opfs } from './opfs';
 import { storageReason } from '@/lib/storageFull';
 import { MEDIA_TYPES, LARGE_IMPORT_BYTES, validateUnstated, type MediaTypeId } from '@/lib/media';
 import { findMember } from '@/lib/mediaUrl';
@@ -499,6 +500,24 @@ async function settleUdif(part: string, name: string, origin?: string): Promise<
   return rechunked;
 }
 
+// How much of a file's end is searched for a UDIF's trailer.
+const TRAILER_SCAN = 64 * 1024;
+
+// Whether `tail`, a file's bytes from `at` to its end, holds a UDIF's trailer:
+// at the end, or before bytes something added, where its property list ends
+// (the core's rule, udif_find_trailer).
+export function hasUdifTrailer(tail: Uint8Array, at: number): boolean {
+  const v = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
+  for (let i = tail.length - 512; i >= 0; i--) {
+    if (v.getUint32(i) !== 0x6b6f6c79) continue; // 'koly'
+    if (i === tail.length - 512) return true;
+    if (v.getUint32(i + 4) !== 4 || v.getUint32(i + 8) !== 512) continue;
+    const length = Number(v.getBigUint64(i + 0xe0));
+    if (length && Number(v.getBigUint64(i + 0xd8)) + length === at + i) return true;
+  }
+  return false;
+}
+
 // Import one decoded stream (no container left) as a disk image.
 async function importDecoded(
   src: ImportSource,
@@ -569,8 +588,8 @@ async function importDecoded(
   // Blob's trailer is read directly; a stream's is known by its name.
   let isUdif = /\.(dmg|smi|udif)$/i.test(name);
   if (src.kind === 'blob' && src.blob.size >= 512) {
-    const tail = new Uint8Array(await src.blob.slice(src.blob.size - 512).arrayBuffer());
-    isUdif = String.fromCharCode(...tail.subarray(0, 4)) === 'koly';
+    const at = Math.max(0, src.blob.size - TRAILER_SCAN);
+    isUdif = hasUdifTrailer(new Uint8Array(await src.blob.slice(at).arrayBuffer()), at);
   }
   const part = scratchPath(`${base}.dmg.part`);
   try {
@@ -599,8 +618,8 @@ async function importDecoded(
     }
     if (isUdif) {
       await writeExact(part, pump, opts, cancelled);
-      const tail = await xferRead(part, Math.max(0, reader.read - 512), 512);
-      if (String.fromCharCode(...tail.subarray(0, 4)) !== 'koly') {
+      const at = Math.max(0, reader.read - TRAILER_SCAN);
+      if (!hasUdifTrailer(await xferRead(part, at, TRAILER_SCAN), at)) {
         // Not a UDIF after all: it is a raw image, now staged whole.  Store
         // it compressed from the staged copy.
         const dmg = `${part}.re`;
@@ -700,6 +719,37 @@ async function importMacArchive(
   }
 }
 
+// Import the gzip `blob` of a file called `name`, unpacked by the core from a
+// staged copy.
+async function importGzipByCore(
+  blob: Blob,
+  name: string,
+  opts: ImportOptions,
+  cancelled: () => boolean,
+  onReader: (w: WindowReader) => void,
+): Promise<ImportOutcome> {
+  const packed = scratchPath('import.gz');
+  const unpacked = scratchPath('import.unpacked');
+  try {
+    await writeToOpfs(packed, blob);
+    await unpackGzip(packed, unpacked);
+    const whole = await opfs.readFile(unpacked);
+    return await importDecoded({ kind: 'blob', blob: whole }, name, opts, cancelled, onReader);
+  } finally {
+    await rmPath(packed);
+    await rmPath(unpacked);
+  }
+}
+
+// Unpack the stored gzip at `packed` into `dest`, every member of it.
+export async function unpackGzip(packed: string, dest: string): Promise<void> {
+  const held = await gsEval('files.list', [packed]);
+  const inner = Array.isArray(held) ? (held[0] as { name?: unknown } | undefined)?.name : undefined;
+  const r =
+    typeof inner === 'string' ? await gsEval('files.cp', [`${packed}/${inner}`, dest]) : held;
+  if (r !== true) throw new Error(gsReason(r));
+}
+
 // Import `src` (named `name`) as a disk image, unpacking a zip or gzip
 // container on the way.  See the header.  Never throws: a failure is a toast
 // and { handled: true, path: null }.
@@ -735,17 +785,38 @@ export async function importImage(
     const kind = sniffContainer(peeked.head);
     if (kind === 'mac') return await importMacArchive(src, name, opts);
     if (kind === 'gzip') {
-      const stream = (src.kind === 'blob' ? src.blob.stream() : src.stream).pipeThrough(
-        decompressor('gzip'),
-      );
       const inner = name.replace(/\.gz$/i, '');
-      return await importDecoded(
-        { kind: 'stream', stream, total: null },
-        inner,
-        opts,
-        cancelled,
-        (w) => (live.reader = w),
-      );
+      const onReader = (w: WindowReader) => (live.reader = w);
+      const inflated = (src.kind === 'blob' ? src.blob.stream() : src.stream)
+        .pipeThrough(decompressor('gzip'))
+        .getReader();
+      let refused = false; // the inflate itself failed
+      const stream = new ReadableStream<Uint8Array>({
+        async pull(ctl) {
+          const { done, value } = await inflated.read().catch((e: unknown) => {
+            refused = true;
+            throw e;
+          });
+          if (done) ctl.close();
+          else ctl.enqueue(value);
+        },
+        cancel: (why) => inflated.cancel(why),
+      });
+      try {
+        return await importDecoded(
+          { kind: 'stream', stream, total: null },
+          inner,
+          opts,
+          cancelled,
+          onReader,
+        );
+      } catch (e) {
+        // The browser takes one member with nothing after it.  A file of
+        // several, or padded at its end, is unpacked by the core instead,
+        // which also finds the damaged ones.
+        if (!refused || cancel || src.kind !== 'blob') throw e;
+        return await importGzipByCore(src.blob, inner, opts, cancelled, onReader);
+      }
     }
     if (kind === 'zip') {
       const body = src.kind === 'blob' ? src.blob.stream() : src.stream;

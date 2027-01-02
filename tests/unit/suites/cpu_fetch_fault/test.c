@@ -311,7 +311,9 @@ static void timeout_resolve(void *owner, uint32_t page, decode_side_t *rd, decod
 
 // Run `words` in user mode on a fresh map with the timing-out device (the
 // harness map is reselected afterwards); the bus error must vector.
-static void run_user_timeout(cpu_t *cpu, int model, const uint16_t *words, int n, uint32_t usp) {
+// With `refetched`, the instruction is the retry of one whose fetch faulted:
+// no NOP runs first, and the retry latch still holds its address.
+static void run_user_timeout_at(cpu_t *cpu, int model, const uint16_t *words, int n, uint32_t usp, bool refetched) {
     memory_map_t *home = test_get_memory(test_get_active_context());
     memory_map_t *mem = memory_map_init(NULL, 24, 0x400000, 0x020000, MEMORY_BUS_ERR_NONE, NULL);
     ASSERT_TRUE(mem != NULL);
@@ -332,20 +334,40 @@ static void run_user_timeout(cpu_t *cpu, int model, const uint16_t *words, int n
     for (int i = 0; i < n; i++)
         store_be16(ram + 0x3F00 + 2 * i, words[i]);
     cpu->vbr = 0;
-    cpu->pc = 0x3EFE;
+    cpu->pc = refetched ? 0x3F00 : 0x3EFE;
     cpu->a[7] = STACK_TOP;
     cpu->supervisor = 1;
     cpu->usp = usp;
     cpu->halted = 0;
     cpu->last_bus_error_pc = 0;
     cpu_set_sr(cpu, 0x0000); // user mode: A7 <- USP
-    uint32_t two = 2;
-    cpu_run_sprint(cpu, &two); // NOP, then the faulting instruction
+    if (refetched)
+        cpu->last_bus_error_pc = 0x3F00;
+    uint32_t count = refetched ? 1 : 2;
+    cpu_run_sprint(cpu, &count); // NOP, then the faulting instruction
     run_one(cpu); // let the deferred bus error vector
     ASSERT_TRUE(cpu->pc >= HANDLER_ADDR && cpu->pc <= HANDLER_ADDR + 4);
     ASSERT_TRUE(cpu->halted == 0);
     memory_map_select(home);
     memory_map_delete(mem);
+}
+
+static void run_user_timeout(cpu_t *cpu, int model, const uint16_t *words, int n, uint32_t usp) {
+    run_user_timeout_at(cpu, model, words, n, usp, false);
+}
+
+TEST(data_fault_after_a_retried_fetch_is_no_double_fault) {
+    // TST.W -4(A7), whose own fetch had faulted: the handler mapped the code
+    // in, and now the operand faults.  The Lisa Office System starts a routine
+    // in a segment it has just loaded with such a probe of the stack; the CPU
+    // must take the second bus error, not halt.
+    cpu_t *cpu = test_get_cpu(test_get_active_context());
+    const int models[] = {CPU_MODEL_68000, CPU_MODEL_68030};
+    for (int i = 0; i < 2; i++) {
+        const uint16_t code[] = {0x4A6F, 0xFFFC};
+        run_user_timeout_at(cpu, models[i], code, 2, TIMEOUT_LO + 8, true);
+        ASSERT_EQ_INT((int)cpu->usp, (int)(TIMEOUT_LO + 8));
+    }
 }
 
 TEST(link_w_push_timeout_leaves_an_and_sp) {
@@ -708,6 +730,7 @@ int main(void) {
     RUN(clr_l_d16_valid_ext_word_still_writes);
     RUN(link_push_fault_leaves_an_and_sp);
     RUN(unlk_pop_fault_leaves_an_and_sp);
+    RUN(data_fault_after_a_retried_fetch_is_no_double_fault);
     RUN(link_w_push_timeout_leaves_an_and_sp);
     RUN(link_l_push_timeout_leaves_an_and_sp);
     RUN(unlk_pop_timeout_leaves_an_and_sp);
