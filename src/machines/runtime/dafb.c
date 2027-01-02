@@ -915,10 +915,6 @@ void dafb_set_monitor(dafb_t *dafb, const char *id) {
     }
 }
 
-uint8_t dafb_monitor(const dafb_t *dafb) {
-    return dafb ? dafb->monitor : 0x6u;
-}
-
 static void dafb_set_monitor_sense(dafb_t *dafb, uint8_t code) {
     dafb->monitor = code;
     if (code >= DAFB_SENSE_INDEXED_VGA && code < DAFB_SENSE_INDEXED_MAX) {

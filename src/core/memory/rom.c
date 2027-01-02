@@ -14,6 +14,7 @@
 
 #include "rom.h"
 #include "codec.h"
+#include "common.h"
 #include "description.h"
 #include "gs_assert.h"
 #include "host_file.h" // file_write_atomic
@@ -634,7 +635,7 @@ static const class_desc_t rom_class = {
     .name = "rom",
     .doc = "The machine ROM: identity and integrity",
     .members = rom_members,
-    .n_members = sizeof(rom_members) / sizeof(rom_members[0]),
+    .n_members = GS_ARRAY_LEN(rom_members),
 };
 
 // ============================================================================
@@ -696,7 +697,7 @@ bool system_path_holds_rom(const char *path) {
     size_t n = strlen(path);
     while (n > 1 && path[n - 1] == '/')
         n--; // a folder named with a trailing slash holds what it holds without one
-    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(keys); i++) {
         const value_t *v = value_map_get(rom, keys[i]);
         char abs[VFS_PATH_MAX];
         if (!v || v->kind != VK_STRING || !v->s || !v->s[0] || vfs_normalise_path(v->s, abs, sizeof abs) < 0)

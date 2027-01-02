@@ -9,6 +9,7 @@
 
 #include "mcu.h"
 #include "appletalk.h"
+#include "common.h"
 #include "mac_io_rows.h"
 #include "regfile.h"
 
@@ -93,7 +94,7 @@ static void mcu_bank_layout(mcu_board_state_t *st) {
 
     while (left > 0 && st->bank_count < max_banks) {
         uint32_t take = 0;
-        for (size_t i = 0; i < sizeof(simm_bank) / sizeof(simm_bank[0]); i++)
+        for (size_t i = 0; i < GS_ARRAY_LEN(simm_bank); i++)
             if (simm_bank[i] <= left) {
                 take = simm_bank[i];
                 break;

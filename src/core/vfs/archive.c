@@ -10,6 +10,7 @@
 // so the object surface is `files.archive` and no message names peeler.
 
 #include "archive.h"
+#include "common.h"
 #include "out.h"
 
 #include "io/io_leaf.h"
@@ -509,7 +510,7 @@ static const member_t archive_members[] = {
 static const class_desc_t archive_class = {
     .name = "archive",
     .members = archive_members,
-    .n_members = sizeof(archive_members) / sizeof(archive_members[0]),
+    .n_members = GS_ARRAY_LEN(archive_members),
     .doc = "Archive formats (StuffIt, Compact Pro, Zip, tar, BinHex, MacBinary, gzip): extract and import",
 };
 

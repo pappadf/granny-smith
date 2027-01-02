@@ -191,14 +191,8 @@ const struct cpu_debug_if *system_cpu_debug_if(void);
 config_t *system_config(void);
 // The machine that exists, the one being built included, without the
 // assertion: for observers that may run during a build (a log line's PC
-// decoration, the debugger's watches) and the build engine itself
-// (machine_build_config).  NULL before setup.
+// decoration, the debugger's watches).  NULL before setup.
 config_t *system_running(void);
-// How many times the board's /RESET net has been asserted
-// (system_reset_devices: the guest's RESET instruction, machine.reset,
-// machine.restart): an observer that samples now and then sees from a
-// change that the machine went back through its boot code in between.
-uint32_t system_reset_count(void);
 
 // Forward declaration; full definition in peripherals/display.h.
 struct display;

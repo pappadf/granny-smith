@@ -77,7 +77,7 @@ An earlier proposal used `double` as the internal register type. This was reject
 | `0x0001`–`0x7FFE` | bit 63=1 | Normal number |
 | `0x0001`–`0x7FFE` | bit 63=0 | Unnormalized number (accepted, normalized before use; mantissa 0 is a zero) |
 
-Predicate helpers (`fp80_is_zero`, `fp80_is_inf`, `fp80_is_nan`, `fp80_is_snan`, `fp80_is_denormal`, `fp80_is_negative`) classify values by inspecting the exponent and mantissa fields.
+Predicate helpers (`fp80_is_zero`, `fp80_is_inf`, `fp80_is_nan`, `fp80_is_snan`, `fp80_is_denormal`) classify values by inspecting the exponent and mantissa fields.
 
 ### 2.3 Internal Calculation Format: `fpu_unpacked_t`
 

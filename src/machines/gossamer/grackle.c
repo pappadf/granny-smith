@@ -43,6 +43,7 @@
 //     (§9); once the guest enables either, an unclaimed PCI access takes
 //     the machine check the fault path delivers.
 
+#include "common.h"
 #include "gossamer.h"
 
 #include "checkpoint.h"
@@ -358,18 +359,9 @@ static void addr_write8(void *ctx, uint32_t offset, uint8_t value) {
     le_lane8_set(&g->cfg_addr, offset, value);
 }
 
-static uint16_t addr_read16(void *ctx, uint32_t offset) {
-    return (uint16_t)((addr_read8(ctx, offset) << 8) | addr_read8(ctx, offset + 1));
-}
-
 static uint32_t addr_read32(void *ctx, uint32_t offset) {
     (void)offset;
     return GOS_LE32(((gos_grackle_t *)ctx)->cfg_addr); // the stwbrx/lwbrx view
-}
-
-static void addr_write16(void *ctx, uint32_t offset, uint16_t value) {
-    addr_write8(ctx, offset, (uint8_t)(value >> 8));
-    addr_write8(ctx, offset + 1, (uint8_t)value);
 }
 
 static void addr_write32(void *ctx, uint32_t offset, uint32_t value) {
@@ -382,10 +374,6 @@ static void addr_write32(void *ctx, uint32_t offset, uint32_t value) {
 // CONFIG_DATA: byte n of the port is configuration byte (reg + n).
 static uint8_t cdata_read8(void *ctx, uint32_t offset) {
     return data_read8(ctx, offset);
-}
-
-static uint16_t cdata_read16(void *ctx, uint32_t offset) {
-    return (uint16_t)((cdata_read8(ctx, offset) << 8) | cdata_read8(ctx, offset + 1));
 }
 
 // An aligned longword is one decode and one configuration cycle: the four
@@ -407,11 +395,6 @@ static uint32_t cdata_read32(void *ctx, uint32_t offset) {
 
 static void cdata_write8(void *ctx, uint32_t offset, uint8_t value) {
     data_write8(ctx, offset, value);
-}
-
-static void cdata_write16(void *ctx, uint32_t offset, uint16_t value) {
-    cdata_write8(ctx, offset, (uint8_t)(value >> 8));
-    cdata_write8(ctx, offset + 1, (uint8_t)value);
 }
 
 // An aligned longword decodes once; the bus takes its four bytes in order.
@@ -476,6 +459,7 @@ static bool grackle_abort_faults(void *ctx, bool write) {
 // Wiring
 // ============================================================
 
+// Fills `mi`; a NULL halfword handler composes from the byte lanes (memory.h).
 static void iface_set(memory_interface_t *mi, uint8_t (*r8)(void *, uint32_t), uint16_t (*r16)(void *, uint32_t),
                       uint32_t (*r32)(void *, uint32_t), void (*w8)(void *, uint32_t, uint8_t),
                       void (*w16)(void *, uint32_t, uint16_t), void (*w32)(void *, uint32_t, uint32_t)) {
@@ -494,8 +478,8 @@ static void grackle_init(gos_grackle_t *g, config_t *cfg, gos_dimm_t *const *dim
 
     // The configuration ports: every word of each range aliases the port
     // (the decode ignores the low address bits beyond the byte lane).
-    iface_set(&g->cfg_addr_if, addr_read8, addr_read16, addr_read32, addr_write8, addr_write16, addr_write32);
-    iface_set(&g->cfg_data_if, cdata_read8, cdata_read16, cdata_read32, cdata_write8, cdata_write16, cdata_write32);
+    iface_set(&g->cfg_addr_if, addr_read8, NULL, addr_read32, addr_write8, NULL, addr_write32);
+    iface_set(&g->cfg_data_if, cdata_read8, NULL, cdata_read32, cdata_write8, NULL, cdata_write32);
     iface_set(&g->intack_if, ia_read8, ia_read16, ia_read32, ia_write8, ia_write16, ia_write32);
     memory_map_add(cfg->memory_map, GOS_CFG_ADDR_BASE, GOS_CFG_ADDR_SIZE, "Grackle CONFIG_ADDR", &g->cfg_addr_if, g);
     memory_map_add(cfg->memory_map, GOS_CFG_DATA_BASE, GOS_CFG_DATA_SIZE, "Grackle CONFIG_DATA", &g->cfg_data_if, g);
@@ -676,5 +660,5 @@ const class_desc_t gos_grackle_class = {
     .life = &grk_life,
     .name = "mpc106",
     .members = grk_members,
-    .n_members = sizeof(grk_members) / sizeof(grk_members[0]),
+    .n_members = GS_ARRAY_LEN(grk_members),
 };

@@ -11,6 +11,7 @@
 
 #include "mmu040.h"
 
+#include "common.h"
 #include "debug_mmu.h"
 #include "log.h"
 #include "memory.h"
@@ -657,5 +658,5 @@ const class_desc_t mmu040_class = {
     .name = "mmu040",
     .doc = "The 68040 MMU: translation registers; translate, walk, map, descriptor and peek",
     .members = mmu040_members,
-    .n_members = sizeof(mmu040_members) / sizeof(mmu040_members[0]),
+    .n_members = GS_ARRAY_LEN(mmu040_members),
 };

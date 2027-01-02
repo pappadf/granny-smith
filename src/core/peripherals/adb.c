@@ -1242,7 +1242,3 @@ void adb_detach_bus(adb_t *adb) {
     if (adb && adb->bus_object)
         object_detach(adb->bus_object);
 }
-
-struct object *adb_bus_object(adb_t *adb) {
-    return adb ? adb->bus_object : NULL;
-}

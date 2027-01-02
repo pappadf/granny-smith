@@ -2455,7 +2455,7 @@ static void mapping_resolve(void *owner, uint32_t page, decode_side_t *rd, decod
 // it covers (memory.h), resolved to the device whenever they are asked
 void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char *name, const memory_interface_t *iface,
                     void *device) {
-    // Kept for memory_map_print and as the claim's owner
+    // Kept as the claim's owner
     mapping_t *map = (mapping_t *)calloc(1, sizeof(mapping_t));
     GS_ASSERTF(map != NULL, "memory_map_add: out of memory allocating mapping for '%s'", name ? name : "?");
 
@@ -2471,7 +2471,7 @@ void memory_map_add(memory_map_t *mem, uint32_t addr, uint32_t size, const char 
 
     // Registration mistakes that would otherwise be silent.  All are
     // init-only, so the cost is nil, and each one produces a mapping that LOOKS registered
-    // -- it is in the linked list above and memory_map_print shows it --
+    // -- it is in the linked list above --
     // while claiming the wrong pages or none at all.
     //
     // 1. WRAP.  The last page is computed from `addr + size - 1` masked to
@@ -2891,17 +2891,6 @@ void memory_map_checkpoint(memory_map_t *restrict mem, checkpoint_t *checkpoint)
 // ============================================================================
 // Operations
 // ============================================================================
-
-// Print the current memory map to stdout
-void memory_map_print(memory_map_t *restrict mem) {
-    mapping_t *map = mem->map;
-
-    while (map != NULL) {
-
-        out_printf("0x%08x - 0x%08x: %s\n", map->addr, map->addr + map->size - 1, map->name);
-        map = map->next;
-    }
-}
 
 // === The decode dump ==========================================================
 //

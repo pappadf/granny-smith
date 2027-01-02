@@ -27,6 +27,7 @@
 // Anything that is true of the WIRE or of a TARGET belongs here.  Anything
 // that is true of one chip's register file belongs with that chip.
 
+#include "common.h"
 #include "scsi.h"
 
 #include "gs_assert.h"
@@ -113,7 +114,7 @@ __attribute__((constructor)) static void scsi_op_names_init(void) {
         snprintf(s_op_hex[i], sizeof s_op_hex[i], "op_%02X", i);
         s_op_names[i] = s_op_hex[i];
     }
-    for (size_t i = 0; i < sizeof named / sizeof named[0]; i++)
+    for (size_t i = 0; i < GS_ARRAY_LEN(named); i++)
         s_op_names[named[i].op] = named[i].name;
     s_op_names[256] = NULL;
 }
@@ -315,8 +316,7 @@ void scsi_phase_free(scsi_t *scsi) {
     } while (0)
 
 const char *scsi_phase_name(int p) {
-    return (p >= 0 && p < (int)(sizeof(SCSI_PHASE_NAMES) / sizeof(SCSI_PHASE_NAMES[0])) - 1) ? SCSI_PHASE_NAMES[p]
-                                                                                             : "?";
+    return (p >= 0 && p < (int)GS_ARRAY_LEN(SCSI_PHASE_NAMES) - 1) ? SCSI_PHASE_NAMES[p] : "?";
 }
 
 // Transition SCSI bus to arbitration phase

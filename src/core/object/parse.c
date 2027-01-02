@@ -5,6 +5,7 @@
 // Unified literal parser. See parse.h for the grammar.
 
 #include "parse.h"
+#include "common.h"
 #include "vbuf.h"
 
 #include <ctype.h>
@@ -559,7 +560,7 @@ static const struct {
     {"not",      "not <a>",                                                                         KW_RESERVED               },
 };
 
-#define N_KEYWORDS (sizeof(KEYWORDS) / sizeof(KEYWORDS[0]))
+#define N_KEYWORDS GS_ARRAY_LEN(KEYWORDS)
 
 size_t object_keyword_count(void) {
     return N_KEYWORDS;

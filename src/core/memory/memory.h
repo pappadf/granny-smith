@@ -505,8 +505,6 @@ void memory_signal_bus_error(uint32_t addr, bool write);
 // is a BUS property, so it applies with the MMU on or off -- see memory.c.
 bool memory_addr_faults_when_unmapped(uint32_t addr);
 
-void memory_map_print(memory_map_t *mem);
-
 // Write what every physical page of `mem` (the selected map) decodes to, as
 // comparable text: runs of pages named by what backs them (RAM, ROM, other
 // host buffers and devices by the order they are first met), never by host
@@ -764,12 +762,6 @@ bool memory_debug_write_uint32(uint32_t addr, uint32_t value);
 // is unchanged — no comparisons or branches added — so this feature has zero
 // cost when no memory logpoints are set.
 
-// The rule above for every writer of a direct (identity) fast-path entry:
-// called after the writer fills page `p`, it puts the page's SoA entries
-// back to 0 when a memory logpoint watches it -- logically or, the fill
-// being an identity one, physically -- so the hook keeps firing after a
-// machine re-maps the page (ROM overlay, reset, a memory controller's bank
-// set-up).  Two loads when nothing is armed.
 // Zero the four fast-path entries of page `p` (each table that exists).
 static inline void memory_soa_clear_page(uint32_t p) {
     if (g_supervisor_read)
@@ -780,13 +772,6 @@ static inline void memory_soa_clear_page(uint32_t p) {
         g_user_read[p] = 0;
     if (g_user_write)
         g_user_write[p] = 0;
-}
-
-static inline void memory_logpoint_guard_page(uint32_t p) {
-    if (!((g_mem_active.logpoint_page_count && g_mem_active.logpoint_page_count[p]) ||
-          (g_mem_active.logpoint_phys_page_count && g_mem_active.logpoint_phys_page_count[p])))
-        return;
-    memory_soa_clear_page(p);
 }
 
 // Hook invoked by the slow path on logpoint pages.  is_write=true on writes.
@@ -932,13 +917,6 @@ int memory_code_region_register(uint8_t *base, uintptr_t size);
 // Called with the host range a guest store or a host-side writer is about to
 // change, when the page carries MEM_CODE_FB.  NULL = no display tracks pages.
 extern void (*g_mem_fb_written_hook)(const uint8_t *host, uint32_t len);
-
-// True when `owner` holds the mark of the host page holding `host`.
-static inline bool memory_code_page_marked(const uint8_t *host, uint8_t owner) {
-    uint32_t page;
-    int r = memory_code_region_of(host, &page);
-    return r >= 0 && (g_mem_code_regions[r].marks[page] & owner) != 0;
-}
 
 // Mark the host page as a code page for `owner`: sets the owner's bit and,
 // on the page's first mark, zeroes every write SoA entry (supervisor and

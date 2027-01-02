@@ -54,6 +54,7 @@
 #include "memory.h"
 #include "object.h"
 #include "object_order.h"
+#include "platform_clock.h" // host_time_ms
 #include "predecode.h"
 #include "scheduler.h"
 #include "value.h"
@@ -100,15 +101,7 @@ uint32_t g_trace; // jit.trace: print every entry and exit (debugging)
 // unit suite (tests/unit/suites/ppc_jit) can emit and validate modules
 // natively; nothing ever runs them there -- the host bindings in part 3
 // report an engine that runs no generated code, and jit.enabled stays 0.
-#include <time.h>
 #define EMSCRIPTEN_KEEPALIVE
-// The host clock in milliseconds (the translation governor's and the
-// profile's time base)
-static double emscripten_get_now(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
-}
 #endif
 
 #include "log.h"
@@ -4100,19 +4093,19 @@ static uint32_t install_fn(uint32_t token, uint32_t msr) {
             return 0; // (out of memory for the free list)
     }
     uint32_t slot = s_free_slots[--s_nfree];
-    double t0 = emscripten_get_now();
+    double t0 = host_time_ms();
     uint32_t fn = token ? jit_install_async(token, slot) : jit_instantiate(s_buf, s_len, slot);
     if (!fn) {
         s_free_slots[s_nfree++] = slot;
         install_failed();
         return 0;
     }
-    double t1 = emscripten_get_now();
+    double t1 = host_time_ms();
     static ppc_t scratch;
     scratch.msr = msr;
     ((jit_fn_t)(uintptr_t)fn)(&scratch, 0, 0, 0);
     if (g_trace == 7)
-        printf("jit: install split ms: instantiate %.1f first call %.1f (%s)\n", t1 - t0, emscripten_get_now() - t1,
+        printf("jit: install split ms: instantiate %.1f first call %.1f (%s)\n", t1 - t0, host_time_ms() - t1,
                token ? "async" : "sync");
     return fn;
 }
@@ -4156,7 +4149,7 @@ void ppc_jit_ready(uint32_t token) {
         return;
     }
     crumb_phase_t outer = crumb_enter(CRUMB_JIT_INSTALL);
-    double t0 = emscripten_get_now();
+    double t0 = host_time_ms();
     ch->pending = 0;
     ch->fn = install_fn(token, s_pending[i].msr);
     if (!ch->fn) { // refused: translated again at the region's next compile
@@ -4167,7 +4160,7 @@ void ppc_jit_ready(uint32_t token) {
         ch->fn_dead = ch->fn;
         ch->fn = 0;
     }
-    g_st.compile_ms += emscripten_get_now() - t0;
+    g_st.compile_ms += host_time_ms() - t0;
     g_st.async_landed++;
     memset(g_ppc_jit_skip, 0, sizeof g_ppc_jit_skip); // its entries are open now
     crumb_leave(outer);
@@ -4214,7 +4207,7 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
         }
     }
     static const pd_entry_t *ran[JIT_REGION_PAGES]; // per unit page: the predecoded entries, or NULL
-    double t0 = emscripten_get_now();
+    double t0 = host_time_ms();
     uint32_t lbase = R->key & ~(uint32_t)((1u << JIT_REGION_SHIFT) - 1);
     U.pr = (R->key & 1u) != 0; // (jit_translatable() asks, during reachability)
     U.is601 = !ppc_is_604(p);
@@ -4295,7 +4288,7 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
         slot_page[n] = k;
         n++;
     }
-    double tp = emscripten_get_now();
+    double tp = host_time_ms();
     s_prof[0] += tp - t0;
     // Reachability from the entry points over the direct control flow:
     // every entry point, branch target and fall-through leads a block
@@ -4363,9 +4356,9 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
     }
 #undef PUSH
     if (g_trace == 7)
-        printf("jit: reach %.1f ms, %llu pushes, %llu steps, n=%u\n", emscripten_get_now() - tp,
+        printf("jit: reach %.1f ms, %llu pushes, %llu steps, n=%u\n", host_time_ms() - tp,
                (unsigned long long)dbg_pushes, (unsigned long long)dbg_steps, n);
-    s_prof[1] += emscripten_get_now() - tp, tp = emscripten_get_now();
+    s_prof[1] += host_time_ms() - tp, tp = host_time_ms();
     // Chunks: a reached word keeps its chunk from one translation to the
     // next, so code that did not change keeps its function; code reached
     // for the first time goes into new chunks, whole blocks in address
@@ -4469,7 +4462,7 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
         if (used[ci] || (ci < R->nchunks && (R->chunk[ci].fn || R->chunk[ci].fn_dead)) || R->chunk[ci].pending)
             nchunks = ci + 1;
     R->nchunks = nchunks;
-    s_prof[2] += emscripten_get_now() - tp, tp = emscripten_get_now();
+    s_prof[2] += host_time_ms() - tp, tp = host_time_ms();
     // What each chunk translates, in one pass: its words, leaders and
     // mappings (a word reached for the first time is never one its blocks
     // ran into: they reached every word they cover), and its pages
@@ -4613,9 +4606,9 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
         U.guarded = ch->guarded;
         U.R = R;
         U.ci = ci;
-        s_prof[3] += emscripten_get_now() - tp, tp = emscripten_get_now();
+        s_prof[3] += host_time_ms() - tp, tp = host_time_ms();
         uint32_t nb = translate();
-        s_prof[4] += emscripten_get_now() - tp, tp = emscripten_get_now();
+        s_prof[4] += host_time_ms() - tp, tp = host_time_ms();
         for (uint32_t u = 0; u < n; u++) {
             if (!pages[u].map)
                 continue;
@@ -4652,7 +4645,7 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
                 fclose(f);
             }
         }
-        s_prof[3] += emscripten_get_now() - tp, tp = emscripten_get_now();
+        s_prof[3] += host_time_ms() - tp, tp = host_time_ms();
         if (g_async) {
             ch->pending = ++s_token ? s_token : ++s_token;
             pending_add(ch->pending, R, ci, p->msr);
@@ -4662,7 +4655,7 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
         } else {
             ch->fn = install_fn(0, p->msr);
         }
-        s_prof[5] += emscripten_get_now() - tp, tp = emscripten_get_now();
+        s_prof[5] += host_time_ms() - tp, tp = host_time_ms();
         g_st.functions++;
         g_st.bytes += s_len;
         for (uint32_t u = 0; u < n; u++) {
@@ -4673,7 +4666,7 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
             ch->refs[k].host_adjust = R->slot[k]->host_adjust;
         }
     }
-    s_prof[3] += emscripten_get_now() - tp;
+    s_prof[3] += host_time_ms() - tp;
     if (g_trace == 6)
         printf("jit:   -> %u chunks regenerated (%u new), %llu bytes\n", s_regen, s_regen_new,
                (unsigned long long)(g_st.bytes - bytes0));
@@ -4682,7 +4675,7 @@ static void compile_region(jit_region_t *R, ppc_t *p) {
         printf("jit: compile split ms: prep %.0f reach %.0f assign %.0f chunks %.0f translate %.0f instantiate %.0f "
                "(n=%u)\n",
                s_prof[0], s_prof[1], s_prof[2], s_prof[3], s_prof[4], s_prof[5], n);
-    g_st.compile_ms += emscripten_get_now() - t0;
+    g_st.compile_ms += host_time_ms() - t0;
 }
 
 // Make (or remake) the region page k a member under the current mapping
@@ -4859,7 +4852,7 @@ bool ppc_jit_enter(ppc_t *p, uint32_t *instructions, uint64_t *folds_left, int *
         // The governor: translating may take at most jit.budget percent of
         // the time since translation began (plus a start allowance), so
         // code that keeps changing (a boot) cannot cost more than that
-        double now = emscripten_get_now();
+        double now = host_time_ms();
         if (!s_t_start)
             s_t_start = now;
         if (g_budget_pct < 100 && g_st.compile_ms > JIT_BUDGET_START_MS + (now - s_t_start) * g_budget_pct / 100.0) {

@@ -734,10 +734,10 @@ static void iifx_children(const void *params, struct object_emit *e) {
     // PA5 and PA2 tied low; its timers from the CPU clock exactly (the integer
     // divisor rounds, and on this family that is not negligible: 40 MHz
     // lands 0.12% fast)
-    m68k_board_core_children_vias(e, p, &iifx_board_desc, M68K_CORE_NO_IRQ_ROUTER,
-                                  &(m68k_core_vias_t){
-                                      .via1_strap_low = {0x24, 0},
-                                        .exact_clock = true
+    m68k_board_core_children(e, p, &iifx_board_desc, M68K_CORE_NO_IRQ_ROUTER,
+                             &(m68k_core_vias_t){
+                                 .via1_strap_low = {0x24, 0},
+                                   .exact_clock = true
     });
     object_emit_child(e, "board", &iifx_board_class, NULL);
     // A board chip: machine.board.oss

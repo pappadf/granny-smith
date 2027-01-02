@@ -474,10 +474,10 @@ static void v8_children(const void *params, struct object_emit *e) {
     // The machine-ID strap on VIA1 PA6/PA4/PA2/PA1 (a pin the strap holds
     // low is tied low; the others idle high), and VIA1's timers from the CPU
     // clock exactly
-    m68k_board_core_children_vias(e, p, &ops->desc, 0,
-                                  &(m68k_core_vias_t){
-                                      .via1_strap_low = {(uint8_t)(~b->id_strap & 0x56u), 0},
-                                        .exact_clock = true
+    m68k_board_core_children(e, p, &ops->desc, 0,
+                             &(m68k_core_vias_t){
+                                 .via1_strap_low = {(uint8_t)(~b->id_strap & 0x56u), 0},
+                                   .exact_clock = true
     });
     object_emit_child(e, "board", &v8_board_class, &(v8_board_params_t){.board = b});
     // ADB, the Combo's 5380, the sound block (an ASC subset), SWIM and the

@@ -10,6 +10,7 @@
 
 #include "card_slots.h"
 #include "codec_png.h"
+#include "common.h"
 #include "display.h"
 #include "host_file.h"
 #include "log.h"
@@ -127,7 +128,7 @@ static const member_t fb_members[] = {
 const class_desc_t display_fb_class = {.name = "framebuffer",
                                        .doc = "The framebuffer: base, geometry, depth and pixel format",
                                        .members = fb_members,
-                                       .n_members = sizeof(fb_members) / sizeof(fb_members[0])};
+                                       .n_members = GS_ARRAY_LEN(fb_members)};
 
 // The `video` wrapper reads the same descriptor, so `machine.video.width` and
 // `machine.video.framebuffer.width` both work -- a card's geometry is
@@ -136,7 +137,7 @@ const class_desc_t display_fb_class = {.name = "framebuffer",
 static const class_desc_t display_video_class = {.name = "video",
                                                  .doc = "The built-in video output: geometry and framebuffer",
                                                  .members = fb_members,
-                                                 .n_members = sizeof(fb_members) / sizeof(fb_members[0])};
+                                                 .n_members = GS_ARRAY_LEN(fb_members)};
 
 struct object *display_attach_framebuffer(struct object *parent, display_fb_node_t *node) {
     if (!parent || !node)
@@ -922,7 +923,7 @@ static const member_t screen_members[] = {
 static const class_desc_t screen_class = {
     .name = "screen",
     .members = screen_members,
-    .n_members = sizeof(screen_members) / sizeof(screen_members[0]),
+    .n_members = GS_ARRAY_LEN(screen_members),
     .doc = "The machine's display",
 };
 

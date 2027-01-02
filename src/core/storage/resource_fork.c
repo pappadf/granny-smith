@@ -405,7 +405,7 @@ int rfork_info_format(const char *name, uint8_t attrs, size_t size, char *out, s
         RFORK_ATTR_SYSHEAP, RFORK_ATTR_PURGEABLE, RFORK_ATTR_LOCKED,     RFORK_ATTR_PROTECTED,
         RFORK_ATTR_PRELOAD, RFORK_ATTR_CHANGED,   RFORK_ATTR_COMPRESSED,
     };
-    for (size_t i = 0; i < sizeof(bits) / sizeof(bits[0]); i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(bits); i++) {
         if (attrs & bits[i]) {
             const char *nm = attr_name(bits[i]);
             int w = snprintf(out + o, cap - o, "%s\"%s\"", first ? "" : ",", nm);

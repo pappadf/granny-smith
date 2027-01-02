@@ -23,6 +23,7 @@
 // child `atapi` (`machine.board.grackle.heathrow.ata.atapi.bus`), SCSI id = cell * 2 + device: a disc
 // attached there appears on the ATA channel.
 
+#include "common.h"
 #include "gossamer.h"
 
 #include "ata.h"
@@ -586,7 +587,7 @@ static const class_desc_t ata_device_class = {
     .name = "ata_device",
     .role = "ata_device",
     .members = ata_device_members,
-    .n_members = sizeof(ata_device_members) / sizeof(ata_device_members[0]),
+    .n_members = GS_ARRAY_LEN(ata_device_members),
 };
 
 // Device d of one channel: unit U = cell * 2 + d -- a bay the description
@@ -793,5 +794,5 @@ const class_desc_t gos_ata_class = {
     .name = "ata",
     .role = "ata_controller",
     .members = ata_members,
-    .n_members = sizeof(ata_members) / sizeof(ata_members[0]),
+    .n_members = GS_ARRAY_LEN(ata_members),
 };

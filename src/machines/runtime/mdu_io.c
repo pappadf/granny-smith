@@ -19,9 +19,6 @@
 #include "scsi.h"
 #include "via.h"
 
-// The MDU $50Fxxxxx island uses an 18-bit ($40000) mirror.
-#define MDU_IO_MIRROR MAC_IO_MIRROR
-
 // The Bt450 VDAC ($24000) is fronted by direct accessors on the built-in RBV
 // video card, not a memory_interface_t — wrap them so the generic engine can
 // route to it like any other device (the engine only ever calls read/write

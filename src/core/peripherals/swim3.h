@@ -186,8 +186,7 @@ void swim3_raise(swim3_t *sw, uint8_t bits);
 
 // Mode-register edges: GO or GoStep just became set / cleared.
 void swim3_engine_update(swim3_t *sw);
-// Media facts the register file asks the engine for.
-bool swim3_media_is_hd(swim3_t *sw);
+// Media fact the register file asks the engine for.
 int swim3_index_pulse(swim3_t *sw);
 
 #endif // GS_CORE_PERIPHERALS_SWIM3_H

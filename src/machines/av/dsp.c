@@ -28,6 +28,7 @@
 //     itself.
 
 #include "dsp.h"
+#include "common.h"
 #include "out.h"
 
 #include "av.h"
@@ -593,7 +594,7 @@ const class_desc_t av_dsp_class = {
     .name = "dsp3210",
     .doc = "The AT&T DSP3210 on the AV Macs: registers, step, disassembly",
     .members = av_dsp_members,
-    .n_members = sizeof(av_dsp_members) / sizeof(av_dsp_members[0]),
+    .n_members = GS_ARRAY_LEN(av_dsp_members),
 };
 
 // The checkpointed plain-data prefix, up to the first host pointer

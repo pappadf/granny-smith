@@ -757,7 +757,7 @@ build reads it, a run-time attach or eject edits it, a checkpoint writes it
 - `construct(self, params, cfg)` makes the object's state once its children
   exist and returns it (NULL fails the build; `machine_build_fail` says
   why).  It calls no other device; the machine's infrastructure (memory map,
-  scheduler, CPU) is reached through `cfg` (`machine_build_config()`).  A
+  scheduler, CPU) is reached through `cfg`.  A
   device's constructor claims the node the engine made: the construct
   passes its `self` down to the device's init function, which hands it to
   `object_claim(node, …)` (nothing global says which node a running

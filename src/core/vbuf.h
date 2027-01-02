@@ -46,8 +46,8 @@ void vbuf_free(vbuf_t *b);
 // check `oom` first.
 char *vbuf_take(vbuf_t *b);
 
-// Appends one character; inline because the expression interpolator and
-// the parsers push a character at a time.
+// Appends one character; inline because the value formatter pushes
+// its punctuation a character at a time.
 static inline void vbuf_putc(vbuf_t *b, char c) {
     if (!b->oom && b->len + 2 <= b->cap) {
         b->p[b->len++] = c;

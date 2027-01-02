@@ -7,6 +7,7 @@
 #include "sound_surface.h"
 
 #include "audio_out.h"
+#include "common.h"
 #include "machine_profile.h" // machine_object()
 #include "object.h"
 #include "object_order.h"
@@ -174,7 +175,7 @@ static const event_decl_t davbus_sound_events[] = {
         .name = class_name,                                                                                            \
         .role = "sound",                                                                                               \
         .members = sound_members,                                                                                      \
-        .n_members = sizeof sound_members / sizeof sound_members[0],                                                   \
+        .n_members = GS_ARRAY_LEN(sound_members),                                                                      \
         .doc = class_doc,                                                                                              \
     }
 SOUND_CLASS(sound_surface_class, "sound", NULL, "Sound output and capture");
@@ -191,7 +192,7 @@ static const class_desc_t *const sound_classes[] = {&sound_surface_class, &pwm_s
                                                     &psc_sound_class,     &amic_sound_class, &davbus_sound_class};
 
 const class_desc_t *sound_class_named(const char *class_name) {
-    for (size_t i = 0; class_name && i < sizeof sound_classes / sizeof sound_classes[0]; i++)
+    for (size_t i = 0; class_name && i < GS_ARRAY_LEN(sound_classes); i++)
         if (strcmp(class_name, sound_classes[i]->name) == 0)
             return sound_classes[i];
     return &sound_surface_class;

@@ -11,6 +11,7 @@
 
 #include "board_io.h"
 #include "chip_classes.h"
+#include "common.h"
 #include "description.h"
 #include "image_class.h"
 #include "machine.h"
@@ -946,8 +947,7 @@ static const member_t lisa_fd_drive_members[] = {
 static const class_desc_t lisa_fd_drive_class = {.name = "lisa_sony_drive",
                                                  .role = "floppy_drive",
                                                  .members = lisa_fd_drive_members,
-                                                 .n_members =
-                                                     sizeof(lisa_fd_drive_members) / sizeof(lisa_fd_drive_members[0])};
+                                                 .n_members = GS_ARRAY_LEN(lisa_fd_drive_members)};
 
 static struct object *lisa_fd_drives_get(struct object *self, int index) {
     lisa_floppy_t *fd = object_data(self);
@@ -1388,7 +1388,7 @@ static const class_desc_t lisa_hd_class = {.events = lisa_hd_events,
                                            .role = "disk",
                                            .doc = "The ProFile hard disk on the parallel port, and its PRAM",
                                            .members = lisa_hd_members,
-                                           .n_members = sizeof(lisa_hd_members) / sizeof(lisa_hd_members[0])};
+                                           .n_members = GS_ARRAY_LEN(lisa_hd_members)};
 
 // ============================================================
 // `power` object — the Lisa's soft power-off switch (on the COPS)

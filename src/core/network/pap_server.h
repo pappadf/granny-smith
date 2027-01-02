@@ -171,7 +171,6 @@ void pap_session_touch(pap_session_t *s);
 bool pap_session_owns(const pap_session_t *s, const ddp_header_t *ddp, const atp_packet_t *atp);
 // The next SendData in `delay_ns` (PAP_SENDDATA_GAP_NS between reads).
 void pap_session_schedule_read(pap_session_t *s, uint64_t delay_ns);
-void pap_session_cancel_read(pap_session_t *s);
 // Pull the next quantum from the workstation now; false when none went out
 // (inactive, one outstanding, the printer's may_read said no, or it could
 // not be submitted -- then the printer's fail ends it).

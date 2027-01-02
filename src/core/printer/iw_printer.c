@@ -14,6 +14,7 @@
 // state.
 
 #include "iw_printer.h"
+#include "common.h"
 #include "description.h"
 #include "iw_printer_internal.h"
 #include "system_internal.h" // config_t: the machine a build constructs into
@@ -78,11 +79,10 @@ const iw_paper_t iw_papers[] = {
     {"legal",          8.5,  14.0,  8.0,  0.25 },
     {"fanfold-15in",   14.0, 11.0,  13.6, 0.2  },
 };
-const size_t iw_paper_count = sizeof(iw_papers) / sizeof(iw_papers[0]);
+const size_t iw_paper_count = GS_ARRAY_LEN(iw_papers);
 // The same names as a NULL-terminated table, the `paper` attribute's enum
 const char *const iw_paper_names[] = {"fanfold-letter", "letter", "a4", "legal", "fanfold-15in", NULL};
-_Static_assert(sizeof(iw_paper_names) / sizeof(iw_paper_names[0]) == sizeof(iw_papers) / sizeof(iw_papers[0]) + 1,
-               "one name per paper");
+_Static_assert(GS_ARRAY_LEN(iw_paper_names) == GS_ARRAY_LEN(iw_papers) + 1, "one name per paper");
 
 const char *const iw_connection_names[IW_CONN_COUNT + 1] = {"none", "serial-a", "serial-b", "localtalk", NULL};
 
@@ -92,12 +92,10 @@ const iw_buffer_model_t iw_buffer_models[] = {
     {"2k",        2048 },
     {"32k",       32768},
 };
-const size_t iw_buffer_model_count = sizeof(iw_buffer_models) / sizeof(iw_buffer_models[0]);
+const size_t iw_buffer_model_count = GS_ARRAY_LEN(iw_buffer_models);
 // The same names as a NULL-terminated table, the `buffer_model` attribute's enum
 const char *const iw_buffer_model_names[] = {"unlimited", "2k", "32k", NULL};
-_Static_assert(sizeof(iw_buffer_model_names) / sizeof(iw_buffer_model_names[0]) ==
-                   sizeof(iw_buffer_models) / sizeof(iw_buffer_models[0]) + 1,
-               "one name per buffer model");
+_Static_assert(GS_ARRAY_LEN(iw_buffer_model_names) == GS_ARRAY_LEN(iw_buffer_models) + 1, "one name per buffer model");
 
 // The printer on LocalTalk: the AppleTalk ImageWriter
 static iw_printer_t *s_localtalk;

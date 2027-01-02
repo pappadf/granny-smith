@@ -6,6 +6,8 @@
 
 #include "macroman.h"
 
+#include "common.h"
+
 #include <errno.h>
 #include <string.h>
 
@@ -213,7 +215,7 @@ static int32_t compose(int32_t base, int32_t mark) {
     // else (the next letter, nearly always) needs no scan of the table.
     if (mark < 0x0300 || mark > 0x0327)
         return COMPOSE_NONE;
-    for (size_t i = 0; i < sizeof(k_compose) / sizeof(k_compose[0]); i++)
+    for (size_t i = 0; i < GS_ARRAY_LEN(k_compose); i++)
         if (k_compose[i].base == base && k_compose[i].mark == mark)
             return k_compose[i].composed;
     return COMPOSE_NONE;
@@ -278,7 +280,7 @@ uint8_t macroman_fold(uint8_t c) {
     if (c >= 'a' && c <= 'z')
         return (uint8_t)(c - ('a' - 'A'));
     if (c >= 0x80)
-        for (size_t i = 0; i < sizeof(k_d2_pairs) / sizeof(k_d2_pairs[0]); i++)
+        for (size_t i = 0; i < GS_ARRAY_LEN(k_d2_pairs); i++)
             if (k_d2_pairs[i][0] == c)
                 return k_d2_pairs[i][1];
     return c;

@@ -149,9 +149,6 @@ static inline void log_hex(log_gate_t *gate, struct object *src, int level, cons
 static inline void log_indent_set(int spaces) {
     (void)spaces;
 }
-static inline int log_indent_get(void) {
-    return 0;
-}
 static inline void log_indent_adjust(int delta) {
     (void)delta;
 }

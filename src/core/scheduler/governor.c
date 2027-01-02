@@ -18,6 +18,7 @@
 
 #include "governor.h"
 
+#include "common.h"
 #include "gs_assert.h"
 
 #include <stddef.h>
@@ -79,7 +80,7 @@
 // every reset starts, paced mode's ceiling, and the floor unless the host
 // falls behind.
 static const uint32_t gov_ladder_x256[] = {64, 96, 128, 160, 192, 224, 256, 384, 512, 768, 1024, 1536, 2048};
-#define GOV_NUM_RUNGS ((int)(sizeof(gov_ladder_x256) / sizeof(gov_ladder_x256[0])))
+#define GOV_NUM_RUNGS ((int)GS_ARRAY_LEN(gov_ladder_x256))
 #define GOV_RUNG_ONE  6 // the ladder's ends are SPEED_X256_MIN / _MAX and this rung 1x (checked in governor_reset)
 
 // ============================================================================

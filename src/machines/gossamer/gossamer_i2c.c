@@ -27,6 +27,7 @@
 // MHz/10 ns or faster ... CAS latency of 3 ... burst length at least 4"),
 // four internal banks, 64 data bits, no parity/ECC.
 
+#include "common.h"
 #include "gossamer.h"
 
 #include "checkpoint.h"
@@ -88,7 +89,7 @@ static void carve_dimms(gos_i2c_t *bus, config_t *cfg) {
     }
     uint32_t left_mb = memory_ram_size(cfg->memory_map) >> 20;
     for (unsigned k = 0; k < GOS_DIMMS && left_mb; k++) {
-        for (size_t t = 0; t < sizeof(k_dimm_types) / sizeof(k_dimm_types[0]); t++) {
+        for (size_t t = 0; t < GS_ARRAY_LEN(k_dimm_types); t++) {
             const dimm_type_t *d = &k_dimm_types[t];
             // Take the largest module that fits and leaves a remainder the
             // remaining slots can still hold (<= 256 MB each).

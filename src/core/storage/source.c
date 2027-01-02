@@ -377,18 +377,6 @@ int source_read_all(source_t *s, size_t max, uint8_t **out, size_t *out_len) {
     return 0;
 }
 
-int source_read_path(const char *path, size_t max, uint8_t **out, size_t *out_len) {
-    *out = NULL;
-    *out_len = 0;
-    int err = 0;
-    source_t *s = source_open_path(path, GS_FORK_DATA, &err);
-    if (!s)
-        return err ? err : -ENOENT;
-    int rc = source_read_all(s, max, out, out_len);
-    source_release(s);
-    return rc;
-}
-
 // ============================================================================
 // Opening a path
 // ============================================================================
@@ -417,7 +405,7 @@ static void sidecar_path(const char *path, const char *prefix, char *out, size_t
 static source_t *sidecar_fork(const char *path, source_fork_t fork) {
     static const char *const prefixes[] = {"._", "%"};
     char side[PATH_MAX];
-    for (size_t i = 0; i < sizeof(prefixes) / sizeof(prefixes[0]); i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(prefixes); i++) {
         sidecar_path(path, prefixes[i], side, sizeof(side));
         uint8_t *raw = NULL;
         size_t raw_len = 0;

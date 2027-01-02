@@ -143,11 +143,6 @@ uint32_t tnt_gbus_read32(tnt_gbus_t *g, uint32_t offset) {
 uint32_t tnt_gbus_peek32(tnt_gbus_t *g, uint32_t offset) {
     return tnt_gbus_read32(g, offset); // the stubs have no side effects to avoid
 }
-void tnt_gbus_write32(tnt_gbus_t *g, uint32_t offset, uint32_t value) {
-    (void)g;
-    (void)offset;
-    (void)value;
-}
 // SWIM3 window: the floppy is not part of this suite's fixture.
 // grand_central.c's ESCC DBDMA ports ask the SCC how much it has received;
 // this suite never runs a DMA program, so no bytes are ever pending.
@@ -536,7 +531,7 @@ static void mem_write(void *ctx, uint32_t phys, const uint8_t *buf, uint32_t len
 
 // Channel completion -> Grand Central event pulse (the machine's wiring).
 static void gc_dbdma_irq(void *ctx, uint32_t chan) {
-    tnt_gc_pulse_event(ctx, (int)chan);
+    macio_pulse_event(&((tnt_gc_t *)ctx)->mio, (int)chan);
 }
 
 static void fixture(void) {
@@ -629,7 +624,7 @@ TEST(test_mklinux_init_and_ack) {
 TEST(test_mode0_pulse_w1c) {
     fixture();
     reg_write(R_MASK, 1u << 8); // DBDMA audio-out channel bit, say
-    tnt_gc_pulse_event(&s_gc, 8);
+    macio_pulse_event(&s_gc.mio, 8);
     ASSERT_EQ_INT((int)(reg_read(R_EVENTS) >> 8) & 1, 1);
     ASSERT_EQ_INT((int)(reg_read(R_LEVELS) >> 8) & 1, 0); // pulses leave Levels alone
     ASSERT_EQ_INT(s_line, 1);

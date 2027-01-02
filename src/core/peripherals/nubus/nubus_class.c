@@ -20,6 +20,7 @@
 #include "card_registry.h"
 #include "card_slots.h"
 #include "card_view.h"
+#include "common.h"
 #include "declrom.h"
 #include "description.h"
 #include "display.h"
@@ -154,9 +155,8 @@ static const member_t declrom_members[] = {
      .doc = "True if a declaration ROM is loaded",
      .attr = {.type = VK_BOOL, .get = declrom_attr_present}                                        },
 };
-static const class_desc_t nubus_declrom_class = {.name = "nubus_declrom",
-                                                 .members = declrom_members,
-                                                 .n_members = sizeof(declrom_members) / sizeof(declrom_members[0])};
+static const class_desc_t nubus_declrom_class = {
+    .name = "nubus_declrom", .members = declrom_members, .n_members = GS_ARRAY_LEN(declrom_members)};
 
 // --- clut node --------------------------------------------------------------
 static DEF_GETTER(clut_attr_len) {
@@ -170,7 +170,7 @@ static const member_t clut_members[] = {
      .attr = {.type = VK_INT, .get = clut_attr_len}},
 };
 static const class_desc_t nubus_clut_class = {
-    .name = "clut", .members = clut_members, .n_members = sizeof(clut_members) / sizeof(clut_members[0])};
+    .name = "clut", .members = clut_members, .n_members = GS_ARRAY_LEN(clut_members)};
 
 // --- mode node (current monitor / depth) ------------------------------------
 // Same numbers as the framebuffer node, under the card's own `mode` child --
@@ -211,7 +211,7 @@ static const member_t mode_members[] = {
      .attr = {.type = VK_STRING, .get = mode_attr_format}},
 };
 static const class_desc_t nubus_mode_class = {
-    .name = "mode", .members = mode_members, .n_members = sizeof(mode_members) / sizeof(mode_members[0])};
+    .name = "mode", .members = mode_members, .n_members = GS_ARRAY_LEN(mode_members)};
 
 // --- card node --------------------------------------------------------------
 static nubus_card_obj_t *node_obj(struct object *self) {
@@ -394,7 +394,7 @@ static const object_build_ops_t nubus_card_build = {PARAM_FIELDS(nubus_card_fiel
 // The class every card's is named after (card_slot_class_named).
 static const class_desc_t nubus_card_class = {.name = "nubus_card",
                                               .members = card_members,
-                                              .n_members = sizeof(card_members) / sizeof(card_members[0]),
+                                              .n_members = GS_ARRAY_LEN(card_members),
                                               .life = &nubus_card_life,
                                               .build = &nubus_card_build,
                                               .params_size = sizeof(nubus_card_params_t)};
@@ -512,7 +512,7 @@ static const class_desc_t nubus_slot_class = {.name = "nubus_slot",
                                               .role = "nubus_slot",
                                               .doc = "A NuBus slot, and the card in it",
                                               .members = slot_members,
-                                              .n_members = sizeof(slot_members) / sizeof(slot_members[0]),
+                                              .n_members = GS_ARRAY_LEN(slot_members),
                                               .build = &nubus_slot_build,
                                               .params_size = sizeof(nubus_slot_params_t)};
 

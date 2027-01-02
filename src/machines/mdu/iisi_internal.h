@@ -34,19 +34,6 @@ struct nubus_card;
 // the egret companion.
 typedef mdu_state_t iisi_state_t;
 
-// (I/O penalties + window offsets live with the shared dispatcher, mdu_io.c.)
-
-// Address-space constants.  Shared MDU layout: the 512 KB ROM repeats through
-// the whole $40000000-$4FFFFFFF ROM space (ROMBase $40800000 is one mirror;
-// see iici_internal.h), I/O island at $50F0xxxx mirrored across $50000000
-// with a $3FFFF mask so RBV ($26000) and VDAC ($24000) decode distinctly
-// from the SCSI windows.
-#define IISI_ROM_START 0x40000000UL
-#define IISI_ROM_END   0x50000000UL
-#define IISI_IO_BASE   0x50000000UL
-#define IISI_IO_SIZE   0x10000000UL
-#define IISI_IO_MIRROR MAC_IO_MIRROR
-
 // On-board video frame buffer placement (Macintosh IIsi Developer Note §8.2):
 // the V8 reads the frame
 // buffer from the BOTTOM of Bank A — physical address $00000000.  VideoInfoMacIIsi
@@ -62,8 +49,7 @@ typedef mdu_state_t iisi_state_t;
 //   Bank B: SIMM expansion at physical $04000000 (the OS makes this system "low
 //           memory"), mirroring its installed size within its 64 MB window.
 #define IISI_BANK_A_SIZE 0x00100000UL // 1 MB soldered Bank A
-#define IISI_BANK_B_PHYS 0x04000000UL // Bank B physical base
-#define IISI_BANK_WINDOW 0x04000000UL // 64 MB per-bank mirror window
+// Bank B's base and window are the MDU's (MDU_BANK_B_PHYS, MDU_BANK_WINDOW).
 // The window's TOP is $08000000 -- Bank B's base plus its window.  That is an
 // address, not an installed-RAM ceiling: the most this machine can hold is
 // Bank A + the window = 65 MB, which is what hw_profile_t.ram_max carries and

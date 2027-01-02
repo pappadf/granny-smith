@@ -8,6 +8,7 @@
 // $2A, bank 2) and DBDMA channels 2/3, and its object
 // (machine.board.grackle.heathrow.ethernet).
 
+#include "common.h"
 #include "gossamer.h"
 
 #include "appletalk.h"
@@ -278,5 +279,5 @@ const class_desc_t gos_bmac_class = {
     .name = "bmac",
     .role = "ethernet",
     .members = bmac_members,
-    .n_members = sizeof(bmac_members) / sizeof(bmac_members[0]),
+    .n_members = GS_ARRAY_LEN(bmac_members),
 };

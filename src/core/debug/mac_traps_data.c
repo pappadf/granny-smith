@@ -4,6 +4,7 @@
 // mac_traps_data.c
 // Mac OS A-trap name definitions for debugging.
 
+#include "common.h"
 #include "debug_data.h"
 #include "debug_mac.h"
 
@@ -2811,7 +2812,7 @@ const mac_trap_info_t macos_atraps[] = {
     {"_DebugStr",                        0xabff},
 };
 
-const size_t macos_atraps_count = sizeof(macos_atraps) / sizeof(macos_atraps[0]);
+const size_t macos_atraps_count = GS_ARRAY_LEN(macos_atraps);
 
 // Look up a trap by its raw 16-bit value (binary search; the table is sorted).
 static const char *lookup_atrap(uint16_t trap) {

@@ -53,6 +53,7 @@
 #include "card_registry.h"
 #include "card_view.h"
 #include "checkpoint.h"
+#include "common.h"
 #include "config_space.h"
 #include "display.h"
 #include "log.h"
@@ -1539,9 +1540,8 @@ static const member_t monitor_members[] = {
      .doc = "An Apple-sense cable: VSYNC loopback and tied sense lines",
      .attr = {.type = VK_BOOL, .get = mon_attr_apple_sense}                                                             },
 };
-static const class_desc_t r128_monitor_class = {.name = "rage128_monitor",
-                                                .members = monitor_members,
-                                                .n_members = sizeof(monitor_members) / sizeof(monitor_members[0])};
+static const class_desc_t r128_monitor_class = {
+    .name = "rage128_monitor", .members = monitor_members, .n_members = GS_ARRAY_LEN(monitor_members)};
 
 static DEF_METHOD(regs_method_read) {
     rage128_t *c = node_card(self);
@@ -1646,7 +1646,7 @@ static const member_t regs_members[] = {
      .method = {.args = regs_pll_arg, .nargs = 1, .result = VK_UINT, .fn = regs_method_pll}  },
 };
 static const class_desc_t r128_regs_class = {
-    .name = "rage128_regs", .members = regs_members, .n_members = sizeof(regs_members) / sizeof(regs_members[0])};
+    .name = "rage128_regs", .members = regs_members, .n_members = GS_ARRAY_LEN(regs_members)};
 
 // The card's views (card_view.h).  The framebuffer node is the generic
 // layer's (the card's object, pci_class.c), with its base from r128_fb_base.

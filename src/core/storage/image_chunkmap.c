@@ -231,3 +231,9 @@ source_t *cm_publish(cm_src_t *m, int rc, const char *map_name, source_t *data, 
     *err = s ? 0 : -ENOMEM;
     return s;
 }
+
+const char *cm_why(int rc) {
+    return rc == -EFBIG     ? "a chunk is too large to decode on demand; import it to re-chunk it"
+           : rc == -ENOTSUP ? "it uses a compression this emulator does not decode"
+                            : NULL;
+}

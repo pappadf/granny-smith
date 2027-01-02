@@ -274,12 +274,3 @@ void builtin_se30_video_select_buffer(nubus_card_t *card, bool main_buf) {
     p->display.bits = p->vram + (main_buf ? SE30_FB_PRIMARY_OFFSET : SE30_FB_ALTERNATE_OFFSET);
     display_mark_dirty(&p->display);
 }
-
-uint8_t *builtin_se30_video_vram(nubus_card_t *card) {
-    se30_priv_t *p = card ? card->priv : NULL;
-    return p ? p->vram : NULL;
-}
-
-uint8_t *builtin_se30_video_vrom(nubus_card_t *card) {
-    return card ? card->declrom : NULL;
-}

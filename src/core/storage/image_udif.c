@@ -603,13 +603,6 @@ static int udif_unwrap(const format_probe_t *p, source_t **data, source_t **rsrc
     return *data ? 0 : (err ? err : -EINVAL);
 }
 
-// Why a UDIF would not open in place.
-static const char *udif_why(int rc) {
-    return rc == -EFBIG     ? "a chunk is too large to decode on demand; import it to re-chunk it"
-           : rc == -ENOTSUP ? "it uses a compression this emulator does not decode"
-                            : NULL;
-}
-
 const format_t udif_format = {"udif",      GS_FMT_WRAPPER, "UDIF (.dmg) disk image", udif_detect_probe,
                               udif_unwrap, NULL,           GS_FMT_FAILURE_IS_FATAL,  "UDIF",
-                              udif_why};
+                              cm_why};

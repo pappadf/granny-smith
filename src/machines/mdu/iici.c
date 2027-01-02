@@ -21,6 +21,7 @@
 //     RvMonP via a mode callback.
 //   * ADB / RTC use the classic VIA1 path (no Egret) — identical to IIcx.
 
+#include "common.h"
 #include "m68k_board.h"
 #include "machine.h"
 #include "mdu.h" // mdu_family + mdu_board_t
@@ -80,7 +81,7 @@
 // otherwise interchangeable, and Bank A must be populated for on-board video.
 static void iici_split_ram_banks(uint32_t ram_size, uint32_t *bank_a, uint32_t *bank_b) {
     static const uint32_t legal[] = {0x00100000, 0x00400000, 0x01000000, 0x04000000}; // 1/4/16/64 MB
-    const size_t n = sizeof(legal) / sizeof(legal[0]);
+    const size_t n = GS_ARRAY_LEN(legal);
     // Ascending, so the first hit is the smallest legal Bank A.
     for (size_t i = 0; i < n; i++) {
         if (legal[i] > ram_size)
@@ -121,14 +122,14 @@ static void iici_memory_layout_init(iici_state_t *st, struct nubus_decode *slots
     iici_split_ram_banks(ram_size, &bank_a_size, &bank_b_size);
 
     const ram_window_t w[2] = {
-        {0,                IICI_BANK_B_PHYS, ram_base,               bank_a_size & ~(uint32_t)MEM_PAGE_MASK},
-        {IICI_BANK_B_PHYS, IICI_BANK_WINDOW, ram_base + bank_a_size, bank_b_size & ~(uint32_t)MEM_PAGE_MASK},
+        {0,               MDU_BANK_B_PHYS, ram_base,               bank_a_size & ~(uint32_t)MEM_PAGE_MASK},
+        {MDU_BANK_B_PHYS, MDU_BANK_WINDOW, ram_base + bank_a_size, bank_b_size & ~(uint32_t)MEM_PAGE_MASK},
     };
-    ram_banks_claim(cfg->memory_map, &st->ram, 0, IICI_BANK_B_PHYS + IICI_BANK_WINDOW, "RAM");
+    ram_banks_claim(cfg->memory_map, &st->ram, 0, MDU_BANK_B_PHYS + MDU_BANK_WINDOW, "RAM");
     ram_banks_decode(&st->ram, w, 2); // the strapped decode, once (an empty bank decodes nothing)
 
     board_io_fill_interface(&st->io_interface);
-    memory_map_add(cfg->memory_map, IICI_IO_BASE, IICI_IO_SIZE, "I/O", &st->io_interface, &st->mdu_io);
+    memory_map_add(cfg->memory_map, MDU_IO_BASE, MDU_IO_SIZE, "I/O", &st->io_interface, &st->mdu_io);
 
     // The Mode-24 slot windows (a socketed card's frame buffer, above Bank
     // A), which machine.nubus decodes -- as on the IIcx.  The built-in video
@@ -141,7 +142,7 @@ static void iici_memory_layout_init(iici_state_t *st, struct nubus_decode *slots
     // ch. 4) -- the first access to the ROM window drops it.  VIA1 PA4 is
     // CPU.ID2 on this board, an input, not the overlay (Macintosh Hardware
     // Overview, Table 13.1).
-    m68k_board_overlay_init(&st->overlay, cfg, st, IICI_ROM_START, IICI_ROM_END, cfg->machine->name);
+    m68k_board_overlay_init(&st->overlay, cfg, st, MDU_ROM_START, MDU_ROM_END, cfg->machine->name);
     m68k_board_overlay_claim(&st->overlay);
     m68k_board_overlay_arm(&st->overlay);
 }
@@ -190,10 +191,10 @@ static const nubus_slot_decl_t iici_slots[] = {
 // mirror; the shared MDU window table.
 static const m68k_board_desc_t iici_board_desc = {
     .chipset = "MDU+RBV",
-    .rom_base = IICI_ROM_START,
-    .rom_end = IICI_ROM_END,
+    .rom_base = MDU_ROM_START,
+    .rom_end = MDU_ROM_END,
     .io_ranges = mdu_io_ranges_tbl,
-    .io_mirror_mask = IICI_IO_MIRROR,
+    .io_mirror_mask = MDU_IO_MIRROR,
     .io_unmapped_read = 0xFF, // undecoded island reads float high (see m68k_board.h)
     // NuBus expansion slots $9..$E bus-error on unmapped reads.  The built-in
     // video's $FBxxxxxx screen base is logical only: the guest's tables send

@@ -16,6 +16,7 @@
 // for every class with a gate under P.  A process singleton, created at
 // shell init.
 
+#include "common.h"
 #include "core_singletons.h" // log_class_init
 #include "log.h"
 #include "object.h"
@@ -82,7 +83,7 @@ static bool collect_class(struct object *o, const member_t *via, const char *pat
     for (int i = 0; i < set->n; i++)
         if (strcmp(set->names[i], c->name) == 0)
             return true;
-    if (set->n < (int)(sizeof set->names / sizeof set->names[0]))
+    if (set->n < (int)(GS_ARRAY_LEN(set->names)))
         set->names[set->n++] = c->name;
     else
         set->overflow = true;
@@ -247,7 +248,7 @@ static DEF_METHOD(log_method_set) {
     // Applying only the classes that fit would silently skip the rest
     if (set.overflow)
         return val_err("log.set: more than %d logging classes under '%s'; set a narrower path",
-                       (int)(sizeof set.names / sizeof set.names[0]), path);
+                       (int)(GS_ARRAY_LEN(set.names)), path);
     value_t r = apply_classes(&set, &s);
     if (r.kind == VK_ERROR)
         return r;
@@ -690,7 +691,7 @@ static const member_t log_members[] = {
 static const class_desc_t log_class = {
     .name = "log",
     .members = log_members,
-    .n_members = sizeof(log_members) / sizeof(log_members[0]),
+    .n_members = GS_ARRAY_LEN(log_members),
     .doc = "Logging configuration: levels and sinks by class and role, instance filters, declared events",
 };
 

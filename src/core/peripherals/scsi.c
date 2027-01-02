@@ -7,6 +7,7 @@
 #define _CRT_SECURE_NO_WARNINGS 1
 
 #include "scsi.h"
+#include "common.h"
 #include "media.h"
 #include "out.h"
 
@@ -2078,7 +2079,7 @@ const class_desc_t scsi_device_class = {
     .name = "scsi_device",
     .role = "scsi_device",
     .members = scsi_device_members,
-    .n_members = sizeof(scsi_device_members) / sizeof(scsi_device_members[0]),
+    .n_members = GS_ARRAY_LEN(scsi_device_members),
 };
 
 // --- bus child class -------------------------------------------------------
@@ -2265,7 +2266,7 @@ const class_desc_t scsi_class = {
     .life = &scsi_class_life,
     .name = "scsi",
     .members = scsi_members,
-    .n_members = sizeof(scsi_members) / sizeof(scsi_members[0]),
+    .n_members = GS_ARRAY_LEN(scsi_members),
     .doc = "SCSI bus controller and its devices",
 };
 
@@ -2327,7 +2328,7 @@ const class_desc_t scsi_bus_class = {
     .role = "scsi_bus",
     .doc = "A SCSI bus: its signals and the targets on it, by ID",
     .members = scsi_bus_all_members,
-    .n_members = sizeof(scsi_bus_all_members) / sizeof(scsi_bus_all_members[0]),
+    .n_members = GS_ARRAY_LEN(scsi_bus_all_members),
     .life = &scsi_bus_life,
 };
 

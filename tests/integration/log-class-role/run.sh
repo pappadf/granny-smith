@@ -15,7 +15,7 @@ set -uo pipefail
 mkdir -p "$WORK_DIR" "$TEST_RESULTS_DIR"
 
 # model:rom-under-tests/data/roms[:cards] -- every entry of machine.c's
-# builtin_machines[]; a third field boots the model once per card kind of
+# BUILTIN_MACHINES; a third field boots the model once per card kind of
 # that bus in the catalog
 MODELS="
 plus:plus-v3-4d1f8172.rom

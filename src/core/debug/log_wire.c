@@ -15,7 +15,6 @@
 // The writer and its user pointer
 static log_wire_write_fn s_write = NULL;
 static void *s_user = NULL;
-static unsigned long s_lost = 0;
 
 // The message being built
 typedef struct wire_buf {
@@ -96,10 +95,10 @@ static wire_buf_t *wb_begin(uint32_t type) {
     return &s_buf;
 }
 
-// Hands the finished message to the writer
+// Hands the finished message to the writer; one it refuses is dropped
 static void wb_send(wire_buf_t *b) {
-    if (!s_write || b->failed || !s_write(b->p, b->len, s_user))
-        s_lost++;
+    if (s_write && !b->failed)
+        s_write(b->p, b->len, s_user);
 }
 
 // The record sink's epoch call: the epoch marker
@@ -210,8 +209,4 @@ void log_wire_install(log_wire_write_fn fn, void *user) {
     s_write = fn;
     s_user = user;
     log_set_record_sink(fn ? &s_sink : NULL, NULL);
-}
-
-unsigned long log_wire_lost(void) {
-    return s_lost;
 }

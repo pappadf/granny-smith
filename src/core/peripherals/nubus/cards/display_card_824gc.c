@@ -32,6 +32,7 @@
 #include "card_registry.h" // card_monitor_frame_ns, card_monitor_vtotal
 #include "card_view.h"
 #include "checkpoint.h"
+#include "common.h"
 #include "declrom.h"
 #include "display.h"
 #include "gsvrom.h"
@@ -1570,7 +1571,7 @@ static const member_t gc_members[] = {
 static const class_desc_t display_card_824gc_gc_class = {.name = "gc",
                                                          .doc = "The 8*24 GC card's accelerator: RPC state and queue",
                                                          .members = gc_members,
-                                                         .n_members = sizeof(gc_members) / sizeof(gc_members[0])};
+                                                         .n_members = GS_ARRAY_LEN(gc_members)};
 
 // The card's views (card_view.h): the accelerator, kept out of the default
 // SYSTEM tree.

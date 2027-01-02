@@ -7,6 +7,7 @@
 // names as VK_ENUM attributes, its counters, its methods -- and how the build
 // engine makes one.  The device itself is iw_printer.c.
 
+#include "common.h"
 #include "iw_printer_internal.h"
 
 #include "appletalk.h"
@@ -566,5 +567,5 @@ const class_desc_t iw_printer_class = {
     .role = "printer",
     .doc = "The virtual ImageWriter dot-matrix printer; each job becomes a PDF",
     .members = iw_printer_members,
-    .n_members = sizeof(iw_printer_members) / sizeof(iw_printer_members[0]),
+    .n_members = GS_ARRAY_LEN(iw_printer_members),
 };

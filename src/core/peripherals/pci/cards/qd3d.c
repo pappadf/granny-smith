@@ -202,12 +202,6 @@ typedef struct qd3d {
 // Small helpers
 // ============================================================
 
-static float f32_bits(uint32_t bits) {
-    float f;
-    memcpy(&f, &bits, sizeof(f));
-    return f;
-}
-
 // One host word over the bus (big-endian in host memory).  A refused
 // read (bus mastering off, or nothing at the address) returns all-ones and
 // sets q->dma_failed, which ends the control-program walk.
@@ -376,7 +370,7 @@ static bool obj_tri_range(q3_obj_t *o) {
 // A 20-bit float (sign, exponent, 11-bit mantissa) from its top 16 bits
 // and the next 4.
 static float f20(uint32_t top16, uint32_t nibble) {
-    return f32_bits((top16 << 16) | ((nibble & 0xFu) << 12));
+    return f32_from_bits((top16 << 16) | ((nibble & 0xFu) << 12));
 }
 
 // Decode the object record whose header word is at `w` (the first payload
@@ -396,7 +390,7 @@ static bool obj_decode(qd3d_t *q, uint32_t w, uint32_t header, q3_obj_t *o) {
         // A 32 x 12 one-bit tile: depth, left/top, colour (twice), 12 rows
         // with bit 31 the leftmost pixel.
         o->kind = Q3_OBJ_BITMAP;
-        o->a0[Q3_A_DEPTH] = f32_bits(RD_BE32(rec + 4));
+        o->a0[Q3_A_DEPTH] = f32_from_bits(RD_BE32(rec + 4));
         uint32_t xy = RD_BE32(rec + 8);
         o->bx = (int)(xy >> 19);
         o->by = (int)((xy & 0xFFFFu) >> 3);
@@ -419,7 +413,7 @@ static bool obj_decode(qd3d_t *q, uint32_t w, uint32_t header, q3_obj_t *o) {
     float v[3][Q3_A_NATTR];
     memset(v, 0, sizeof(v));
     for (int i = 0; i < 3; i++)
-        v[i][Q3_A_DEPTH] = f32_bits(RD_BE32(rec + 16 + 4 * i));
+        v[i][Q3_A_DEPTH] = f32_from_bits(RD_BE32(rec + 16 + 4 * i));
     if (header & HDR_TEXTURED) {
         // Per vertex: alpha, the low mantissa nibbles of v and u, a bfloat16
         // mip footprint; v and u's top 16 bits; grey kd (1.7) and ks (0.8).
@@ -436,7 +430,7 @@ static bool obj_decode(qd3d_t *q, uint32_t w, uint32_t header, q3_obj_t *o) {
             v[i][Q3_A_ALPHA] = (float)(a >> 24) / 255.0f;
             v[i][Q3_A_V] = f20(vu >> 16, (a >> 20) & 0xFu);
             v[i][Q3_A_U] = f20(vu & 0xFFFFu, (a >> 16) & 0xFu);
-            v[i][Q3_A_LOD] = f32_bits((a & 0xFFFFu) << 16);
+            v[i][Q3_A_LOD] = f32_from_bits((a & 0xFFFFu) << 16);
             v[i][Q3_A_KD] = (float)((ks >> 8) & 0xFFu) / 128.0f;
             v[i][Q3_A_KS] = (float)(ks & 0xFFu) / 255.0f;
         }
@@ -1032,7 +1026,7 @@ static const member_t renderer_members[] = {
 static const class_desc_t renderer_class = {
     .name = "qd3d_renderer",
     .members = renderer_members,
-    .n_members = sizeof(renderer_members) / sizeof(renderer_members[0]),
+    .n_members = GS_ARRAY_LEN(renderer_members),
 };
 
 // The card's views (card_view.h).

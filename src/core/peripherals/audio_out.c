@@ -519,7 +519,7 @@ static const class_desc_t audio_capture_class = {
     .name = "capture",
     .doc = "Record the sound output stream; peak tells whether it carries a signal",
     .members = capture_members,
-    .n_members = sizeof(capture_members) / sizeof(capture_members[0]),
+    .n_members = GS_ARRAY_LEN(capture_members),
 };
 
 // Attaches a `capture` node under a machine's sound object.  The node is the

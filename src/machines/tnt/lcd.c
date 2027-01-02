@@ -60,6 +60,7 @@
 // the 2.0 prototype ROM contains an `lcd-cmd@` word implying a read exists,
 // so the log is how we would find out that it matters.
 
+#include "common.h"
 #include "tnt.h"
 
 #include "log.h"
@@ -278,7 +279,7 @@ const class_desc_t tnt_lcd_class = {
     .name = "ans_lcd",
     .doc = "The front-panel LCD of the Network Server: text and cursor",
     .members = tnt_lcd_members,
-    .n_members = sizeof(tnt_lcd_members) / sizeof(tnt_lcd_members[0]),
+    .n_members = GS_ARRAY_LEN(tnt_lcd_members),
 };
 
 // ============================================================

@@ -395,8 +395,3 @@ void sound_checkpoint(sound_t *restrict sound, checkpoint_t *checkpoint) {
     checkpoint_save_prefix(checkpoint, sound, sound_t);
     // Do not write buffer contents; RAM is serialized by memory_map_checkpoint.
 }
-
-// The sound node in the machine's tree (see the header).
-struct object *sound_object(sound_t *sound) {
-    return sound ? sound->object : NULL;
-}

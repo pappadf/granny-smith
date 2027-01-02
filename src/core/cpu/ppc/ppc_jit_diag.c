@@ -17,6 +17,7 @@
 // (4-7 and 10 are the translator's and the store helper's own prints, beside
 // the code they describe in ppc_jit.c.)
 
+#include "common.h"
 #include "ppc_jit_internal.h"
 
 #include "ppc_disasm.h"
@@ -851,7 +852,7 @@ static const class_desc_t jit_class = {
     .name = "jit",
     .doc = "The PowerPC translation tier: hot code as generated WebAssembly (wasm builds)",
     .members = jit_members,
-    .n_members = sizeof(jit_members) / sizeof(jit_members[0]),
+    .n_members = GS_ARRAY_LEN(jit_members),
 };
 
 static struct object *s_jit_object;

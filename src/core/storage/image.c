@@ -9,6 +9,7 @@
 // A .journal file records its commits (storage.h).
 
 #include "image.h"
+#include "common.h"
 #include "out.h"
 
 #include "checkpoint.h"
@@ -152,7 +153,7 @@ bool image_path_holds_open_files(const char *path) {
     // base is how a test shows a consolidated checkpoint restores without it.
     for (const image_t *im = s_open_writable; im; im = im->next_writable) {
         const char *files[] = {im->delta_path, im->journal_path};
-        for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); i++)
+        for (size_t i = 0; i < GS_ARRAY_LEN(files); i++)
             if (path_within(files[i], canon) || path_within(files[i], path))
                 return true;
     }

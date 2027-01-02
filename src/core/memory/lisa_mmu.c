@@ -24,6 +24,7 @@
 //    source is authoritative.)
 
 #include "lisa_mmu.h"
+#include "common.h"
 #include "description.h"
 
 #include "checkpoint.h" // system_{read,write}_checkpoint_data are macros
@@ -1005,25 +1006,6 @@ static void lisa_write(uint32_t addr, unsigned size, bool supervisor, uint32_t v
     lisa_logpoint_notify(addr, size, value, true, &r);
 }
 
-uint8_t lisa_mmu_read8(uint32_t addr, bool supervisor) {
-    return (uint8_t)lisa_read(addr, 1, supervisor);
-}
-uint16_t lisa_mmu_read16(uint32_t addr, bool supervisor) {
-    return (uint16_t)lisa_read(addr, 2, supervisor);
-}
-uint32_t lisa_mmu_read32(uint32_t addr, bool supervisor) {
-    return lisa_read(addr, 4, supervisor);
-}
-void lisa_mmu_write8(uint32_t addr, bool supervisor, uint8_t value) {
-    lisa_write(addr, 1, supervisor, value);
-}
-void lisa_mmu_write16(uint32_t addr, bool supervisor, uint16_t value) {
-    lisa_write(addr, 2, supervisor, value);
-}
-void lisa_mmu_write32(uint32_t addr, bool supervisor, uint32_t value) {
-    lisa_write(addr, 4, supervisor, value);
-}
-
 // The debugger's current view (lisa_mmu.h); LISA_VIEW_CPU unless a method
 // that takes a context or a space is inside its reads.
 static int s_lisa_debug_view = LISA_VIEW_CPU;
@@ -1494,5 +1476,5 @@ const class_desc_t lisa_mmu_class = {
     .name = "lisa_mmu",
     .doc = "The Lisa's segment MMU: setup latch, context; translate, walk, map, descriptor and peek",
     .members = lisa_mmu_members,
-    .n_members = sizeof(lisa_mmu_members) / sizeof(lisa_mmu_members[0]),
+    .n_members = GS_ARRAY_LEN(lisa_mmu_members),
 };

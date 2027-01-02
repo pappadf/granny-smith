@@ -8,6 +8,7 @@
 
 #include "mmu.h"
 #include "checkpoint.h" // system_{read,write}_checkpoint_data, the PMMU's block
+#include "common.h"
 #include "debug_cpu.h" // debug_cpu_is_supervisor: the inspectors' default privilege
 #include "debug_mmu.h"
 #include "log.h"
@@ -1545,7 +1546,7 @@ const class_desc_t pmmu030_class = {
     .name = "pmmu030",
     .doc = "The 68030 PMMU: translation registers; translate, walk, map, descriptor and peek",
     .members = pmmu030_members,
-    .n_members = sizeof(pmmu030_members) / sizeof(pmmu030_members[0]),
+    .n_members = GS_ARRAY_LEN(pmmu030_members),
 };
 
 const class_desc_t pmmu851_class = {
@@ -1554,5 +1555,5 @@ const class_desc_t pmmu851_class = {
     .name = "pmmu851",
     .doc = "The MC68851 PMMU: translation and access-control registers; translate, walk, map, descriptor and peek",
     .members = pmmu851_members,
-    .n_members = sizeof(pmmu851_members) / sizeof(pmmu851_members[0]),
+    .n_members = GS_ARRAY_LEN(pmmu851_members),
 };

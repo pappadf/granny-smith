@@ -113,7 +113,7 @@ static const format_t gz_format = {"gz",      GS_FMT_WRAPPER, "gzip",        gz_
 // are the registry's.
 static const format_t *const s_wrappers[] = {&udif_format, &ndif_format, &qcow2_format, &moof_format, &lisaem_format,
                                              &dc42_format, &hqx_format,  &bin_format,   &gz_format,   &cdraw_format};
-#define N_WRAPPERS (sizeof(s_wrappers) / sizeof(s_wrappers[0]))
+#define N_WRAPPERS GS_ARRAY_LEN(s_wrappers)
 
 #define MAX_FORMATS 32
 

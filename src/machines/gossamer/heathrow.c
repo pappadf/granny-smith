@@ -51,6 +51,7 @@
 // clears with $1FF00000 | events.  Events latch whatever the mask says, and
 // writes to Events change nothing (macio.h).
 
+#include "common.h"
 #include "gossamer.h"
 
 #include "checkpoint.h"
@@ -800,5 +801,5 @@ const class_desc_t gos_heathrow_class = {
     .name = "heathrow",
     .role = "interrupt_router",
     .members = hr_members,
-    .n_members = sizeof(hr_members) / sizeof(hr_members[0]),
+    .n_members = GS_ARRAY_LEN(hr_members),
 };

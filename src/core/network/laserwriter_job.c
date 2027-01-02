@@ -12,6 +12,7 @@
 #include "laserwriter_job.h"
 
 #include "byteq.h"
+#include "common.h"
 
 #include "appletalk.h"
 #include "appletalk_internal.h"
@@ -507,7 +508,7 @@ bool laserwriter_job_begin(struct atalk_conn *conn, uint32_t job_id) {
     laserwriter_job_config_t cfg;
     memset(&cfg, 0, sizeof(cfg));
     cfg.identity = identity;
-    cfg.identity_len = sizeof(identity) / sizeof(identity[0]);
+    cfg.identity_len = GS_ARRAY_LEN(identity);
     cfg.prelude = laserwriter_prelude_ps;
     cfg.prelude_len = sizeof(laserwriter_prelude_ps);
     cfg.compress = true;
@@ -803,7 +804,7 @@ static const char *spool_value(const char *l) {
 
 // True when `name` is resident.
 static bool spool_font_resident(const char *name, size_t len) {
-    for (size_t i = 0; i < sizeof(k_spool_fonts) / sizeof(k_spool_fonts[0]); i++)
+    for (size_t i = 0; i < GS_ARRAY_LEN(k_spool_fonts); i++)
         if (strlen(k_spool_fonts[i]) == len && memcmp(k_spool_fonts[i], name, len) == 0)
             return true;
     return false;
@@ -840,7 +841,7 @@ static bool spool_procset_installed(const char *name) {
 static void spool_end_query(const char *l) {
     switch (s_spool.query) {
     case SQ_FONT_LIST:
-        for (size_t i = 0; i < sizeof(k_spool_fonts) / sizeof(k_spool_fonts[0]); i++) {
+        for (size_t i = 0; i < GS_ARRAY_LEN(k_spool_fonts); i++) {
             spool_answer(k_spool_fonts[i]);
             spool_answer("\n");
         }

@@ -10,6 +10,7 @@
 
 #include "predecode.h"
 
+#include "common.h"
 #include "debug.h"
 #include "memory.h"
 #include "object.h"
@@ -738,13 +739,13 @@ void predecode_audit_fail(const pd_block_t *blk, uint32_t idx, uint32_t words) {
 
 // === Object model: `predecode` (root sibling of `machine`) ===
 
-static value_t pd_attr_enabled(struct object *self, const member_t *m) {
+value_t predecode_attr_enabled(struct object *self, const member_t *m) {
     (void)self;
     (void)m;
     return val_uint(1, s_pd_enabled ? 1 : 0);
 }
 
-static value_t pd_set_enabled(struct object *self, const member_t *m, value_t in) {
+value_t predecode_attr_set_enabled(struct object *self, const member_t *m, value_t in) {
     (void)self;
     (void)m;
     predecode_set_enabled((in.u & 1u) != 0);
@@ -973,7 +974,7 @@ static const member_t predecode_members[] = {
     {.kind = MK_ATTR,
      .name = "enabled",
      .doc = "1 = the predecoded executors run the main CPU; 0 = the switch cores (A/B from the shell)",
-     .attr = {.type = VK_UINT, .get = pd_attr_enabled, .set = pd_set_enabled}                             },
+     .attr = {.type = VK_UINT, .get = predecode_attr_enabled, .set = predecode_attr_set_enabled}          },
     {.kind = MK_ATTR,
      .name = "elide",
      .doc = "68K flag-liveness elision level: 0 off, 1 register-only definers (E1), 2 memory forms too (E2)",
@@ -1031,7 +1032,7 @@ static const class_desc_t predecode_class = {
     .name = "predecode",
     .doc = "The predecoded executors: on/off against the switch cores, tuning, counters and the decode histogram",
     .members = predecode_members,
-    .n_members = sizeof(predecode_members) / sizeof(predecode_members[0]),
+    .n_members = GS_ARRAY_LEN(predecode_members),
 };
 
 static struct object *s_predecode_object = NULL;

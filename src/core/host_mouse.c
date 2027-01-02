@@ -9,6 +9,7 @@
 // A/UX MAE) and the 1 Hz mouse trace are here too.  It holds no mouse_t --
 // the Plus quadrature model itself is in mouse.c.
 
+#include "common.h"
 #include "host_input.h"
 
 #include "debug_mac.h"
@@ -527,7 +528,7 @@ static const class_desc_t mouse_class = {
     .name = "host_mouse",
     .doc = "The host mouse as the guest sees it: move, click, trace",
     .members = mouse_members,
-    .n_members = sizeof(mouse_members) / sizeof(mouse_members[0]),
+    .n_members = GS_ARRAY_LEN(mouse_members),
 };
 
 // === Per-machine node ========================================================

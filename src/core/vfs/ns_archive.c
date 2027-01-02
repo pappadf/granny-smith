@@ -11,6 +11,7 @@
 // format's MacRoman names become the VFS's UTF-8 ones.
 // See namespace.h.
 
+#include "common.h"
 #include "namespace.h"
 
 #include "macroman.h"
@@ -52,7 +53,7 @@ bool ns_archive_names_are_macroman(const char *format) {
     // The Mac formats store names as the Finder does; zip names are UTF-8
     // (or CP437), tar's and gzip's whatever bytes the host had.
     static const char *const mac_formats[] = {"sit", "cpt", "hqx", "bin"};
-    for (size_t i = 0; format && i < sizeof(mac_formats) / sizeof(mac_formats[0]); i++)
+    for (size_t i = 0; format && i < GS_ARRAY_LEN(mac_formats); i++)
         if (strcmp(format, mac_formats[i]) == 0)
             return true;
     return false;

@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "common.h"
 #include "object.h"
 #include "value.h"
 
@@ -436,7 +437,7 @@ static const member_t meta_members[] = {
 static const class_desc_t s_meta_class = {
     .name = "meta",
     .members = meta_members,
-    .n_members = sizeof(meta_members) / sizeof(meta_members[0]),
+    .n_members = GS_ARRAY_LEN(meta_members),
 };
 
 const class_desc_t *meta_class(void) {

@@ -36,6 +36,7 @@
 #include "card_registry.h" // card_monitor_frame_ns, card_monitor_vtotal
 #include "card_view.h"
 #include "checkpoint.h"
+#include "common.h"
 #include "declrom.h"
 #include "display.h"
 #include "display_ramdac.h"
@@ -1230,7 +1231,7 @@ static const member_t engine_members[] = {
      .attr = {.type = VK_UINT, .get = eng_attr_copy_bytes}                              },
 };
 static const class_desc_t display_card_24ac_engine_class = {
-    .name = "engine", .members = engine_members, .n_members = sizeof(engine_members) / sizeof(engine_members[0])};
+    .name = "engine", .members = engine_members, .n_members = GS_ARRAY_LEN(engine_members)};
 
 // The card's views (card_view.h): the accelerator, kept out of the default
 // SYSTEM tree.

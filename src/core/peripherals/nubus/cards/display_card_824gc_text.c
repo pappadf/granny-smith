@@ -6,6 +6,7 @@
 // tables and font strikes; op $67 selects one and op $06 draws a string from
 // it through the pixel cores (display_card_824gc_qd.h).
 
+#include "common.h"
 #include "display_card_824gc_qd.h"
 
 #include "log.h"
@@ -65,11 +66,11 @@ static gc824_cache_ent_t *gc_cache_put(const display_card_824gc_priv_t *p, gc824
     return e;
 }
 void gc824_font_caches_flush(display_card_824gc_priv_t *p) {
-    for (size_t i = 0; i < sizeof(p->qd.text.fonts) / sizeof(p->qd.text.fonts[0]); i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(p->qd.text.fonts); i++) {
         free(p->qd.text.fonts[i].data);
         p->qd.text.fonts[i] = (gc824_cache_ent_t){0};
     }
-    for (size_t i = 0; i < sizeof(p->qd.text.wtabs) / sizeof(p->qd.text.wtabs[0]); i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(p->qd.text.wtabs); i++) {
         free(p->qd.text.wtabs[i].data);
         p->qd.text.wtabs[i] = (gc824_cache_ent_t){0};
     }

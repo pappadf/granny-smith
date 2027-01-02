@@ -7,6 +7,7 @@
 #include "image_class.h"
 
 #include "checkpoint.h"
+#include "common.h"
 #include "image.h"
 #include "image_kind.h"
 #include "image_moof.h"
@@ -548,6 +549,6 @@ const class_desc_t image_class = {
     .name = "image",
     .role = "image",
     .members = image_members,
-    .n_members = sizeof(image_members) / sizeof(image_members[0]),
+    .n_members = GS_ARRAY_LEN(image_members),
     .doc = "A disk image in a bay: its medium, which the bay's insert and eject change",
 };

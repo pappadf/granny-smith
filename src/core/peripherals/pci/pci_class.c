@@ -25,6 +25,7 @@
 #include "card_slots.h"
 #include "card_view.h"
 #include "check_facts.h"
+#include "common.h"
 #include "config_space.h"
 #include "description.h"
 #include "display.h"
@@ -171,7 +172,7 @@ static const member_t bar_members[] = {
      .attr = {.type = VK_BOOL, .get = bar_attr_mapped}                               },
 };
 static const class_desc_t pci_bar_class = {
-    .name = "pci_bar", .members = bar_members, .n_members = sizeof(bar_members) / sizeof(bar_members[0])};
+    .name = "pci_bar", .members = bar_members, .n_members = GS_ARRAY_LEN(bar_members)};
 
 // === config node ============================================================
 
@@ -245,7 +246,7 @@ static const collection_desc_t pci_bars = {
 };
 
 static const class_desc_t pci_config_class = {
-    .name = "pci_config", .members = config_members, .n_members = sizeof(config_members) / sizeof(config_members[0])};
+    .name = "pci_config", .members = config_members, .n_members = GS_ARRAY_LEN(config_members)};
 
 // === card node ==============================================================
 
@@ -380,7 +381,7 @@ static bool kinds_invariants_hold(const check_facts_t *facts, char *why, size_t 
             dup = seen[i] == list;
         if (!list || dup)
             continue;
-        if (n_seen < sizeof seen / sizeof seen[0])
+        if (n_seen < GS_ARRAY_LEN(seen))
             seen[n_seen++] = list;
         for (const check_invariant_t *inv = list; inv->holds; inv++)
             if (!inv->holds(facts, why, why_size))
@@ -554,7 +555,7 @@ static const class_desc_t pci_card_class = {
     .name = "pci_card",
     .doc = "A PCI device: its configuration header, BARs and the function behind them",
     .members = card_members,
-    .n_members = sizeof(card_members) / sizeof(card_members[0]),
+    .n_members = GS_ARRAY_LEN(card_members),
     .life = &pci_card_life,
     .build = &pci_card_build,
     .params_size = sizeof(pci_card_params_t)};
@@ -816,7 +817,7 @@ static const class_desc_t pci_slot_class = {.name = "pci_slot",
                                             .role = "pci_slot",
                                             .doc = "A PCI slot: its declaration, and the card in it",
                                             .members = slot_members,
-                                            .n_members = sizeof(slot_members) / sizeof(slot_members[0]),
+                                            .n_members = GS_ARRAY_LEN(slot_members),
                                             .build = &pci_slot_build,
                                             .params_size = sizeof(pci_slot_params_t)};
 

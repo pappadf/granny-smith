@@ -5,6 +5,7 @@
 
 #include "io_worker.h"
 
+#include "common.h"
 #include "host_file.h" // host_file_sync
 #include "platform.h" // host_time_ms
 #include "work_queue.h"
@@ -316,7 +317,7 @@ bool io_note(const char *json) {
         return true;
     }
     pthread_mutex_lock(&s_wq.mu);
-    if (j->n_notes >= (int)(sizeof j->notes / sizeof j->notes[0])) {
+    if (j->n_notes >= (int)(GS_ARRAY_LEN(j->notes))) {
         pthread_mutex_unlock(&s_wq.mu);
         return false;
     }

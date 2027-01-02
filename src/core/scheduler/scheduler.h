@@ -548,11 +548,6 @@ uint64_t scheduler_instr_count(struct scheduler *s);
 // NULL (a machine without its scheduler yet) is a no-op.
 void cpu_reschedule(struct scheduler *s);
 
-// The scheduler's node, machine.scheduler (its checkpoint part is keyed by
-// the node's path).
-struct object;
-struct object *scheduler_object(struct scheduler *s);
-
 // The scheduler as the build engine makes it (machine_build.h): built before
 // the machine's main CPU, which attaches itself (scheduler_attach_cpu), at the
 // model's clock and CPI (0: the default).  Its construct sets cfg->scheduler.

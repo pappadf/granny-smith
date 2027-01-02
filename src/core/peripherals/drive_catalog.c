@@ -6,6 +6,8 @@
 
 #include "drive_catalog.h"
 
+#include "common.h"
+
 #include <ctype.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -47,7 +49,7 @@ static const struct drive_model catalog[] = {
 };
 
 // number of entries in the catalog
-static const int catalog_count = sizeof(catalog) / sizeof(catalog[0]);
+static const int catalog_count = GS_ARRAY_LEN(catalog);
 
 // return the number of known drive models
 int drive_catalog_count(void) {

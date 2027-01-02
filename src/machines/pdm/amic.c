@@ -15,6 +15,7 @@
 // per-device model decisions (interrupt latch semantics, active-low slot
 // reads, write-1-to-clear conventions).
 
+#include "common.h"
 #include "pdm.h"
 #include "regfile.h"
 
@@ -1414,7 +1415,7 @@ const class_desc_t pdm_amic_class = {
     .role = "interrupt_router",
     .doc = "AMIC, the Power Mac 6100/7100/8100 I/O controller: interrupt state",
     .members = amic_members,
-    .n_members = sizeof(amic_members) / sizeof(amic_members[0]),
+    .n_members = GS_ARRAY_LEN(amic_members),
 };
 
 void pdm_amic_take_core(pdm_amic_t *a, const ppc_core_t *core, const char *model) {

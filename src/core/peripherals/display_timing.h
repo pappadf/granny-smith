@@ -27,6 +27,8 @@
 #ifndef DISPLAY_TIMING_H
 #define DISPLAY_TIMING_H
 
+#include "common.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -69,7 +71,7 @@ static const display_timing_t display_timings[] = {
 // Geometry for a passive sense code.  Returns NULL for 7 (no monitor) and for
 // anything outside the 3-bit space.
 static inline const display_timing_t *display_timing_for_sense(uint8_t sense) {
-    for (size_t i = 0; i < sizeof display_timings / sizeof display_timings[0]; i++)
+    for (size_t i = 0; i < GS_ARRAY_LEN(display_timings); i++)
         if (display_timings[i].sense_code == (sense & 0x7u))
             return &display_timings[i];
     return NULL;
@@ -79,7 +81,7 @@ static inline const display_timing_t *display_timing_for_sense(uint8_t sense) {
 // from CRTC registers rather than from a sense code.  Returns NULL when no
 // standard timing has that size.
 static inline const char *display_timing_name(uint32_t width, uint32_t height) {
-    for (size_t i = 0; i < sizeof display_timings / sizeof display_timings[0]; i++)
+    for (size_t i = 0; i < GS_ARRAY_LEN(display_timings); i++)
         if (!display_timings[i].name_alias && display_timings[i].width == width && display_timings[i].height == height)
             return display_timings[i].name;
     return NULL;

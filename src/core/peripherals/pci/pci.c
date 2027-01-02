@@ -863,14 +863,6 @@ static uint8_t rom_bar_read8(void *ctx, uint32_t off) {
     return dev->rom[off];
 }
 
-static uint16_t rom_bar_read16(void *ctx, uint32_t off) {
-    return (uint16_t)((rom_bar_read8(ctx, off) << 8) | rom_bar_read8(ctx, off + 1u));
-}
-
-static uint32_t rom_bar_read32(void *ctx, uint32_t off) {
-    return ((uint32_t)rom_bar_read16(ctx, off) << 16) | rom_bar_read16(ctx, off + 2u);
-}
-
 static void rom_bar_write8(void *ctx, uint32_t off, uint8_t v) {
     const pci_device_t *dev = (const pci_device_t *)ctx;
     LOG(1, "slot %d: write to the expansion ROM at +$%05X = $%02X — ignored (it is a ROM)", dev->slot_index, off, v);
@@ -887,8 +879,6 @@ static void rom_bar_write32(void *ctx, uint32_t off, uint32_t v) {
 // The default ROM-BAR face (see above).
 const memory_interface_t pci_rom_bar_iface = {
     .read_uint8 = rom_bar_read8,
-    .read_uint16 = rom_bar_read16,
-    .read_uint32 = rom_bar_read32,
     .write_uint8 = rom_bar_write8,
     .write_uint16 = rom_bar_write16,
     .write_uint32 = rom_bar_write32,

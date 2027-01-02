@@ -74,9 +74,6 @@ line_t *dafb_irq(dafb_t *dafb);
 #define DAFB_SENSE_INDEXED_MSB3 14u // multiscan band 3
 #define DAFB_SENSE_INDEXED_MAX  15u
 
-// The monitor strapped to the chip (dafb_init).
-uint8_t dafb_monitor(const dafb_t *dafb);
-
 // Name the strapped monitor, a catalogue id (NULL: none known): the display
 // takes its response, and a monochrome one (the catalogue's `grays`) shows the
 // blue gun, where the driver loads its grays, as luminance.

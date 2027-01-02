@@ -196,11 +196,6 @@ int floppy_disk_status_at(iwm_t *iwm, int drv, uint8_t lines, bool peek) {
     return sony_drive_sense(fd, drv, addr, peek);
 }
 
-// The sense line the current IWM state lines address
-int floppy_disk_status(iwm_t *iwm, int drv) {
-    return floppy_disk_status_at(iwm, drv, iwm->iwm_lines, false);
-}
-
 // An LSTRB rising edge: the command the CA lines address goes to the drive
 // the chip selects.  In ISM (SWIM MFM) mode the selected drive comes from the
 // ISM mode register's DRIVE1/DRIVE2 enable bits, the same selector the ISM

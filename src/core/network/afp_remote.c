@@ -21,6 +21,7 @@
 // runs it again when a request completes, or when the workstation retries.
 
 #include "afp_internal.h"
+#include "common.h"
 #include "platform.h" // host_time_ms
 
 #include "afp_meta.h"
@@ -260,7 +261,7 @@ static bool strip_one_ext(char *name) {
     size_t len = strlen(name);
     while (len > 1 && name[len - 1] == '_') // archive.org's "X.sit_.zip"
         name[--len] = '\0';
-    for (size_t i = 0; i < sizeof k_container_ext / sizeof *k_container_ext; i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(k_container_ext); i++) {
         size_t e = strlen(k_container_ext[i]);
         if (len > e && strcasecmp(name + len - e, k_container_ext[i]) == 0) {
             name[len - e] = '\0';
@@ -272,7 +273,7 @@ static bool strip_one_ext(char *name) {
 
 static bool is_container_name(const char *name) {
     size_t len = strlen(name);
-    for (size_t i = 0; i < sizeof k_container_ext / sizeof *k_container_ext; i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(k_container_ext); i++) {
         size_t e = strlen(k_container_ext[i]);
         // A bare ".sea" is an application; only a wrapped one is a container.
         if (strcmp(k_container_ext[i], ".sea") == 0)
@@ -329,7 +330,7 @@ static const struct {
 
 static bool guess_type(const char *name, char type[4], char creator[4]) {
     size_t len = strlen(name);
-    for (size_t i = 0; i < sizeof k_ext_types / sizeof *k_ext_types; i++) {
+    for (size_t i = 0; i < GS_ARRAY_LEN(k_ext_types); i++) {
         size_t e = strlen(k_ext_types[i].ext);
         if (len > e && strcasecmp(name + len - e, k_ext_types[i].ext) == 0) {
             memcpy(type, k_ext_types[i].type, 4);
@@ -680,7 +681,7 @@ static bool unpack_skip(const char *name) {
                                          "Trash",      ".DS_Store",       "__MACOSX",
                                          ".Trashes",   "Temporary Items", "TheVolumeSettingsFolder",
                                          ".fseventsd", ".Spotlight-V100", "TheFindByContentFolder"};
-    for (size_t i = 0; i < sizeof k_skip / sizeof *k_skip; i++)
+    for (size_t i = 0; i < GS_ARRAY_LEN(k_skip); i++)
         if (strcasecmp(name, k_skip[i]) == 0)
             return true;
     return false;

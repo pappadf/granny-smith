@@ -94,7 +94,7 @@ static const struct vrom_known VROM_CATALOG[] = {
     {0x729755F8u, 0x01000, "mac_ii_video_card",  true },
 };
 
-#define VROM_CATALOG_COUNT (sizeof(VROM_CATALOG) / sizeof(VROM_CATALOG[0]))
+#define VROM_CATALOG_COUNT GS_ARRAY_LEN(VROM_CATALOG)
 
 // Content-identification core shared by catalog.vroms.identify, the offer registry,
 // and the card factories' loader (declrom_load_vrom_card).  Reads the file's
@@ -156,7 +156,7 @@ static enum vrom_id_result vrom_identify_image(const uint8_t *img, size_t size, 
     };
     uint16_t board_id = 0;
     if (declrom_identify_vendor(img, size, "granny-smith", &board_id)) {
-        for (size_t i = 0; i < sizeof(vrom_boards) / sizeof(vrom_boards[0]); i++) {
+        for (size_t i = 0; i < GS_ARRAY_LEN(vrom_boards); i++) {
             if (vrom_boards[i].board_id == board_id) {
                 if (out) {
                     out->crc = crc;
@@ -358,7 +358,7 @@ static const member_t vrom_members[] = {
 static const class_desc_t vrom_class = {
     .name = "vrom",
     .members = vrom_members,
-    .n_members = sizeof(vrom_members) / sizeof(vrom_members[0]),
+    .n_members = GS_ARRAY_LEN(vrom_members),
     .doc = "Registry of video (NuBus declaration) ROM files",
 };
 

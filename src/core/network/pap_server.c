@@ -178,10 +178,6 @@ void pap_session_schedule_read(pap_session_t *s, uint64_t delay_ns) {
     atalk_timer_arm(&s->gap_timer, 0, delay_ns);
 }
 
-void pap_session_cancel_read(pap_session_t *s) {
-    atalk_timer_cancel_all(&s->gap_timer);
-}
-
 // One Data packet of the outstanding SendData.  `ctx` is the session.
 static void on_fragment(const atp_response_fragment_t *f, void *ctx) {
     pap_session_t *s = ctx;

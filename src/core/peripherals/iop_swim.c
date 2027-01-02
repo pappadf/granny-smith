@@ -91,6 +91,7 @@
 //     disk_write_data on the image, writing the result into host
 //     RAM via the global memory_map (memory_write_uint8 et al.).
 
+#include "common.h"
 #include "iop_internal.h"
 
 #include "adb.h"
@@ -652,11 +653,11 @@ static void swim_format_masks(floppy_t *drives, int idx, uint16_t *current, uint
     uint16_t cur = 0, all = 0;
     floppy_media_t m;
     if (!img) {
-        for (size_t i = 0; i < sizeof all_formats / sizeof all_formats[0]; i++)
+        for (size_t i = 0; i < GS_ARRAY_LEN(all_formats); i++)
             all |= SWIM_FMT_MASK(swim_fmt_bit(all_formats[i]));
     } else if (floppy_media_current(drives, (unsigned)idx, &m)) {
         cur = SWIM_FMT_MASK(swim_fmt_bit(m.format));
-        for (size_t i = 0; i < sizeof all_formats / sizeof all_formats[0]; i++)
+        for (size_t i = 0; i < GS_ARRAY_LEN(all_formats); i++)
             if (floppy_media_can_carry(img, all_formats[i]))
                 all |= SWIM_FMT_MASK(swim_fmt_bit(all_formats[i]));
     }

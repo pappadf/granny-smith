@@ -61,22 +61,6 @@ static void lint_gap(const member_t *m, const arg_decl_t *a, const char *rule, v
     report(cx, p, rule);
 }
 
-// The object `path` names, a child member's included; NULL when it names
-// nothing, an attribute or a method
-static struct object *path_object(const char *path) {
-    node_t n = object_resolve(object_root(), path);
-    if (!node_valid(n))
-        return NULL;
-    if (!n.member)
-        return n.obj;
-    if (n.member->kind != MK_CHILD)
-        return NULL;
-    value_t v = node_get(n);
-    struct object *o = v.kind == VK_OBJECT ? v.obj : NULL;
-    value_free(&v);
-    return o;
-}
-
 // The class rules, checked on the first object of each class.
 static void lint_member(struct object *o, const member_t *m, const char *path, bool first, void *ud) {
     lint_ctx_t *cx = (lint_ctx_t *)ud;
@@ -102,7 +86,7 @@ static void lint_member(struct object *o, const member_t *m, const char *path, b
             // Substitute unless the own path names an object of another
             // class here: a path absent on this model (machine.scsi.bus where
             // the SCSI bus is machine.scsi[0]) is another model's spelling
-            struct object *own = path_object(at);
+            struct object *own = object_at_path(at);
             bool other_class = own && object_class(own) != object_class(o);
             if (!other_class && snprintf(at, sizeof at, "%s%s", path, ex + plen) < (int)sizeof at)
                 ex = at;

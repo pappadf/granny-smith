@@ -71,9 +71,4 @@ static inline void out_printf(const char *fmt, ...) {
     va_end(ap);
 }
 
-// Flushes fd 1 (what the sink wrote there); a no-op for captured text.
-static inline void out_flush(void) {
-    fflush(stdout);
-}
-
 #endif // GS_OUT_H

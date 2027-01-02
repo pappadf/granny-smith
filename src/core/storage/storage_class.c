@@ -14,6 +14,7 @@
 #include "storage_class.h"
 
 #include "codec.h"
+#include "common.h"
 #include "drive_catalog.h"
 #include "host_file.h"
 #include "image.h"
@@ -766,7 +767,7 @@ static const member_t files_cache_members[] = {
 static const class_desc_t files_cache_class = {
     .name = "cache",
     .members = files_cache_members,
-    .n_members = sizeof(files_cache_members) / sizeof(files_cache_members[0]),
+    .n_members = GS_ARRAY_LEN(files_cache_members),
     .doc = "The image cache every disk image's bytes are served from: its budget and counters",
 };
 

@@ -23,6 +23,7 @@
 //                       (the 750 fetches its reset vector at $FFF00100)
 
 #include "gossamer.h"
+#include "common.h"
 #include "config_seed.h"
 
 #include "cuda.h" // the shared behavioral Cuda model (core/peripherals/)
@@ -445,7 +446,7 @@ bool gos_rom_is_rev_c(const rom_image_t *rom) {
 void gos_nvram_seed(uint8_t *nv, const machine_build_params_t *p) {
     mac_seed_of_nvram(nv, p->profile, p->desc, &of_nvram_defaults_g3);
     if (gos_rom_is_rev_c(&p->rom)) {
-        for (size_t i = 0; i < sizeof gos_osx_patch / sizeof gos_osx_patch[0]; i++) {
+        for (size_t i = 0; i < GS_ARRAY_LEN(gos_osx_patch); i++) {
             const char *err = of_nvram_setenv(nv, gos_osx_patch[i][0], gos_osx_patch[i][1]);
             if (err)
                 LOG(0, "Mac OS X NVRAM patch %s: %s", gos_osx_patch[i][0], err);

@@ -6,6 +6,8 @@
 
 #include "host_keys.h"
 
+#include "common.h"
+
 #include <errno.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -153,7 +155,7 @@ static const struct adb_key {
     {"Numpad9",        0,    0,   0x5C},
 };
 
-#define N_ADB_KEYS (sizeof(k_adb_keys) / sizeof(k_adb_keys[0]))
+#define N_ADB_KEYS GS_ARRAY_LEN(k_adb_keys)
 
 int host_keymap_dom_to_adb(const char *dom_code) {
     if (!dom_code)
@@ -226,7 +228,7 @@ int host_keymap_name_to_adb(const char *name) {
     if (!name || !*name)
         return HOST_KEY_NONE;
     // The names above, matched case-insensitively
-    for (size_t i = 0; i < sizeof(k_key_aliases) / sizeof(k_key_aliases[0]); i++)
+    for (size_t i = 0; i < GS_ARRAY_LEN(k_key_aliases); i++)
         if (!strcasecmp(name, k_key_aliases[i].name))
             return k_key_aliases[i].adb;
     // Any DOM code, case-insensitively: "f8", "pagedown", "home", "numpad5"
@@ -253,7 +255,7 @@ const char *host_keymap_adb_to_name(int adb_code, char *buf, size_t size) {
     if (!buf || size == 0)
         return "";
     // The first name of the key among the names above ("return", "esc", "left")
-    for (size_t i = 0; i < sizeof(k_key_aliases) / sizeof(k_key_aliases[0]); i++)
+    for (size_t i = 0; i < GS_ARRAY_LEN(k_key_aliases); i++)
         if (k_key_aliases[i].adb == adb_code) {
             snprintf(buf, size, "%s", k_key_aliases[i].name);
             return buf;

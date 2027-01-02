@@ -15,6 +15,7 @@
 
 #include "archive.h"
 #include "checkpoint.h"
+#include "common.h"
 #include "format_registry.h"
 #include "fs_hfs.h"
 #include "fs_iso9660.h"
@@ -869,7 +870,7 @@ static DEF_METHOD(files_method_identify) {
     value_t fits[4];
     size_t nfits = 0;
     bool fit[IMAGE_KIND_COUNT] = {0};
-    for (size_t i = 0; i < sizeof order / sizeof order[0]; i++)
+    for (size_t i = 0; i < GS_ARRAY_LEN(order); i++)
         if ((fit[order[i]] = image_kind_fits(order[i], &f)))
             fits[nfits++] = val_str(image_kind_name(order[i]));
     value_t *fl = nfits ? calloc(nfits, sizeof *fl) : NULL;
@@ -1521,7 +1522,7 @@ static const member_t files_members[] = {
 static const class_desc_t files_class = {
     .name = "files",
     .members = files_members,
-    .n_members = sizeof(files_members) / sizeof(files_members[0]),
+    .n_members = GS_ARRAY_LEN(files_members),
     .doc = "Host files, disk images, image mounts and archives",
 };
 
@@ -1626,7 +1627,7 @@ static const member_t files_mount_members[] = {
 static const class_desc_t files_mount_class = {
     .name = "mount",
     .members = files_mount_members,
-    .n_members = sizeof(files_mount_members) / sizeof(files_mount_members[0]),
+    .n_members = GS_ARRAY_LEN(files_mount_members),
     .doc = "One cached disk-image mount",
 };
 
@@ -1686,7 +1687,7 @@ static const collection_desc_t files_mounts = {
     .doc = "Cached disk-image mounts, by mount serial",
     .entries_doc = "Cached image mounts, by mount serial",
     .verbs = files_mounts_verbs,
-    .n_verbs = sizeof(files_mounts_verbs) / sizeof(files_mounts_verbs[0]),
+    .n_verbs = GS_ARRAY_LEN(files_mounts_verbs),
 };
 
 // `files` is a process singleton created at shell init: the file methods,
