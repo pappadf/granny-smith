@@ -56,8 +56,7 @@ typedef enum {
     AFP_FORK_PARAM_ERR,
 } afp_fork_status_t;
 
-// No fork grows past this: the 2 GB - 1 KB ceiling every size the server
-// reports is clamped to (AFP_VOL_SIZE_CEILING).  A length or a write that would
+// No fork grows past this: 2 GB - 1 KB, what a classic client can hold.  A length or a write that would
 // end beyond it is AFP_FORK_DISK_FULL -- not a 4 GB sparse file.
 #define AFP_FORK_MAX_LENGTH 0x7FFFFC00u
 

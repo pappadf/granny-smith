@@ -841,6 +841,25 @@ TEST(test_zip_prefixed_stub_is_skipped) {
     free(p);
 }
 
+// Zero bytes after the end record (a copy padded to a block size) are no part
+// of it; anything else there is no zip's end.
+TEST(test_zip_zero_padding_is_ignored) {
+    zt_member_t m[] = {
+        {"b.txt", (const uint8_t *)"stored", 6, 0, 0}
+    };
+    size_t zn;
+    uint8_t *zip = zt_zip(m, 1, 0, 0, &zn);
+    uint8_t *padded = calloc(1, zn + 700);
+    memcpy(padded, zip, zn);
+    peel_source_t *src;
+    peel_archive_t *a = zt_open(padded, zn + 700, &src);
+    zt_check_members(a, m, 1);
+    peel_close(a);
+    peel_source_release(src);
+    free(padded);
+    free(zip);
+}
+
 // Zip64: sizes and offsets in the extra field, the Zip64 end record and
 // locator in front of the classic one.
 TEST(test_zip64_records_are_read) {
@@ -1526,6 +1545,7 @@ void zipgz_tests(void) {
     RUN(test_verified_open_checks_a_stored_member);
     RUN(test_peel_keeps_long_paths_whole);
     RUN(test_zip_prefixed_stub_is_skipped);
+    RUN(test_zip_zero_padding_is_ignored);
     RUN(test_zip64_records_are_read);
     RUN(test_zip_crc_mismatch_is_refused);
     RUN(test_zip_names_cannot_escape);

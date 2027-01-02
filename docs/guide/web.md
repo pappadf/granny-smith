@@ -1124,7 +1124,8 @@ Cmd+C on macOS is the browser's copy.
 **Signature hint.** While the cursor is in a method's arguments
 (`shell.complete`'s `context.method`), a hint above the input shows the
 method's signature (`shell.usage`) with the current argument underlined
-(`arg_spans[context.arg_index]`, also for a `name=value` argument).
+(`arg_spans[context.arg_index]`, also for a `name=value` argument, and in a
+call written with parentheses, `files.create("/a", `).
 
 ### 11.1 Command browser ↔ console
 

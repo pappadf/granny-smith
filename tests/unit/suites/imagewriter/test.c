@@ -461,6 +461,27 @@ TEST(test_new_paper_starts_at_its_top) {
     ASSERT_EQ_INT(g_in.page.h, 3360);
 }
 
+// A longer form set between two jobs: every page after it is one sheet
+TEST(test_form_length_between_jobs) {
+    setup(IW_MODEL_IW2);
+    g_cfg.tof_offset_144 = 80;
+    iw_interp_power_on(&g_in);
+    FEED("\x1bH1584\x1bG0001\x01\r\f");
+    for (int job = 1; job <= 3; job++) {
+        // The mark is at the top of form and the form feed is a whole form
+        FEED("\x1bH1680\x1bG0001\x01\r");
+        ASSERT_EQ_INT(g_pages, job);
+        ASSERT_EQ_INT(g_in.page.h, 3360);
+        ASSERT_EQ_INT(g_in.st.y - g_in.st.page_top, 80);
+        // Near the foot of the same sheet
+        FEED("\x1bT99\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\x1bG0001\x01\r");
+        ASSERT_EQ_INT(g_pages, job);
+        FEED("\f");
+    }
+    iw_interp_end_job(&g_in);
+    ASSERT_EQ_INT(g_pages, 4);
+}
+
 TEST(test_reverse_clamped_at_sheet_top) {
     setup(IW_MODEL_IW2);
     FEED("\x1br\x1bT50\n");
@@ -709,6 +730,7 @@ int main(void) {
     RUN(test_form_feed_and_pages);
     RUN(test_top_of_form_after_job);
     RUN(test_new_paper_starts_at_its_top);
+    RUN(test_form_length_between_jobs);
     RUN(test_reverse_clamped_at_sheet_top);
     RUN(test_perforation_skip);
     RUN(test_colour);

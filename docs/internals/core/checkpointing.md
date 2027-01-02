@@ -375,8 +375,8 @@ before anything is built.
    card ROM it names by content (`read_description`); the framing of every
    record of every part (`checkpoint_validate_records`); every medium the
    description names (`media_probe`: each must be well formed; a quick
-   checkpoint's base must open read-only, be the same source and have the
-   same capture fingerprint, and a reused delta's `.delta` and `.journal`
+   checkpoint's base must open read-only, be the same source with the same
+   `base_crc` (§3.6) and have the same capture fingerprint, and a reused delta's `.delta` and `.journal`
    must exist and keep the commit generation the checkpoint recorded);
    and, from the dry run of the build (`machine_describe`, which lists the
    media the description carries with the rest, and the objects a
@@ -544,8 +544,10 @@ a floppy is made `whole` at its eject (every block copied into its delta,
 at most 1.4 MB): saves, restores and `machine.export_ejected` need its file
 no more. Its entry carries `base_crc`, a fingerprint of the file's bytes
 taken at the insert, because a key is a path and a size (in the browser no
-time) and another disk can have the same one: an insert continues the entry
-only when the bytes match too, as an ordinary disk over its file; a
+time) and another disk can have the same one (a hard disk's samples the
+file: its first 256 KB, where a volume keeps its dates, and 64 blocks up to
+its end): a quick restore refuses an attached disk whose file has other
+bytes, and an insert continues the entry only when the bytes match too, as an ordinary disk over its file; a
 different disk opens as it is and the entry stays listed. `files.mv` gives
 the entry its file's new path (`ejected_moved`).
 
@@ -667,6 +669,7 @@ The root `checkpoint` object:
 | `clear()` | clear the machine directory |
 | `auto` | the background quick checkpoint (the browser; headless reads false and refuses a set) |
 | `was_running` | whether the loaded machine was running when it was saved |
+| `build` | the id of this build, which the checkpoints it writes carry |
 
 ## 5. Checkpointing
 

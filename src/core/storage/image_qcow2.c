@@ -40,6 +40,10 @@ bool qcow2_detect(const uint8_t *buf, size_t len) {
     return v == 2 || v == 3;
 }
 
+// What this reader lacks for the image that last failed with -ENOTSUP, for
+// qcow2_why.
+static _Thread_local const char *t_unsupported;
+
 int qcow2_parse_header(const uint8_t *buf, size_t len, qcow2_header_t *h, const char **why) {
     const char *dummy;
     if (!why)
@@ -108,11 +112,11 @@ int qcow2_parse_header(const uint8_t *buf, size_t len, qcow2_header_t *h, const 
         return -ENOTSUP;
     }
     if (h->crypt_method) {
-        *why = "it is encrypted";
+        *why = "it is encrypted (decrypt it first: qemu-img convert)";
         return -ENOTSUP;
     }
     if (h->incompat & QCOW2_INCOMPAT_DATA_FILE) {
-        *why = "its data is in an external file";
+        *why = "its data is in an external file (join them first: qemu-img convert)";
         return -ENOTSUP;
     }
     if (h->incompat & ~QCOW2_INCOMPAT_KNOWN) {
@@ -216,6 +220,7 @@ static int qcow2_map_l2(cm_src_t *m, const qcow2_header_t *h, const uint8_t *l2,
         if (e & QCOW2_L2_COMPRESSED) {
             if (h->compression_type != QCOW2_COMPRESSION_DEFLATE) {
                 LOG(1, "QCOW2 '%s': zstd-compressed clusters are not supported", source_key(m->data));
+                t_unsupported = "it is compressed with zstd (store it again first: qemu-img convert -O qcow2)";
                 return -ENOTSUP;
             }
             uint64_t off, len;
@@ -272,6 +277,7 @@ source_t *qcow2_source_open(source_t *data, int *err) {
     if (!err)
         err = &e;
     *err = -EINVAL;
+    t_unsupported = NULL;
     uint64_t dsize = source_size(data);
     uint8_t hdr[QCOW2_HEADER_READ] = {0};
     size_t hlen = dsize < sizeof(hdr) ? (size_t)dsize : sizeof(hdr);
@@ -282,6 +288,7 @@ source_t *qcow2_source_open(source_t *data, int *err) {
     int rc = qcow2_parse_header(hdr, hlen, &h, &why);
     if (rc != 0) {
         LOG(0, "QCOW2 '%s': %s", source_key(data), why ? why : "unreadable header");
+        t_unsupported = why;
         *err = rc;
         return NULL;
     }
@@ -334,9 +341,7 @@ static int qcow2_unwrap(const format_probe_t *p, source_t **data, source_t **rsr
 
 // Why a QCOW2 image would not open in place.
 static const char *qcow2_why(int rc) {
-    return rc == -ENOTSUP ? "it uses a backing file, encryption, an external data file or zstd compression"
-           : rc == -EFBIG ? "its cluster map is too fragmented"
-                          : NULL;
+    return rc == -ENOTSUP && t_unsupported ? t_unsupported : rc == -EFBIG ? "its cluster map is too fragmented" : NULL;
 }
 
 const format_t qcow2_format = {"qcow2",      GS_FMT_WRAPPER, "QEMU QCOW2 disk image", qcow2_detect_probe,

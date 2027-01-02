@@ -771,18 +771,21 @@ static const rom_info_t *identify_rom(image_t *img, uint64_t size) {
 
 // What the file at `path` is when it is one nothing here reads, as a
 // `refusal` ("a 7-Zip archive, ..."), or NULL: an archive format with no
-// reader, or a zip whose end, where its directory is, is missing.
+// reader, or a zip whose end, where its directory is, is missing, or an encrypted UDIF.
 // `arch` is the archive it was recognised as, or NULL.
 static const char *identify_unreadable(const char *path, const char *arch) {
     if (arch)
         return NULL;
     int err = 0;
     source_t *s = source_open_path(path, GS_FORK_DATA, &err);
-    uint8_t head[6] = {0};
+    uint8_t head[8] = {0};
     int64_t n = s ? source_read(s, 0, head, sizeof head) : 0;
     source_release(s);
     if (n != (int64_t)sizeof head)
         return NULL;
+    if (memcmp(head, "encrcdsa", 8) == 0)
+        return "an encrypted disk image, which Granny Smith cannot open: convert it to one without encryption on a Mac "
+               "first";
     if (memcmp(head, "7z\xBC\xAF\x27\x1C", 6) == 0)
         return "a 7-Zip archive, which Granny Smith cannot open: extract it on your computer first";
     if (memcmp(head, "Rar!\x1A\x07", 6) == 0)

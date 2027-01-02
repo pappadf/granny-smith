@@ -26,6 +26,11 @@ describe('autosave failure toast', () => {
     expect(toasts.active[0].msg).toMatch(/Automatic save failed \(out of memory\)/);
   });
 
+  it('says that the storage is full when the write was refused', () => {
+    noteCheckpointFailed('write failed at 0 of 8650701: I/O error', 1000);
+    expect(toasts.active[0].msg).toMatch(/storage is full: delete images or checkpoints/);
+  });
+
   it('stays quiet while the failures repeat, and speaks again after a while', () => {
     expect(noteCheckpointFailed('x', 1000)).toBe(true);
     expect(noteCheckpointFailed('x', 6000)).toBe(false);

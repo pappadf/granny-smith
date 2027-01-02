@@ -339,11 +339,16 @@ TEST(test_held_objects_across_deletion) {
                          "end\n"
                          "assert(#seen == 2 and not seen[1] and not seen[2])"));
     // A condition is text, evaluated against the tree as it is
+    char why[128];
     ASSERT_EQ_INT(0, run("probe.make_parts(40)"));
-    ASSERT_TRUE(gs_lua_condition_eval("part0.id == 40"));
+    ASSERT_TRUE(gs_lua_condition_eval("part0.id == 40", why, sizeof why));
     ASSERT_EQ_INT(0, run("probe.make_parts(50)"));
-    ASSERT_TRUE(!gs_lua_condition_eval("part0.id == 40"));
-    ASSERT_TRUE(gs_lua_condition_eval("part0.id == 50"));
+    ASSERT_TRUE(!gs_lua_condition_eval("part0.id == 40", why, sizeof why));
+    ASSERT_TRUE(gs_lua_condition_eval("part0.id == 50", why, sizeof why));
+    ASSERT_EQ_INT(0, (int)strlen(why));
+    // One that fails counts as true, and says why
+    ASSERT_TRUE(gs_lua_condition_eval("nosuchvar + 1 == 2", why, sizeof why));
+    ASSERT_TRUE(strstr(why, "nosuchvar") != NULL);
     ASSERT_EQ_INT(0, run("probe.make_parts(-1)"));
 }
 

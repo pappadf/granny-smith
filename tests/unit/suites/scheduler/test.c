@@ -120,6 +120,7 @@ typedef struct {
     // mid-sprint read must be clock_base + cpu_executed * clock_cpi
     uint64_t clock_base, clock_cpi, mid_clock_wrong;
     uint64_t disk_reads; // what the machine's drives have read
+    bool key_held; // a key of its keyboard is down
     // The stub debugger
     bool debugger_on; // debug_active answers this (a breakpoint is set)
     uint64_t break_after; // debug_break_and_trace stops once cpu_executed reaches it (0 = never)
@@ -177,6 +178,11 @@ bool debug_take_watch_hit(debug_t *debug) {
 // The drives' reads
 uint64_t system_disk_reads(void) {
     return g_host.disk_reads;
+}
+
+// The machine's keyboard
+bool system_keyboard_key_held(void) {
+    return g_host.key_held;
 }
 
 // The machine's supply: always on
@@ -1150,10 +1156,15 @@ TEST(test_governor_holds_speed_in_boot_rom) {
     gov_drive_until(&now, 36.0);
     ASSERT_TRUE(scheduler_effective_speed_x256(s) > SPEED_X256_ONE);
 
-    // A slower machine's ROM counts right at any speed: it climbs in the ROM
+    // A slower machine's ROM counts right at any speed: it climbs in the ROM,
+    // but not while a key is held
     scheduler_set_cpi(s, 10);
     scheduler_reset(s);
-    gov_drive_until(&now, 56.0);
+    g_host.key_held = true;
+    gov_drive_until(&now, 44.0);
+    ASSERT_TRUE(scheduler_effective_speed_x256(s) == SPEED_X256_ONE);
+    g_host.key_held = false;
+    gov_drive_until(&now, 64.0);
     ASSERT_TRUE(scheduler_effective_speed_x256(s) == SPEED_X256_MAX);
     teardown(s);
 }

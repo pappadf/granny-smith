@@ -583,15 +583,17 @@ static value_t check_breakpoint_condition(const char *expr) {
 // `machine.memory.peek.l(0x1201D420) == 0xE000`.  Compiled once, run at each
 // hit; false, nil, 0 and none are false.  One whose evaluation fails at the
 // hit (a path that does not resolve there) is true, so the failure does not
-// silently swallow hits.  The text is copied first: the condition may remove
-// the breakpoint that owns it (debug.breakpoints.clear()).
-static bool eval_breakpoint_condition(const char *expr) {
+// silently swallow hits, and `err` says why it failed (empty otherwise).  The
+// text is copied first: the condition may remove the breakpoint that owns it
+// (debug.breakpoints.clear()).
+static bool eval_breakpoint_condition(const char *expr, char *err, size_t err_cap) {
+    err[0] = '\0';
     if (!expr || !*expr)
         return true;
     char *copy = strdup(expr);
     if (!copy)
         return true;
-    bool r = gs_lua_condition_eval(copy);
+    bool r = gs_lua_condition_eval(copy, err, err_cap);
     free(copy);
     return r;
 }
@@ -1520,9 +1522,10 @@ static bool check_breakpoints(debug_t *debug, uint32_t current_pc) {
             // Evaluate optional condition — skip the break if false.
             // The condition may edit the breakpoint list, so re-find
             // this entry by id afterwards; gone means no break.
+            char why[256] = "";
             if (bp->condition) {
                 int id = bp->id;
-                bool pass = eval_breakpoint_condition(bp->condition);
+                bool pass = eval_breakpoint_condition(bp->condition, why, sizeof why);
                 bp = bp_list_by_id(debug->breakpoints, id, DP_ANY);
                 if (!bp)
                     break;
@@ -1537,6 +1540,9 @@ static bool check_breakpoints(debug_t *debug, uint32_t current_pc) {
             } else {
                 out_printf("breakpoint hit at $%08X\n", bp->addr);
             }
+            if (why[0])
+                out_printf("its condition '%s' failed, which counts as true: %s\n", bp->condition ? bp->condition : "",
+                           why);
             event_emitf(GS_EVENT_STATE, "{\"event\":\"breakpoint_hit\",\"pc\":%u,\"addr\":%u}", current_pc, bp->addr);
             // The next run resumes past this instruction (struct debug)
             debug->skip_pending = true;

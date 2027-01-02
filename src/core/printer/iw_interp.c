@@ -887,6 +887,11 @@ static void exec_esc(iw_interp_t *in) {
         break;
     case 'H': {
         uint32_t n = digits(p, 4);
+        // The paper fed so far is measured in the old form: a printed sheet it
+        // has passed goes out, and the new form counts from the top of form
+        // the print line is under
+        sheet_sync(in, st->y);
+        st->tof = st->y - mod_pos(st->y - st->tof, st->page_len > 0 ? st->page_len : 1584);
         if (n > 0)
             st->page_len = (int32_t)n;
         // A sheet nothing is printed on yet is of the new form already

@@ -43,6 +43,7 @@ LOG_USE_CLASS(imagewriter);
 // Bit 11 is what AppleTalk ImageWriter 2.7 reads as "The 'select' light is
 // off" (its CHECKSTATUS maps bit 13 to ALRT -8178, 12 to -8177, 11 to -8175
 // and 10 to -8176).
+#define IW_STATUS_COLOR_RIBBON (1u << 15)
 #define IW_STATUS_SHEET_FEEDER (1u << 14)
 #define IW_STATUS_PAPER_OUT    (1u << 13)
 #define IW_STATUS_DESELECTED   (1u << 11)
@@ -73,6 +74,8 @@ static uint16_t status_bits(const iw_printer_t *p) {
     uint16_t bits = 0;
     if (!p)
         return 0;
+    if (iw_printer_color_ribbon(p))
+        bits |= IW_STATUS_COLOR_RIBBON; // or the driver prints in black only
     bool feeder = iw_printer_sheet_feeder(p);
     if (feeder)
         bits |= IW_STATUS_SHEET_FEEDER;

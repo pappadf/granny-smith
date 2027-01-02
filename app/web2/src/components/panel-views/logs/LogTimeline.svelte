@@ -990,7 +990,7 @@
         onmousedown={(e) => e.preventDefault()}
         onkeydown={onKey}
       ></canvas>
-      {#if model && !model.items.length && !model.counters.length && !model.markers.length}
+      {#if model && !model.items.length && !model.counters.length && !model.markers.length && !model.frames.length}
         <LogEmpty boxed />
       {/if}
       <div class="gs-visually-hidden" aria-live="polite">{announce}</div>

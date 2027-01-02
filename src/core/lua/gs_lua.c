@@ -1909,21 +1909,31 @@ value_t gs_lua_template_check(const char *text) {
     return r;
 }
 
-bool gs_lua_condition_eval(const char *text) {
+bool gs_lua_condition_eval(const char *text, char *err, size_t err_cap) {
+    if (err_cap)
+        err[0] = '\0';
     lua_State *L = state();
     if (!L)
         return true;
     int base = lua_gettop(L);
-    bool result = true; // an error does not swallow the hit
+    bool result = true, ok = false; // an error does not swallow the hit
     if (call_gs(L, "condition", text, 1) == LUA_OK && lua_isfunction(L, -1)) {
         if (lua_pcall(L, 0, 1, 0) == LUA_OK) {
             lua_getglobal(L, "gs");
             lua_getfield(L, -1, "condition_true");
             lua_remove(L, -2);
             lua_insert(L, -2);
-            if (lua_pcall(L, 1, 1, 0) == LUA_OK)
+            if (lua_pcall(L, 1, 1, 0) == LUA_OK) {
                 result = lua_toboolean(L, -1);
+                ok = true;
+            }
         }
+    }
+    if (!ok && err_cap) {
+        // The error is on top; "condition:1: <message>" -> the message
+        const char *msg = lua_gettop(L) > base && lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : NULL;
+        const char *at = msg ? strstr(msg, ":1: ") : NULL;
+        snprintf(err, err_cap, "%s", at ? at + 4 : msg ? msg : "it could not be evaluated");
     }
     lua_settop(L, base);
     return result;

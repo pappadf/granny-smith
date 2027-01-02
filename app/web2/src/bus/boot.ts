@@ -35,6 +35,7 @@ import { debug, resetDebugSections } from '@/state/debug.svelte';
 import { logViews } from '@/state/logViews.svelte';
 import { refreshLogSettings } from '@/state/logSettings.svelte';
 import { formatRamKb } from '@/lib/machine';
+import { machineIsLive } from '@/lib/screenKeys';
 import { recentDetail, recentLabel } from '@/lib/recentMachines';
 import { addRecentMachine } from '@/state/recent.svelte';
 
@@ -132,6 +133,19 @@ export async function followMachineChange(): Promise<void> {
   await syncMachineIdentity();
   if (gen !== followGen || !model) return;
   await applyCapabilities(model);
+}
+
+// A line typed in the Terminal put a machine in: the page shows it, paused
+// or running, also where it showed none before, and the Debug sections open
+// now are that machine's (a Resume after a reload keeps them).
+export async function adoptTypedMachine(): Promise<void> {
+  const id = await gsEval('machine.id');
+  if (typeof id !== 'string' || !id) return;
+  debug.sectionsModel = id;
+  if (machineIsLive()) return;
+  const running = (await gsEval('machine.scheduler.running')) === true;
+  setRunStateMirror(running);
+  machine.status = running ? 'running' : 'paused';
 }
 
 // Subscribe followMachineChange to the core's machine_booted event, once,

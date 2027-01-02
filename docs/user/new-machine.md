@@ -30,7 +30,9 @@ and so on. [Supported machines](machines.md) lists what each model offers.
    [Sharing files](sharing-files.md) and [Printing](printing.md)).
    **Inactive** leaves the Mac's printer port free for a serial printer.
    System 7.5 and later keep a setting of their own on the startup disk; if
-   the Chooser says **Active on restart**, click **Inactive** there too.
+   the Chooser says **Active** or **Active on restart**, click **Inactive**
+   there too, and restart the Mac when it still keeps the printer port to
+   itself (Mac OS 8.1 does).
 4. **ImageWriter** — **None**, **ImageWriter** or **ImageWriter II**. The
    printer is connected to the serial port AppleTalk does not use: the
    modem port while AppleTalk is active, else the printer port. Choose that
@@ -67,6 +69,9 @@ corrects for it in its own way:
   AV Macs and the Power Macs, and with the Display Card 24AC and the ATI
   cards, light grays and colours are **bluish**. This is intended: those Macs
   start with a different correction ("Mac Std Gamma"). Pure white stays white.
+- In **Thousands** and **Millions** of colours most Macs and cards bypass the
+  correction and the response, so the grays are darker and neutral; the Power
+  Macintosh 7200, 7500, 7600 and 8500 look the same at every depth.
 - To make them neutral where the Mac offers it, open the **Monitors** control
   panel, hold down **Option** while you click **Options…**, and choose
   **Page-White Gamma**.
